@@ -29,7 +29,7 @@ export interface AIDConfigReport {
   summary: string;
 }
 
-const ASYMMETRIC_ALGORITHM = /^(RS|PS|ES|EdDSA)\d*/;
+const ASYMMETRIC_ALGORITHM = /^(?:(?:RS|PS|ES)\d{3}|EdDSA)$/;
 
 function isPositiveFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;

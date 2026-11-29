@@ -13,6 +13,9 @@ import {
 import { withRequestTimeout, readBoundedText, DEFAULT_REQUEST_TIMEOUT_MS } from '../core/http.js';
 import { resolveSigningAlgorithms, verifyIdToken, type VerifyIdTokenOptions } from '../core/jwt.js';
 import { createLogger, type AIDLogger } from '../core/logging.js';
+
+/** How long a fetched discovery document is trusted before it is re-read. */
+const DISCOVERY_TTL_MS = 60 * 60 * 1000;
 import type { AIDServerConfig, AIDTokens, AIDUser } from '../core/types.js';
 
 interface ResolvedServerConfig {
@@ -27,6 +30,7 @@ export class AIDServer {
   private readonly config: ResolvedServerConfig;
   private readonly logger: AIDLogger;
   private discoveryPromise?: Promise<OIDCDiscoveryDocument>;
+  private discoveryFetchedAt = 0;
 
   constructor(config: AIDServerConfig) {
     if (!config || typeof config !== 'object') {
@@ -64,7 +68,11 @@ export class AIDServer {
   }
 
   private getDiscovery(): Promise<OIDCDiscoveryDocument> {
+    if (this.discoveryPromise && Date.now() - this.discoveryFetchedAt > DISCOVERY_TTL_MS) {
+      this.discoveryPromise = undefined;
+    }
     if (!this.discoveryPromise) {
+      this.discoveryFetchedAt = Date.now();
       this.discoveryPromise = fetchDiscovery(this.config.issuer, this.config.requestTimeoutMs)
         .catch((err) => {
           this.discoveryPromise = undefined;
@@ -72,6 +80,11 @@ export class AIDServer {
         });
     }
     return this.discoveryPromise;
+  }
+
+  /** Drop the cached discovery document so the next call re-fetches it. */
+  invalidateDiscovery(): void {
+    this.discoveryPromise = undefined;
   }
 
   async discovery(): Promise<OIDCDiscoveryDocument> {

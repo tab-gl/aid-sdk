@@ -8,6 +8,11 @@ import {
   readBoundedText,
   type RetryPolicy,
 } from './http.js';
+
+/** Loopback hosts exempt from the HTTPS requirement (development only). */
+function isLoopbackHost(hostname: string): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname.toLowerCase());
+}
 import { SingleFlight } from './single-flight.js';
 
 export interface OIDCDiscoveryDocument {
@@ -47,7 +52,7 @@ export function normalizeIssuer(issuer: string): string {
     throw new AIDDiscoveryError('Issuer URL must not contain a query string or fragment');
   }
 
-  const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
+  const isLocalhost = isLoopbackHost(url.hostname);
   if (url.protocol !== 'https:' && !(isLocalhost && url.protocol === 'http:')) {
     throw new AIDDiscoveryError(
       'Issuer must use HTTPS (HTTP localhost/127.0.0.1 exempt for development)',
@@ -226,11 +231,11 @@ function validateEndpoint(
 
   const issuerUrl = new URL(issuer);
   const allowsHttpLocalhost =
-    issuerUrl.hostname === 'localhost' || issuerUrl.hostname === '127.0.0.1';
+    isLoopbackHost(issuerUrl.hostname);
   if (
     parsed.protocol !== 'https:' &&
     !(allowsHttpLocalhost && parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))
+      isLoopbackHost(parsed.hostname))
   ) {
     throw new AIDDiscoveryError(`OIDC discovery "${name}" must use HTTPS`);
   }

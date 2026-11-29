@@ -277,7 +277,10 @@ export function createAuthHandlers(options: ServerAuthOptions): AuthHandlers {
         return json(
           { error: aidErrorCode(err), message: err instanceof Error ? err.message : 'Refresh failed' },
           status,
-          [clearCookie(cookieName)],
+          // Only a definitive auth failure ends the session. A network error,
+          // timeout or provider 5xx is transient: keep the cookie so the user
+          // is not signed out by an outage.
+          status === 401 ? [clearCookie(cookieName)] : [],
         );
       }
     },

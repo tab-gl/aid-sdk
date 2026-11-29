@@ -102,6 +102,8 @@ export function withRequestTimeout(
   const timer = setTimeout(() => {
     controller.abort(new DOMException('The request timed out', 'TimeoutError'));
   }, timeoutMs);
+  // Must not keep a Node process alive while a response body is still pending.
+  (timer as { unref?: () => void }).unref?.();
 
   return {
     signal: controller.signal,
@@ -242,6 +244,9 @@ export async function fetchWithRetry(
 
   for (let attempt = 0; attempt <= policy.maxRetries; attempt += 1) {
     const timeout = withRequestTimeout(timeoutMs);
+    // The returned response's body is read later by the caller. Leave its timer
+    // armed so a stalled body aborts the fetch signal instead of hanging forever.
+    let keepTimerForBody = false;
     try {
       const response = await fetch(url, {
         ...init,
@@ -249,6 +254,7 @@ export async function fetchWithRetry(
         cache: 'no-store',
       });
       if (!isRetryableStatus(response.status) || attempt === policy.maxRetries) {
+        keepTimerForBody = true;
         return response;
       }
       // Drain nothing: the body is discarded with the response object.
@@ -263,7 +269,7 @@ export async function fetchWithRetry(
       if (attempt === policy.maxRetries) throw err;
       await sleep(backoffDelay(attempt, policy), options.signal);
     } finally {
-      timeout.dispose();
+      if (!keepTimerForBody) timeout.dispose();
     }
   }
   throw lastError ?? new Error('Request failed');

@@ -44,7 +44,7 @@ export interface AuthContextValue {
    * session, or null. Navigating there is the host app's responsibility.
    */
   returnTo: string | null;
-  refreshSession(): void;
+  refreshSession(): Promise<void>;
   signIn(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<void>;
   signInWithPopup(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<AIDCallbackResult>;
   handleCallback(url?: string): Promise<AIDCallbackResult>;
@@ -103,8 +103,10 @@ export function AuthProvider({ client, children, hydrateOnMount = true }: AuthPr
     return unsubscribe;
   }, [client]);
 
-  const refreshSession = useCallback(() => {
+  const refreshSession = useCallback(async () => {
     try {
+      // Actually ask the client to refresh tokens (shares any in-flight refresh).
+      await client.refresh();
       const current = client.getSession();
       setSession(current);
       setStatus(current && client.isAuthenticated() ? 'authenticated' : 'unauthenticated');

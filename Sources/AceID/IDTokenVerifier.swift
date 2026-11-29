@@ -3,6 +3,16 @@ import Security
 
 /// Verifies OIDC ID-token signatures and required claims using the issuer's JWKS.
 enum AceIDIDTokenVerifier {
+    /// Issuers match per OIDC Discovery regardless of a trailing slash.
+    static func sameIssuer(_ lhs: String, _ rhs: String) -> Bool {
+        func trimmed(_ value: String) -> String {
+            var result = value
+            while result.hasSuffix("/") { result.removeLast() }
+            return result
+        }
+        return trimmed(lhs) == trimmed(rhs)
+    }
+
     static func validate(
         token: String,
         issuer: URL,
@@ -62,7 +72,7 @@ enum AceIDIDTokenVerifier {
                   let data, data.count <= 1_000_000,
                   let metadata = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let metadataIssuer = metadata["issuer"] as? String,
-                  metadataIssuer == issuer.absoluteString,
+                  Self.sameIssuer(metadataIssuer, issuer.absoluteString),
                   let jwksString = metadata["jwks_uri"] as? String,
                   let jwksURL = URL(string: jwksString),
                   jwksURL.user == nil, jwksURL.password == nil, jwksURL.fragment == nil,
@@ -127,7 +137,7 @@ enum AceIDIDTokenVerifier {
     ) -> Bool {
         guard let tokenIssuer = claims["iss"] as? String,
               let subject = claims["sub"] as? String, !subject.isEmpty,
-              tokenIssuer == issuer.absoluteString,
+              Self.sameIssuer(tokenIssuer, issuer.absoluteString),
               let expiration = (claims["exp"] as? NSNumber)?.doubleValue,
               expiration > Date().timeIntervalSince1970 - 60,
               let issuedAt = (claims["iat"] as? NSNumber)?.doubleValue,

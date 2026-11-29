@@ -166,9 +166,11 @@ More: [API reference](https://docs.ace-base.cc/projects/ace-id-sdk-api) · [Reac
 
 ID token verification keeps one remote JWK set per `jwks_uri` for the life of the process, so repeated verifications no longer re-fetch the issuer's keys. Rotated signing keys are picked up after a 5-second refetch cooldown; call `clearJwksCache()` to drop the cache explicitly.
 
-Discovery documents (512 KiB) and token responses (1 MiB) are read with a size limit and rejected when exceeded. A refresh or callback that completes after `signOut()` does not recreate the session.
+Discovery documents (512 KiB) and token responses (1 MiB) are read with a size limit and rejected when exceeded. A refresh or callback that completes after `signOut()` does not recreate the session. The request timeout also covers reading the response body, so a stalled body aborts instead of hanging.
 
-Discovery documents are cached per client for five minutes with issuer isolation and single-flight misses. Retries with exponential backoff apply to idempotent requests only — never to an authorization-code exchange or a refresh, where a retry can burn a single-use code or invalidate a rotating token. Callback URLs must match the registered origin **and** path, and duplicated authorization parameters are refused.
+`useAuth().refresh()` (React) now refreshes tokens through the client and returns a promise; it no longer only re-reads local state. The server `refresh` handler clears the session cookie only on a definitive `401`; a network error, timeout or provider outage keeps the user signed in so they can retry.
+
+Discovery documents are cached per client for five minutes with issuer isolation and single-flight misses. The server client caches its discovery document for one hour and re-reads it afterwards; call `invalidateDiscovery()` to force a re-fetch. Retries with exponential backoff apply to idempotent requests only — never to an authorization-code exchange or a refresh, where a retry can burn a single-use code or invalidate a rotating token. Callback URLs must match the registered origin **and** path, and duplicated authorization parameters are refused.
 
 ## Diagnostics and logging
 
@@ -228,7 +230,7 @@ is available through `androidx.biometric`. Full guide:
 
 ## Security
 
-The SDK uses Authorization Code with PKCE S256 and validates the authorization transaction. Step-up parameters are requests to the identity provider, not proof of MFA or a risk decision. Enforce permissions and sensitive actions on the server.
+The SDK uses Authorization Code with PKCE S256 and validates the authorization transaction. Accepted ID-token signing algorithms are `RS`/`PS`/`ES` with a three-digit size (for example `RS256`, `ES384`) and `EdDSA`; configuration validation rejects anything else. Issuer comparison ignores a trailing slash on every platform, and `http://[::1]` is accepted alongside `localhost` and `127.0.0.1` for local development only. Step-up parameters are requests to the identity provider, not proof of MFA or a risk decision. Enforce permissions and sensitive actions on the server.
 
 ### Step-up authentication
 

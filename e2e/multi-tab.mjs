@@ -99,6 +99,10 @@ function startMockServer() {
     }
 
     if (reqUrl.pathname === '/token' && req.method === 'POST') {
+      let aborted = false;
+      res.on('close', () => {
+        if (!res.writableEnded) aborted = true;
+      });
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
@@ -108,7 +112,7 @@ function startMockServer() {
       if (state.tokenDelayMs > 0) {
         await new Promise((r) => setTimeout(r, state.tokenDelayMs));
       }
-      if (req.destroyed || res.destroyed) {
+      if (aborted || res.destroyed || res.socket?.destroyed) {
         return;
       }
 

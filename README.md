@@ -11,14 +11,14 @@ The coordinated v0.2.5 artifacts are built and validated by the main-only releas
 
 | Platform | v0.2.5 artifact |
 | --- | --- |
-| JavaScript / TypeScript | `ace-id-sdk@0.2.5` on [npm](https://www.npmjs.com/package/ace-id-sdk) |
+| JavaScript / TypeScript | `ace-id@0.2.5` on [npm](https://www.npmjs.com/package/ace-id) |
 | Android | `ace-id-sdk-android-0.2.5.aar`; Maven Central staging/publish workflow |
 | iOS (Swift Package) | `0.2.5` source tag and archive; no binary framework |
 
 ## JavaScript / TypeScript
 
 ```bash
-npm install ace-id-sdk@0.2.5
+npm install ace-id@0.2.5
 ```
 
 Node.js runtimes require Node 20 or newer for the global Web Crypto API. Browser use requires Web Crypto in a secure context (HTTPS or localhost).
@@ -26,7 +26,7 @@ Node.js runtimes require Node 20 or newer for the global Web Crypto API. Browser
 Basic browser setup:
 
 ```ts
-import { AID } from "ace-id-sdk";
+import { AID } from "ace-id";
 
 const aid = new AID({
   issuer: "https://identity.ace-base.cc",
@@ -72,7 +72,7 @@ const redirectedSession = await redirectClient.handleCallback();
 
 Use the same storage configuration for both clients so the app reads the session produced by either flow. The opener validates the callback origin/path, state and optional OIDC `iss` response parameter, exchanges the code once, verifies the ID token, and stores the session. The popup relays only the callback URL through a source- and origin-checked `postMessage` handshake; tokens are never sent between windows. `handlePopupCallback()` closes the popup after the opener reports completion. Keep each callback page on its registered origin/path and avoid stripping its query before the SDK handles it. Closing the popup cancels the attempt, and a late token response cannot create a session. Call `cancelPopupSignIn()` to cancel an in-progress popup from the host UI; it returns `false` when no popup flow is active. Refreshing or navigating the opener while a popup is pending also cancels the attempt and closes the popup. Popups are not a good mobile default, and browser `Cross-Origin-Opener-Policy` settings can sever the opener connection. A runnable static [popup demo, setup guide and browser test record](examples/popup/README.md) are included.
 
-The SDK's optional `ace-id-sdk/ui` subpath provides a framework-agnostic sign-in sheet with configurable provider buttons; the issuer still controls account selection and consent. Pass supported OIDC hints such as `prompt` or `loginHint` through authorization options. If your issuer documents a provider-selection parameter, pass it with `additionalParameters` (there is no universal OIDC `provider` parameter). The React adapter also exposes `signInWithPopup()` and `handlePopupCallback()` through `useAceIDActions()`.
+The SDK's optional `ace-id/ui` subpath provides a framework-agnostic sign-in sheet with configurable provider buttons; the issuer still controls account selection and consent. Pass supported OIDC hints such as `prompt` or `loginHint` through authorization options. If your issuer documents a provider-selection parameter, pass it with `additionalParameters` (there is no universal OIDC `provider` parameter). The React adapter also exposes `signInWithPopup()` and `handlePopupCallback()` through `useAceIDActions()`.
 
 ### Framework-agnostic authentication sheet
 
@@ -81,8 +81,8 @@ The SDK's optional `ace-id-sdk/ui` subpath provides a framework-agnostic sign-in
 Configure separate clients for the popup relay and top-level redirect callback routes, and share their storage. The SDK remains responsible for PKCE, state, nonce, callback validation, code exchange, token verification, and session storage; provider passwords are never entered into the sheet.
 
 ```ts
-import { AID } from "ace-id-sdk";
-import { createAuthSheet } from "ace-id-sdk/ui";
+import { AID } from "ace-id";
+import { createAuthSheet } from "ace-id/ui";
 
 const common = {
   issuer: "https://identity.example.com",
@@ -145,10 +145,10 @@ const token = await aid.getValidAccessToken();  // refreshes when needed
 const user = await aid.fetchUserProfile();      // UserInfo, subject-checked
 ```
 
-Entry points: `ace-id-sdk` (browser/Node), `ace-id-sdk/ui` (framework-agnostic browser sheet), `ace-id-sdk/react`,
-`ace-id-sdk/server`, `ace-id-sdk/diagnostics`, `ace-id-sdk/testing`. Each is
+Entry points: `ace-id` (browser/Node), `ace-id/ui` (framework-agnostic browser sheet), `ace-id/react`,
+`ace-id/server`, `ace-id/diagnostics`, `ace-id/testing`. Each is
 independently tree-shakeable with a size budget enforced in CI. Use
-`ace-id-sdk/server` only in trusted server runtimes. Never expose a client secret
+`ace-id/server` only in trusted server runtimes. Never expose a client secret
 in browser or mobile code.
 
 More: [API reference](https://docs.ace-base.cc/projects/ace-id-sdk-api) · [React](https://docs.ace-base.cc/projects/ace-id-sdk-react) ·

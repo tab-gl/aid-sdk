@@ -1,5 +1,5 @@
 {
-  "name": "ace-id-sdk",
+  "name": "ace-id",
   "version": "0.2.5",
   "description": "Official JavaScript/TypeScript SDK for Ace ID (OpenID Connect).",
   "type": "module",

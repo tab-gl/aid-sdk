@@ -23,7 +23,7 @@
 - [ ] Run the Node CI matrix and the release-build workflow on that exact SHA. Confirm typecheck, tests, build, package exports, bundle budgets, actual installed tarball, Android tests/AAR, and iOS Simulator tests all pass for the same commit.
 - [ ] Re-run `npm audit` and `npm audit --omit=dev` on the exact release commit; require **0 vulnerabilities** or record maintainer approval for any newly disclosed advisory.
 - [ ] Inspect the exact `.tgz` contents and verify the v0.2.5 tarball installs from the generated artifact; confirm ESM, CommonJS, types, SSR, and tree-shaking results.
-- [ ] Confirm npm Trusted Publishing is configured for `tab-gl/aid-sdk` / `release.yml` with the required GitHub OIDC permissions. Do not add a long-lived npm token unless the maintainer intentionally uses the documented fallback.
+- [ ] Confirm npm Trusted Publishing is configured for npm package `ace-id` (`tab-gl/aid-sdk` / `release.yml`) with the required GitHub OIDC permissions. Do not add a long-lived npm token unless the maintainer intentionally uses the documented fallback.
 - [ ] Confirm Android signing/Central deployment configuration in GitHub Actions. Upload the signed v0.2.5 bundle to the user-managed Central staging deployment; review its POM, AAR, signatures, and checksums before pressing **Publish** in Central Portal.
 - [ ] Dispatch `.github/workflows/release.yml` from `main` at the same validated commit. Enable `publish_npm` and/or `publish_release` only after all release-build jobs pass; verify npm provenance, immutable `0.2.5` tag, release assets, and `SHA256SUMS`.
 - [ ] Confirm the `0.2.5` tag's iOS workflow passes. The iOS deliverable is source-only; no binary framework is advertised.

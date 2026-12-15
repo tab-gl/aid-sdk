@@ -19,7 +19,7 @@ assert.ok(existsSync(tarball), `Tarball does not exist: ${tarball}`);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourcePackage = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const workspace = mkdtempSync(join(tmpdir(), 'ace-id-sdk-consumer-'));
+const workspace = mkdtempSync(join(tmpdir(), 'ace-id-consumer-'));
 const run = (command, args, cwd = workspace) => {
   const result = spawnSync(command, args, {
     cwd,
@@ -44,7 +44,7 @@ const run = (command, args, cwd = workspace) => {
 try {
   writeFileSync(
     join(workspace, 'package.json'),
-    JSON.stringify({ name: 'ace-id-sdk-consumer', private: true, type: 'module' }, null, 2),
+    JSON.stringify({ name: 'ace-id-consumer', private: true, type: 'module' }, null, 2),
   );
 
   // React is an optional peer dependency, so install it to exercise that entry.
@@ -72,7 +72,7 @@ try {
   console.log(`✓ all ${specifiers.length} public subpaths load in ESM and CommonJS`);
 
   const ssrCheck = `
-    const { AID, MemoryStorage } = await import('ace-id-sdk');
+    const { AID, MemoryStorage } = await import('ace-id');
     const client = new AID({
       issuer: 'https://identity.example.test',
       clientId: 'tarball-check',
@@ -84,12 +84,12 @@ try {
   run(process.execPath, ['--input-type=module', '-e', ssrCheck]);
   run(process.execPath, [
     '-e',
-    `const { AID, MemoryStorage } = require('ace-id-sdk'); const client = new AID({ issuer: 'https://identity.example.test', clientId: 'tarball-check', redirectUri: 'https://app.example.test/callback', storage: new MemoryStorage() }); if (client.getSession() !== null) throw new Error('Unexpected initial session');`,
+    `const { AID, MemoryStorage } = require('ace-id'); const client = new AID({ issuer: 'https://identity.example.test', clientId: 'tarball-check', redirectUri: 'https://app.example.test/callback', storage: new MemoryStorage() }); if (client.getSession() !== null) throw new Error('Unexpected initial session');`,
   ]);
   console.log('✓ SSR client construction with explicit storage passes in ESM and CommonJS');
 
   const pkceEsm = `
-    import { createCodeVerifier, createCodeChallenge } from 'ace-id-sdk';
+    import { createCodeVerifier, createCodeChallenge } from 'ace-id';
     const verifier = createCodeVerifier();
     if (verifier.length !== 43) throw new Error('Unexpected verifier length');
     const challenge = await createCodeChallenge(verifier);
@@ -98,7 +98,7 @@ try {
   run(process.execPath, ['--input-type=module', '-e', pkceEsm]);
   run(process.execPath, [
     '-e',
-    `const { createCodeVerifier, createCodeChallenge } = require('ace-id-sdk'); (async () => { const verifier = createCodeVerifier(); if (verifier.length !== 43) throw new Error('Unexpected verifier length'); const challenge = await createCodeChallenge(verifier); if (challenge.length !== 43) throw new Error('Unexpected challenge length'); })().catch((error) => { console.error(error); process.exitCode = 1; });`,
+    `const { createCodeVerifier, createCodeChallenge } = require('ace-id'); (async () => { const verifier = createCodeVerifier(); if (verifier.length !== 43) throw new Error('Unexpected verifier length'); const challenge = await createCodeChallenge(verifier); if (challenge.length !== 43) throw new Error('Unexpected challenge length'); })().catch((error) => { console.error(error); process.exitCode = 1; });`,
   ]);
   console.log('✓ Web Crypto PKCE generation passes in ESM and CommonJS');
 
@@ -145,9 +145,9 @@ try {
       target: 'es2022',
     }).outputFiles[0].contents.byteLength;
   const namedBytes = bundle(
-    "import { createCodeVerifier } from 'ace-id-sdk'; console.log(typeof createCodeVerifier);",
+    "import { createCodeVerifier } from 'ace-id'; console.log(typeof createCodeVerifier);",
   );
-  const namespaceBytes = bundle("import * as SDK from 'ace-id-sdk'; console.log(SDK);");
+  const namespaceBytes = bundle("import * as SDK from 'ace-id'; console.log(SDK);");
   assert.ok(
     namedBytes < namespaceBytes,
     `named import (${namedBytes} B) should tree-shake smaller than namespace import (${namespaceBytes} B)`,

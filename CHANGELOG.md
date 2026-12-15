@@ -4,7 +4,7 @@
 
 ### Added
 
-- A framework-agnostic browser sign-in sheet at `ace-id-sdk/ui`, with provider buttons, branding and theme options, loading/success/cancellation/error states, keyboard focus management, and mobile redirect defaults.
+- A framework-agnostic browser sign-in sheet at `ace-id/ui`, with provider buttons, branding and theme options, loading/success/cancellation/error states, keyboard focus management, and mobile redirect defaults.
 - A runnable extension of the existing `examples/popup` demo covering popup and full-page redirect sign-in, callback recovery, session restoration, and sign-out.
 - Conditional ESM and CommonJS declaration targets for every public package subpath.
 

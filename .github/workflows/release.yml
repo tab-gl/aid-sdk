@@ -36,7 +36,7 @@ on:
         default: false
         type: boolean
       publish_npm:
-        description: "Publish ace-id-sdk to npm after all platform checks pass (main only; requires npm trusted publishing)"
+        description: "Publish ace-id to npm after all platform checks pass (main only; requires npm trusted publishing)"
         required: true
         default: false
         type: boolean
@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           mkdir -p release
           npm pack --pack-destination release
-          tar -tzf release/ace-id-sdk-0.2.5.tgz > release/npm-tarball-files.txt
+          tar -tzf release/ace-id-0.2.5.tgz > release/npm-tarball-files.txt
           grep -q '^package/dist/index.js$' release/npm-tarball-files.txt
           grep -q '^package/dist/index.cjs$' release/npm-tarball-files.txt
           grep -q '^package/dist/index.d.ts$' release/npm-tarball-files.txt
@@ -119,9 +119,9 @@ jobs:
             echo "Release tarball must not contain sources, tests, or release scripts." >&2
             exit 1
           fi
-          npm run verify:tarball -- release/ace-id-sdk-0.2.5.tgz
+          npm run verify:tarball -- release/ace-id-0.2.5.tgz
           mkdir -p /tmp/npm-package-check
-          tar -xzf release/ace-id-sdk-0.2.5.tgz -C /tmp/npm-package-check package/README.md package/LICENSE package/FONT-LICENSE.txt
+          tar -xzf release/ace-id-0.2.5.tgz -C /tmp/npm-package-check package/README.md package/LICENSE package/FONT-LICENSE.txt
           test -f /tmp/npm-package-check/package/README.md
           test -f /tmp/npm-package-check/package/LICENSE
           test -f /tmp/npm-package-check/package/FONT-LICENSE.txt
@@ -238,7 +238,7 @@ jobs:
       - name: Verify package identity and install dependencies
         run: |
           set -euo pipefail
-          node -e "const p=require('./package.json'); if (p.name !== 'ace-id-sdk' || p.version !== '0.2.5' || p.repository.url !== 'https://github.com/tab-gl/aid-sdk.git') throw new Error('Unexpected npm package identity, version, or repository')"
+          node -e "const p=require('./package.json'); if (p.name !== 'ace-id' || p.version !== '0.2.5' || p.repository.url !== 'https://github.com/tab-gl/aid-sdk.git') throw new Error('Unexpected npm package identity, version, or repository')"
           npm ci --no-fund
       - name: Use an npm version that supports trusted publishing
         run: |
@@ -249,17 +249,17 @@ jobs:
         id: published
         run: |
           set -euo pipefail
-          if v=$(npm view "ace-id-sdk@0.2.5" version 2>/dev/null) && [ "$v" = "0.2.5" ]; then
+          if v=$(npm view "ace-id@0.2.5" version 2>/dev/null) && [ "$v" = "0.2.5" ]; then
             echo "already=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::ace-id-sdk@0.2.5 is already on npm; skipping publish."
+            echo "::notice::ace-id@0.2.5 is already on npm; skipping publish."
           else
             echo "already=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "Current dist-tags:"; npm view ace-id-sdk dist-tags --json || true
+          echo "Current dist-tags:"; npm view ace-id dist-tags --json || true
       - name: Publish public npm package
         if: ${{ steps.published.outputs.already != 'true' }}
         env:
-          # Optional fallback: a granular npm token with write access to ace-id-sdk.
+          # Optional fallback: a granular npm token with write access to ace-id.
           # When the secret is unset, npm uses OIDC trusted publishing.
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -271,7 +271,7 @@ jobs:
             echo "Publishing with OIDC trusted publishing."
           fi
           if ! npm publish --access public --provenance; then
-            echo "::error::npm publish failed. A 404 here means npm did not authorize this run: on npmjs.com, ace-id-sdk > Settings > Trusted Publisher must be tab-gl/aid-sdk + release.yml (blank environment) and the publishing account must be a maintainer; or add an NPM_TOKEN secret."
+            echo "::error::npm publish failed. A 404 here means npm did not authorize this run: on npmjs.com, ace-id > Settings > Trusted Publisher must be tab-gl/aid-sdk + release.yml (blank environment) and the publishing account must be a maintainer; or add an NPM_TOKEN secret."
             exit 1
           fi
 
@@ -297,7 +297,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$RELEASE_VERSION" = "0.2.5"
-          test -f release/ace-id-sdk-0.2.5.tgz
+          test -f release/ace-id-0.2.5.tgz
           test -f release/ace-id-sdk-android-0.2.5.aar
           test -f release/ace-id-sdk-swift-source-0.2.5.tar.gz
           if git ls-remote --tags origin "refs/tags/$RELEASE_VERSION" | grep -q .; then
@@ -306,12 +306,12 @@ jobs:
           fi
           (
             cd release
-            sha256sum ace-id-sdk-0.2.5.tgz ace-id-sdk-android-0.2.5.aar ace-id-sdk-swift-source-0.2.5.tar.gz > SHA256SUMS
+            sha256sum ace-id-0.2.5.tgz ace-id-sdk-android-0.2.5.aar ace-id-sdk-swift-source-0.2.5.tar.gz > SHA256SUMS
             # Reproducible release gate: the manifest must verify beside downloaded assets.
             sha256sum -c SHA256SUMS
           )
           # Every downloaded release artifact must be non-empty.
-          for artifact in release/ace-id-sdk-0.2.5.tgz release/ace-id-sdk-android-0.2.5.aar release/ace-id-sdk-swift-source-0.2.5.tar.gz; do
+          for artifact in release/ace-id-0.2.5.tgz release/ace-id-sdk-android-0.2.5.aar release/ace-id-sdk-swift-source-0.2.5.tar.gz; do
             test -s "$artifact"
           done
           awk '
@@ -324,7 +324,7 @@ jobs:
 
           ## Install
 
-          - npm: `npm install ace-id-sdk@0.2.5` after npm publication, or install from the attached tarball with `npm install ./ace-id-sdk-0.2.5.tgz`.
+          - npm: `npm install ace-id@0.2.5` after npm publication, or install from the attached tarball with `npm install ./ace-id-0.2.5.tgz`.
           - Swift Package: add `https://github.com/tab-gl/aid-sdk` and select version `0.2.5`.
           - Android: use the attached AAR build artifact and verify it against `SHA256SUMS`; Maven Central uses a separate signed user-managed bundle.
 
@@ -337,7 +337,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$RELEASE_VERSION" \
-            release/ace-id-sdk-0.2.5.tgz \
+            release/ace-id-0.2.5.tgz \
             release/ace-id-sdk-android-0.2.5.aar \
             release/ace-id-sdk-android-0.2.5.aar.sha256 \
             release/ace-id-sdk-swift-source-0.2.5.tar.gz \

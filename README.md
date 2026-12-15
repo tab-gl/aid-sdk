@@ -167,7 +167,7 @@ const token = await aid.getValidAccessToken();  // refreshes when needed
 const user = await aid.fetchUserProfile();      // UserInfo, single-flight + subject-checked
 ```
 
-See also: [Storage Security Guide](docs/STORAGE-SECURITY.md) · [Vite + React example](examples/vite-react/main.tsx)
+See also: [Storage Security Guide](docs/STORAGE-SECURITY.md) · [Security Audit Report](docs/SECURITY-AUDIT-REPORT.md) · [Conformance Report](docs/CONFORMANCE-REPORT.md) · [Benchmark Report](docs/BENCHMARK-REPORT.md) · [API Parity Matrix](docs/API-PARITY.md) · [Migration 0.2.5 -> 0.2.6](docs/MIGRATION-0.2.5-TO-0.2.6.md) · [Vite + React example](examples/vite-react/main.tsx)
 
 ## Python, Go, and Rust SDKs
 

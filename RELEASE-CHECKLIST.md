@@ -1,26 +1,46 @@
 # v0.2.6 release checklist
 
-**Release state:** v0.2.6 stable-hardened candidate ready for PR review and CI validation on `main`. Do not publish until the exact-release-commit and manual gates below are satisfied.
+**Release state:** Feature-frozen `v0.2.6-rc.1` candidate verified across all automated CI gates on PR #21 (branch `arena/9156fd20-aid-sdk`). Ready to cut `v0.2.6-rc.1` after review; promote to stable `v0.2.6` only after the exact-release-commit and manual live-provider gates below are completed on `main`.
 
-## Verification record — 2026-12-15
+## Release Deliverables
 
-- [x] `npm test` on Node 22.22.3 with Vitest 4.1.12: **440 passed, 1 skipped** across **39 test files** (including **98/98** shared OIDC conformance vectors in `test/conformance.test.ts` and **14/14** security/concurrency/lifecycle/fuzz cases in `test/security-and-reliability.test.ts`; the optional live-issuer test is skipped without configuration).
-- [x] `npm run typecheck` passed cleanly (`tsc --noEmit`).
-- [x] `npm run verify` passed: ESM and CommonJS entry points (`ace-id` 50 exports, `ace-id/server` 22, `ace-id/react` 9, `ace-id/ui` 1, `ace-id/testing` 4, `ace-id/diagnostics` 1), NodeNext `.d.ts`/`.d.cts` declarations, SSR import/construction with explicit storage, automated cross-language parity (`npm run check:parity`: **14 capabilities across 4 SDKs + 98 shared vectors**), and all 7 bundle budgets (`index.js` **35.0 kB / 45 kB**, `index.cjs` **35.2 kB / 45 kB**, `react/index.js` **3.4 kB / 4 kB**, `ui/index.js` **40.9 kB / 50 kB**, `server/index.js` **15.5 kB / 30 kB**, `diagnostics.js` **8.7 kB / 15 kB**, `testing/oidc-mock.js` **2.1 kB / 6 kB**).
-- [x] Clean-consumer installed tarball check (`npm pack` + `scripts/verify-installed-tarball.mjs` on `ace-id-0.2.6.tgz`): all 6 public subpaths loaded in ESM and CommonJS; explicit-storage SSR construction and Web Crypto PKCE generation passed in both; NodeNext resolved `.d.ts`/`.d.cts` declarations for every subpath; tree-shaking produced a **13,853 B** named `createCodeVerifier` bundle versus a **111,774 B** namespace bundle.
-- [x] Full `npm audit` and `npm audit --omit=dev`: **0 vulnerabilities**; sole runtime dependency remains `jose`.
-- [x] `npm run benchmark` & `node scripts/diagnose.mjs --offline --json` verified: PKCE S256 **0.11 ms** (9,023 ops/s), ES256 ID token verify **0.28 ms** (3,626 ops/s), cached `getSession()` **0.0011 ms** (883,414 ops/s), `redact()` **0.0129 ms** (77,278 ops/s), single-flight refresh coalescing verified **1:20** (70 POSTs for 1,400 concurrent callers).
-- [x] Python SDK (`python/`): installed editable in Python 3.11.2 with `cryptography` and `pytest`; **116/116** tests passed (`test_ace_id.py` 6/6, `test_conformance.py` 98/98 shared vectors, `test_security_and_reliability.py` 12/12 security/SSRF/concurrency/fuzz cases).
-- [ ] Go SDK (`go/`): run `go vet ./...` and `go test -race -v ./...` (including `go/conformance_test.go`) in `.github/workflows/go.yml` (Go toolchain is not installed in the local sandbox; static signature & syntax audit passed with 0 issues).
-- [ ] Rust SDK (`rust/`): run `cargo clippy --all-targets` and `cargo test --verbose` (including `rust/tests/conformance.rs`) in `.github/workflows/rust.yml` (Rust toolchain is not installed in the local sandbox; static signature, export, MSRV-1.75 & syntax audit passed with 0 issues).
-- [ ] Run an authorization-code sign-in against a non-production live issuer/client and headed Chrome/Edge/Firefox/Safari + real mobile/assistive-technology checks.
+- [Security Audit Report](docs/SECURITY-AUDIT-REPORT.md)
+- [Cross-Language Conformance & Compatibility Report](docs/CONFORMANCE-REPORT.md)
+- [Performance Benchmark & Package Verification Report](docs/BENCHMARK-REPORT.md)
+- [Source-Extracted API Parity Matrix](docs/API-PARITY.md)
+- [Error Specification](docs/ERROR-SPECIFICATION.md)
+- [Security Architecture](docs/SECURITY-ARCHITECTURE.md)
+- [Storage Security Guide](docs/STORAGE-SECURITY.md)
+- [Migration Guide (0.2.5 -> 0.2.6)](docs/MIGRATION-0.2.5-TO-0.2.6.md)
+- [Security Policy](SECURITY.md) · [Support Policy](SUPPORT.md)
 
-## Exact release commit gates
+## Automated Verification Record — 2026-12-15
 
-- [ ] Run the Node CI matrix, Python CI, Go CI, Rust CI, Android CI, iOS CI, and `release.yml` on the exact merged `main` commit SHA.
-- [ ] Re-run `npm audit` and `npm audit --omit=dev` on the exact release commit; require **0 vulnerabilities** or record maintainer approval for any newly disclosed advisory.
-- [ ] Inspect the exact `ace-id-0.2.6.tgz` contents and verify clean-consumer install, ESM/CJS, types, SSR, and tree-shaking.
-- [ ] Confirm npm Trusted Publishing is configured for `ace-id` (`tab-gl/aid-sdk` / `release.yml`), upload the signed Android v0.2.6 Central staging bundle if releasing Android, and dispatch `.github/workflows/release.yml` from `main` after all checks pass.
-- [ ] Verify the `0.2.6` tag, release assets, `SHA256SUMS`, and iOS workflow run.
+### Local verification (`ace-id@0.2.6`, Node 22.22.3, Python 3.11.2)
+- [x] `npm run typecheck`: 0 TypeScript errors (`tsc --noEmit`).
+- [x] `npm test`: **484 passed, 1 skipped** across **39 test files** (including **139/139** shared OIDC/SSRF/differential conformance vectors in `test/conformance.test.ts` and **17/17** security/SSRF/concurrency/lifecycle cases in `test/security-and-reliability.test.ts`; optional live-issuer test skipped without env config).
+- [x] `npm run verify`: all 6 ESM/CJS/DTS subpaths verified (`ace-id` 50, `ace-id/server` 22, `ace-id/react` 9, `ace-id/ui` 1, `ace-id/testing` 4, `ace-id/diagnostics` 1), SSR-safe construction passed, `check:parity` verified **14 capabilities across 4 SDKs + 139 shared vectors**, and all 7 gzip bundle budgets passed (`index.js` **36.2/45 kB**, `index.cjs` **36.4/45 kB**, `react/index.js` **3.4/4 kB**, `ui/index.js` **40.9/50 kB**, `server/index.js` **16.7/30 kB**, `diagnostics.js` **9.8/15 kB**, `testing/oidc-mock.js` **2.1/6 kB**).
+- [x] Installed tarball verification (`npm pack` + `scripts/verify-installed-tarball.mjs` on `ace-id-0.2.6.tgz`): ESM/CJS/NodeNext `.d.ts`/`.d.cts`, SSR, PKCE, and tree-shaking (**16,022 B** named vs **114,201 B** namespace) all passed.
+- [x] `npm audit` and `npm audit --omit=dev`: **0 vulnerabilities** (`jose` sole runtime dependency).
+- [x] `npm run benchmark` & `scripts/diagnose.mjs --offline --json`: PKCE S256 **0.0974 ms**, ES256 verify **0.2203 ms**, `getSession()` **0.0008 ms**, `redact()` **0.0124 ms**, concurrent refresh coalescing **1:20**; offline diagnostics 5/5 passing.
+- [x] Python SDK (`python/`): **158/158** `pytest` tests passed (`test_ace_id.py`, `test_conformance.py` 139/139, `test_security_and_reliability.py` 13/13 including live HTTP 302 redirect and DNS-rebinding tests).
+
+### Native GitHub Actions CI verification (PR #21 — `arena/9156fd20-aid-sdk`)
+- [x] **Node SDK CI** (`.github/workflows/ci.yml`): **PASS** across Node **20, 22, and 24**.
+- [x] **Python SDK CI** (`.github/workflows/python.yml`): **PASS** across Python **3.10, 3.11, 3.12, and 3.13**.
+- [x] **Go SDK CI** (`.github/workflows/go.yml`): **PASS** (`go vet ./...` + `go test -race -v ./...`, including 139 conformance vectors and live SSRF/redirect/DNS-rebinding tests) on Go **1.22 and 1.23**. *(Caught & fixed real `nbf: false` claim bug in `go/jwt.go`.)*
+- [x] **Rust SDK CI** (`.github/workflows/rust.yml`): **PASS** (`cargo clippy --all-targets` + `cargo test --verbose`, including 139 conformance vectors and live SSRF/redirect/DNS-rebinding tests) on Rust **stable**. *(Caught & fixed real `nbf: false` claim bug in `rust/src/jwt.rs`.)*
+- [x] **4-Language Conformance & SSRF Matrix** (`.github/workflows/conformance.yml`): **PASS** (TypeScript + Python + Go `-race` + Rust `clippy`/`test` executing all 139 shared vectors and SSRF suites together).
+- [x] **Real Multi-Tab Chromium Playwright E2E** (`.github/workflows/browser-e2e.yml`): **PASS** (6/6 real multi-tab scenarios against built `dist/ace-id.global.js`: simultaneous refresh, single-use refresh-token rotation, cross-tab logout during slow refresh, browser sleep/wake `visibilitychange`, storage `QuotaExceededError` fallback, and tab closure while holding a Web Lock).
+- [x] **Android SDK CI** (`.github/workflows/android.yml`): **PASS**.
+- [x] **iOS SDK CI** (`.github/workflows/ios.yml`): **PASS**.
+- [x] **Release dry-run build** (`.github/workflows/release.yml`): npm pack & consumer verification + Android AAR build & test **PASS** (Swift Package archive runs on macOS runner).
+
+## Pre-GA Manual & Exact-Release-Commit Gates
+
+- [ ] Run an interactive authorization-code sign-in against a non-production live OIDC issuer in headed Chrome, Edge, Firefox, and Safari, plus physical mobile and assistive-technology checks for `ace-id/ui`.
+- [ ] Merge PR #21 into `main` and confirm all workflows (`ci.yml`, `python.yml`, `go.yml`, `rust.yml`, `android.yml`, `ios.yml`, `conformance.yml`, `browser-e2e.yml`, `release.yml`) pass on the exact merged `main` commit SHA.
+- [ ] Re-run `npm audit` and `npm audit --omit=dev` on the exact release commit; require **0 vulnerabilities** or record explicit maintainer approval for any newly disclosed advisory.
+- [ ] Publish `v0.2.6-rc.1` pre-release tag first if conducting external staging validation, then dispatch `.github/workflows/release.yml` from `main` for stable `v0.2.6` (confirming npm Trusted Publishing, signed Android v0.2.6 Central staging bundle if publishing Android, `SHA256SUMS`, and Swift Package archive).
 
 Do not retarget or overwrite an existing version tag, reuse an npm version, or publish from a feature branch.

@@ -30,4 +30,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets
       - name: Run tests
-        run: cargo test --verbose
+        run: |
+          set -o pipefail
+          cargo test --verbose 2>&1 | tee "$RUNNER_TEMP/rust-test.log" || {
+            grep -E '(FAILED|panicked at|assertion|error\[)' "$RUNNER_TEMP/rust-test.log" | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          }

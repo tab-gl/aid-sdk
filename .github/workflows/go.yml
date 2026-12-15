@@ -34,4 +34,9 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Test with race detector
-        run: go test -race -v ./...
+        run: |
+          set -o pipefail
+          go test -race -v ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log" || {
+            grep -E '(FAIL|Error|panic|\.go:[0-9]+:)' "$RUNNER_TEMP/go-test.log" | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          }

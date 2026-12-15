@@ -530,8 +530,14 @@ func ValidateVerifiedIDTokenClaims(claims map[string]any, opts VerifyIDTokenOpti
 		return NewError(ErrCodeToken, "ID token \"iat\" is in the future")
 	}
 
-	if nbf, ok := claimFloat(claims, "nbf"); ok && now+skew < nbf {
-		return NewError(ErrCodeToken, "ID token is not yet valid (nbf)")
+	if _, hasNbf := claims["nbf"]; hasNbf {
+		nbf, ok := claimFloat(claims, "nbf")
+		if !ok {
+			return NewError(ErrCodeToken, "ID token \"nbf\" claim must be a finite number")
+		}
+		if now+skew < nbf {
+			return NewError(ErrCodeToken, "ID token is not yet valid (nbf)")
+		}
 	}
 
 	claimNonce, hasNonce := claims["nonce"].(string)

@@ -73,6 +73,13 @@ pub(crate) fn sanitize_message(input: &str) -> String {
         let trimmed = part.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']'));
         if looks_like_jwt(trimmed) {
             tokens.push(part.replace(trimmed, "[redacted-token]"));
+        } else if let Some((lhs, rhs)) = part.split_once('=') {
+            let rhs_trim = rhs.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']'));
+            if looks_like_jwt(rhs_trim) {
+                tokens.push(format!("{lhs}={}", rhs.replace(rhs_trim, "[redacted-token]")));
+            } else {
+                tokens.push(redact_sensitive_query_in_token(part));
+            }
         } else {
             tokens.push(redact_sensitive_query_in_token(part));
         }

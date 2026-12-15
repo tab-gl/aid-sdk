@@ -52,6 +52,7 @@ jobs:
         uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: '1.23'
+          cache: false
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
@@ -72,10 +73,18 @@ jobs:
       - name: Go conformance + SSRF suite (with race detector)
         working-directory: go
         run: |
+          set -o pipefail
           go vet ./...
-          go test -race -v -run 'TestSharedOIDCConformanceVectors|TestServerSideSSRF' ./...
+          go test -race -v -run 'TestSharedOIDCConformanceVectors|TestServerSideSSRF' ./... 2>&1 | tee "$RUNNER_TEMP/go-conf.log" || {
+            grep -E '(FAIL|Error|panic|\.go:[0-9]+:)' "$RUNNER_TEMP/go-conf.log" | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          }
 
       - name: Rust conformance + SSRF suite
         working-directory: rust
         run: |
-          cargo test --test conformance --test ssrf -- --nocapture
+          set -o pipefail
+          cargo test --test conformance --test ssrf -- --nocapture 2>&1 | tee "$RUNNER_TEMP/rust-conf.log" || {
+            tail -n 40 "$RUNNER_TEMP/rust-conf.log" | sed 's/^/::error::/'
+            exit 1
+          }

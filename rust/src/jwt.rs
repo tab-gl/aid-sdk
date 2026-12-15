@@ -402,7 +402,9 @@ pub fn validate_verified_id_token_claims(
         return Err(AidError::token("ID token \"iat\" is in the future"));
     }
 
-    if let Some(nbf) = claim_f64(claims, "nbf") {
+    if claims.contains_key("nbf") {
+        let nbf = claim_f64(claims, "nbf")
+            .ok_or_else(|| AidError::token("ID token \"nbf\" claim must be a finite number"))?;
         if now + skew < nbf {
             return Err(AidError::token("ID token is not yet valid (nbf)"));
         }

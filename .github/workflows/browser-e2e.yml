@@ -46,10 +46,24 @@ jobs:
           npm run build
       - name: Install Playwright Chromium in isolated temp directory
         run: |
-          mkdir -p "$RUNNER_TEMP/pw"
-          npm --prefix "$RUNNER_TEMP/pw" install --no-save playwright@1.52.0
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install chromium --with-deps
+          set -euo pipefail
+          PW_DIR="$RUNNER_TEMP/pw"
+          mkdir -p "$PW_DIR"
+          (
+            cd "$PW_DIR"
+            npm init -y >/dev/null
+            npm install --no-fund --no-audit playwright
+            ./node_modules/.bin/playwright install chromium
+          ) 2>&1 | tee "$RUNNER_TEMP/pw-install.log" || {
+            tail -n 25 "$RUNNER_TEMP/pw-install.log" | sed 's/^/::error::/'
+            exit 1
+          }
       - name: Run real multi-tab Chromium concurrency tests
         env:
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/pw/node_modules/playwright
-        run: node e2e/multi-tab.mjs
+        run: |
+          set -o pipefail
+          node e2e/multi-tab.mjs 2>&1 | tee "$RUNNER_TEMP/pw-run.log" || {
+            tail -n 30 "$RUNNER_TEMP/pw-run.log" | sed 's/^/::error::/'
+            exit 1
+          }

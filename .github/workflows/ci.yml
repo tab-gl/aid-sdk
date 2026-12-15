@@ -52,6 +52,6 @@ jobs:
       - name: Install and verify the generated tarball
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ace-id-sdk-pack"
-          TARBALL="$(npm pack --silent --pack-destination "$RUNNER_TEMP/ace-id-sdk-pack")"
-          npm run verify:tarball -- "$RUNNER_TEMP/ace-id-sdk-pack/$TARBALL"
+          mkdir -p "$RUNNER_TEMP/ace-id-pack"
+          TARBALL="$(npm pack --silent --pack-destination "$RUNNER_TEMP/ace-id-pack")"
+          npm run verify:tarball -- "$RUNNER_TEMP/ace-id-pack/$TARBALL"

@@ -3,7 +3,7 @@
 // File: app/dashboard/page.tsx
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { getServerSession } from 'ace-id-sdk/server';
+import { getServerSession } from 'ace-id/server';
 
 export default async function DashboardPage() {
   const requestHeaders = await headers();

@@ -48,7 +48,7 @@ function typesTarget(conditions, runtime) {
 }
 
 function displaySubpath(subpath) {
-  return subpath === '.' ? 'ace-id-sdk' : `ace-id-sdk${subpath.slice(1)}`;
+  return subpath === '.' ? pkg.name : `${pkg.name}${subpath.slice(1)}`;
 }
 
 // 1. Every nested condition target exists.

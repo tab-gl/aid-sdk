@@ -2,7 +2,7 @@
  * React integration with the Ace ID adapter.
  *
  * Vite: `npm create vite@latest my-app -- --template react-ts`, then
- * `npm install ace-id-sdk react-router-dom`.
+ * `npm install ace-id react-router-dom`.
  */
 import { useEffect, useMemo } from 'react';
 import {
@@ -12,13 +12,13 @@ import {
   Routes,
   useNavigate,
 } from 'react-router-dom';
-import { AID } from 'ace-id-sdk';
+import { AID } from 'ace-id';
 import {
   AceIDProvider,
   ProtectedRoute,
   useAceID,
   useAceIDActions,
-} from 'ace-id-sdk/react';
+} from 'ace-id/react';
 
 const client = new AID({
   issuer: 'https://id.ace-base.cc',

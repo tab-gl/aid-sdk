@@ -3,7 +3,7 @@
 // File: app/api/auth/[...ace]/route.ts
 // Environment: ACE_ID_ISSUER, ACE_ID_CLIENT_ID, ACE_ID_CLIENT_SECRET,
 //              ACE_ID_REDIRECT_URI, ACE_ID_SESSION_SECRET
-import { AIDServer, createAuthHandlers } from 'ace-id-sdk/server';
+import { AIDServer, createAuthHandlers } from 'ace-id/server';
 
 const client = new AIDServer({
   issuer: process.env.ACE_ID_ISSUER!,

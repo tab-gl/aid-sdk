@@ -5,7 +5,7 @@
  * completes it. Run it with any static server on http://localhost:3000 and
  * register `http://localhost:3000/callback.html` as a redirect URI.
  */
-import { AID, LocalStorage } from 'ace-id-sdk';
+import { AID, LocalStorage } from 'ace-id';
 
 const aid = new AID({
   issuer: 'https://id.ace-base.cc',

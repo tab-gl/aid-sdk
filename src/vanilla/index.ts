@@ -3,7 +3,12 @@ import {
   MemoryStorage,
   SessionStorage,
   LocalStorage,
+  PrefixedStorage,
+  FallbackStorage,
+  createSafeBrowserStorage,
 } from '../browser/storage.js';
+import { createAuthorizedFetch } from '../browser/authorized-fetch.js';
+import { AIDMultiProvider, createMultiProviderAID } from '../browser/multi-provider.js';
 import {
   createCodeVerifier,
   createCodeChallenge,
@@ -21,10 +26,12 @@ import {
   AIDStorageError,
   AIDSessionError,
   aidErrorCode,
+  aidErrorCategory,
+  aidErrorRecovery,
   isAIDError,
   isRetryableError,
 } from '../core/errors.js';
-import { deriveSessionState } from '../core/session-state.js';
+import { deriveSessionState, deriveSessionHealth, introspectSessionData } from '../core/session-state.js';
 import { validateAIDConfig } from '../core/config.js';
 import { createLogger, redact } from '../core/logging.js';
 import { isRetryableStatus, retryAfterMs } from '../core/http.js';
@@ -33,24 +40,34 @@ import { isRetryableStatus, retryAfterMs } from '../core/http.js';
  * Script-tag build.
  *
  * The IIFE exposes the same surface as the ESM entry point so a page that cannot
- * use a bundler still gets session state, configuration diagnostics and the
- * redacting logger, not just the client.
+ * use a bundler still gets session state, cross-tab sync, configuration
+ * diagnostics, authorized fetch, and the redacting logger, not just the client.
  */
 const AceID = {
   AID,
   MemoryStorage,
   SessionStorage,
   LocalStorage,
+  PrefixedStorage,
+  FallbackStorage,
+  createSafeBrowserStorage,
+  createAuthorizedFetch,
+  AIDMultiProvider,
+  createMultiProviderAID,
   createCodeVerifier,
   createCodeChallenge,
   createAIDFromProjectConfig,
   deriveSessionState,
+  deriveSessionHealth,
+  introspectSessionData,
   validateAIDConfig,
   createLogger,
   redact,
   isRetryableStatus,
   retryAfterMs,
   aidErrorCode,
+  aidErrorCategory,
+  aidErrorRecovery,
   isAIDError,
   isRetryableError,
   AIDError,
@@ -69,14 +86,24 @@ export {
   MemoryStorage,
   SessionStorage,
   LocalStorage,
+  PrefixedStorage,
+  FallbackStorage,
+  createSafeBrowserStorage,
+  createAuthorizedFetch,
+  AIDMultiProvider,
+  createMultiProviderAID,
   createCodeVerifier,
   createCodeChallenge,
   createAIDFromProjectConfig,
   deriveSessionState,
+  deriveSessionHealth,
+  introspectSessionData,
   validateAIDConfig,
   createLogger,
   redact,
   aidErrorCode,
+  aidErrorCategory,
+  aidErrorRecovery,
   isAIDError,
   isRetryableError,
   AIDError,

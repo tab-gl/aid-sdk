@@ -10,9 +10,10 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 import { AID } from '../browser/client.js';
+import type { AIDIdTokenClaims } from '../core/claims.js';
 import type { AIDAuthorizationOptions, AIDCallbackResult, AIDSession, AIDUser } from '../core/types.js';
 import { AIDError } from '../core/errors.js';
-import type { AIDSessionState } from '../core/session-state.js';
+import type { AIDSessionInfo, AIDSessionState } from '../core/session-state.js';
 
 /**
  * React adapter.
@@ -35,9 +36,15 @@ export interface AuthContextValue {
   status: AuthStatus;
   /** False while the initial session is being read from storage. */
   isLoading: boolean;
+  /** True while a token refresh is actively in flight. */
+  isRefreshing: boolean;
   isAuthenticated: boolean;
-  /** Precise SDK state, including `expired` and `refresh-failed`. */
+  /** Precise SDK state, including `refreshing`, `expired`, and `refresh-failed`. */
   authState: AIDSessionState | null;
+  /** Safe, credential-free session metadata (issuer, subject, expiry, health). */
+  sessionInfo: AIDSessionInfo;
+  /** Cached verified ID-token claims when available. */
+  claims: AIDIdTokenClaims | null;
   error: Error | null;
   /**
    * Validated same-origin target from the callback that produced the current
@@ -45,6 +52,7 @@ export interface AuthContextValue {
    */
   returnTo: string | null;
   refreshSession(): Promise<void>;
+  recoverSession(): Promise<AIDSession | null>;
   signIn(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<void>;
   signInWithPopup(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<AIDCallbackResult>;
   handleCallback(url?: string): Promise<AIDCallbackResult>;
@@ -79,7 +87,7 @@ export function AuthProvider({ client, children, hydrateOnMount = true }: AuthPr
 
   useEffect(() => {
     // A single subscription keeps this provider in sync with every other
-    // consumer of the same client, including a sign-out performed elsewhere.
+    // consumer of the same client, including cross-tab sign-in and sign-out.
     const unsubscribe = client.onAuthStateChange((next) => {
       if (!mounted.current) return;
       setAuthState(next);
@@ -87,6 +95,9 @@ export function AuthProvider({ client, children, hydrateOnMount = true }: AuthPr
       if (next.status === 'authenticated') {
         setSession(next.session);
         setStatus('authenticated');
+      } else if (next.status === 'refreshing') {
+        setSession(next.session ?? null);
+        setStatus(next.session ? 'authenticated' : 'loading');
       } else if (next.status === 'expired') {
         setSession(next.session);
         // Still signed in; the access token is refreshed on demand.
@@ -115,6 +126,12 @@ export function AuthProvider({ client, children, hydrateOnMount = true }: AuthPr
       setError(toError(cause));
       setStatus('error');
     }
+  }, [client]);
+
+  const recoverSession = useCallback(async () => {
+    const recovered = await client.recoverSession();
+    setSession(recovered);
+    return recovered;
   }, [client]);
 
   const signIn = useCallback(async (options?: AIDAuthorizationOptions & { returnTo?: string }) => {
@@ -201,11 +218,15 @@ export function AuthProvider({ client, children, hydrateOnMount = true }: AuthPr
     user: session?.user ?? null,
     status,
     isLoading: status === 'loading',
+    isRefreshing: authState?.status === 'refreshing',
     isAuthenticated: status === 'authenticated' && session !== null,
     authState,
+    sessionInfo: client.introspectSession(),
+    claims: client.getIdTokenClaims(),
     error,
     returnTo,
     refreshSession,
+    recoverSession,
     signIn,
     signInWithPopup,
     handleCallback,
@@ -214,7 +235,7 @@ export function AuthProvider({ client, children, hydrateOnMount = true }: AuthPr
     fetchProfile,
   }), [
     client, session, status, authState, error, returnTo,
-    refreshSession, signIn, signInWithPopup, handleCallback, handlePopupCallback, signOut, fetchProfile,
+    refreshSession, recoverSession, signIn, signInWithPopup, handleCallback, handlePopupCallback, signOut, fetchProfile,
   ]);
 
   return createElement(AuthContext.Provider, { value }, children);
@@ -237,11 +258,22 @@ export function useAceIDSession(): {
   status: AuthStatus;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isRefreshing: boolean;
   error: Error | null;
   authState: AIDSessionState | null;
 } {
-  const { user, session, status, isAuthenticated, isLoading, error, authState } = useAceID();
-  return { user, session, status, isAuthenticated, isLoading, error, authState };
+  const { user, session, status, isAuthenticated, isLoading, isRefreshing, error, authState } = useAceID();
+  return { user, session, status, isAuthenticated, isLoading, isRefreshing, error, authState };
+}
+
+/** Safe, credential-free session metadata (health, expiry, scopes, issuer). */
+export function useAceIDSessionInfo(): AIDSessionInfo {
+  return useAceID().sessionInfo;
+}
+
+/** Cached verified ID-token claims for the active session. */
+export function useAceIDClaims<T extends AIDIdTokenClaims = AIDIdTokenClaims>(): T | null {
+  return useAceID().claims as T | null;
 }
 
 /** The action half of the context, so a button can subscribe without re-rendering on every token change. */
@@ -250,18 +282,20 @@ export function useAceIDActions(): {
   signInWithPopup(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<AIDCallbackResult>;
   signOut(options?: { redirectTo?: string }): Promise<void>;
   logout(options?: { redirectTo?: string }): Promise<void>;
-  refresh(): void;
+  refresh(): Promise<void>;
+  recoverSession(): Promise<AIDSession | null>;
   handleCallback(url?: string): Promise<AIDCallbackResult>;
   handlePopupCallback(url?: string): Promise<void>;
   fetchProfile(): Promise<AIDUser>;
 } {
-  const { signIn, signInWithPopup, signOut, refreshSession, handleCallback, handlePopupCallback, fetchProfile } = useAceID();
+  const { signIn, signInWithPopup, signOut, refreshSession, recoverSession, handleCallback, handlePopupCallback, fetchProfile } = useAceID();
   return {
     signIn,
     signInWithPopup,
     signOut,
     logout: signOut,
     refresh: refreshSession,
+    recoverSession,
     handleCallback,
     handlePopupCallback,
     fetchProfile,

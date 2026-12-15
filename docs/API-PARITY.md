@@ -1,0 +1,64 @@
+# Ace ID SDK API-Surface & Conformance Parity Report
+
+> **Auto-generated** by `node scripts/generate-api-parity-report.mjs` from actual source exports and `conformance/oidc-vectors.json`.
+> Do not edit manually — run `npm run check:parity` in CI to verify zero drift.
+
+## 1. Exported Surface Summary (Source-Verified)
+
+| SDK | Entry Point(s) Audited | Public Exports | Client Methods | Server Client Methods | Shared Conformance Runner |
+| --- | --- | ---: | ---: | ---: | --- |
+| **TypeScript / JS** | `src/index.ts`, `src/react/index.ts`, `src/server/index.ts`, `src/testing/oidc-mock.ts`, `src/diagnostics.ts` | 158 | 36 | 7 | `test/conformance.test.ts` |
+| **Python** | `python/src/ace_id/__init__.py`, `python/src/ace_id/client.py` | 77 | 25 | 7 | `python/tests/test_conformance.py` |
+| **Go** | `go/*.go` (excluding `*_test.go`) | 136 | 19 | 7 | `go/conformance_test.go` |
+| **Rust** | `rust/src/lib.rs`, `rust/src/client.rs` | 64 | 20 | 8 | `rust/tests/conformance.rs` |
+
+_Note on mobile SDKs:_ Android/Kotlin (`android/`) and iOS/Swift (`Sources/AceID/`) are released on coordinated version `0.2.6` with native browser-session OIDC flows and dedicated CI workflows (`.github/workflows/android.yml`, `.github/workflows/ios.yml`), and are intentionally tracked separately from the server/web shared-vector suite above.
+
+## 2. Shared OIDC Conformance Vector Coverage (`conformance/oidc-vectors.json`)
+
+Every Tier-1 SDK above executes the exact same **139 protocol and security test vectors** from `conformance/oidc-vectors.json` (version `0.2.6`):
+
+| Conformance Category | Vector Count | What It Proves |
+| --- | ---: | --- |
+| PKCE S256 | 2 | RFC 7636 Appendix B SHA-256 base64url challenge parity |
+| Issuer Normalization & SSRF | 40 | HTTPS enforcement, loopback dev exemption, RFC 1918 / CGNAT / link-local / cloud metadata / IPv4-mapped IPv6 / NAT64 / obfuscated IPv4 / trailing-dot / Unicode-dot / zone-ID / control-char rejection |
+| ID Token Signing Algorithms | 5 | Asymmetric-only intersection; unconditional `none` and `HS*` rejection |
+| `returnTo` Open-Redirect Protection | 10 | Relative path & allowlisted-origin resolution; blocks cross-origin, `//`, `javascript:`, `data:`, credentials, HTTP downgrade, CRLF |
+| Callback URL & Parameter Pollution | 12 | Strict origin/path match; blocks duplicate `code`/`state`/`error`/`iss`, injected `redirect_uri`, credentials, control chars |
+| ID Token Claim Enforcement | 20 | `sub`, `exp`, `iat`, `nbf`, `aud`, multi-aud `azp`, `nonce`, `max_age` / `auth_time`, non-numeric/boolean/null type rejections |
+| Retryable HTTP Status Matrix | 14 | Retries `408/425/429/500/502/503/504`; never retries `4xx` or `501/505` |
+| Canonical Error Categories | 9 | Exact 1:1 mapping of all 9 error codes to the 9 canonical categories + secret-safe error messages |
+| Secret-Safe Redaction | 1 | Sensitive keys, standalone & embedded JWTs, Bearer headers, and URL query/fragment scrubbing |
+| Session Refresh Policy | 5 | Known-expiry leeway + unknown-expiry refresh interval gating |
+| `Retry-After` Differential Parsing | 11 | Identical delta-seconds & RFC 7231 IMF-fixdate parsing; rejects negative, NaN, Infinity, whitespace, malformed |
+| DNS-Rebinding / Resolved-IP SSRF | 10 | Rejects resolved metadata, RFC 1918, loopback-on-non-loopback, IPv4-mapped IPv6, NAT64, link-local, and dual-record private IPs |
+
+## 3. Verified Capability Matrix (Symbol-Backed)
+
+| Capability | TypeScript / JS | Python | Go | Rust |
+| --- | --- | --- | --- | --- |
+| **PKCE (S256)** | Verified (`createCodeVerifier`, `createCodeChallenge`) | Verified (`create_code_verifier`, `create_code_challenge`) | Verified (`CreateCodeVerifier`, `CreateCodeChallenge`) | Verified (`create_code_verifier`, `create_code_challenge`) |
+| **OIDC Discovery + SSRF + Bounded Cache** | Verified (`DiscoveryCache`, `clearDiscoveryCache`, `AID.clearDiscoveryCache`) | Verified (`fetch_discovery`, `DiscoveryCache`, `AID.clear_discovery_cache`) | Verified (`FetchDiscovery`, `DiscoveryCache`, `Client.ClearDiscoveryCache`) | Verified (`fetch_discovery`, `DiscoveryCache`, `AidClient.clear_discovery_cache`) |
+| **Asymmetric JWT / JWKS Verification** | Verified (`clearJwksCache`, `jwksCacheSize`, `AID.getVerifiedIdTokenClaims`) | Verified (`verify_id_token`, `resolve_signing_algorithms`, `JwksCache`, `AID.get_verified_id_token_claims`) | Verified (`VerifyIDToken`, `ResolveSigningAlgorithms`, `JWKSCache`, `Client.GetVerifiedIDTokenClaims`) | Verified (`verify_id_token`, `resolve_signing_algorithms`, `JwksCache`, `AidClient.get_verified_id_token_claims`) |
+| **Callback & Open-Redirect Hardening** | Verified (`AID.handleCallback`, `AID.signIn`) | Verified (`assert_callback_url`, `normalize_return_to`, `validate_post_logout_redirect`, `AID.handle_callback`) | Verified (`AssertCallbackURL`, `NormalizeReturnTo`, `ValidatePostLogoutRedirect`, `Client.HandleCallback`) | Verified (`assert_callback_url`, `normalize_return_to`, `validate_post_logout_redirect`, `AidClient.handle_callback`) |
+| **Single-Flight Refresh & Rotation Safety** | Verified (`AID.refresh`, `AID.getValidAccessToken`, `AID.recoverSession`) | Verified (`AID.refresh`, `AID.get_valid_access_token`, `AID.recover_session`) | Verified (`Client.Refresh`, `Client.GetValidAccessToken`, `Client.RecoverSession`) | Verified (`AidClient.refresh`, `AidClient.get_valid_access_token`, `AidClient.recover_session`) |
+| **Session State & Health Introspection** | Verified (`deriveSessionState`, `deriveSessionHealth`, `introspectSessionData`, `AID.introspectSession`) | Verified (`derive_session_state`, `derive_session_health`, `introspect_session`, `AID.introspect_session`) | Verified (`DeriveSessionState`, `DeriveSessionHealth`, `IntrospectSession`, `Client.IntrospectSession`) | Verified (`derive_session_state`, `derive_session_health`, `introspect_session`, `AidClient.introspect_session`) |
+| **Authorized HTTP Transport / Fetch** | Verified (`createAuthorizedFetch`, `AID.createAuthorizedFetch`) | Verified (`AID.authorized_request`) | Verified (`Client.AuthorizedTransport`) | Verified (`AidClient.authorized_request`) |
+| **Confidential Server Client + AES-GCM Sealing** | Verified (`AIDServer`, `sealPayload`, `openPayload`, `createAuthHandlers`) | Verified (`AIDServer`, `seal_payload`, `open_payload`) | Verified (`ServerClient`, `SealPayload`, `OpenPayload`) | Verified (`AidServerClient`, `seal_payload`, `open_payload`) |
+| **Storage Adapters & Tenant Isolation** | Verified (`MemoryStorage`, `SessionStorage`, `LocalStorage`, `PrefixedStorage`, `FallbackStorage`) | Verified (`MemoryStorage`, `PrefixedStorage`, `FileStorage`) | Verified (`MemoryStorage`, `PrefixedStorage`, `FileStorage`) | Verified (`MemoryStorage`, `PrefixedStorage`, `FileStorage`) |
+| **Canonical 9-Category Error Spec** | Verified (`AIDError`, `aidErrorCode`, `aidErrorCategory`, `aidErrorRecovery`, `isRetryableError`) | Verified (`AIDError`, `aid_error_code`, `aid_error_category`, `aid_error_recovery`, `is_retryable_error`) | Verified (`Error`, `ErrorCodeOf`, `ErrorCategoryOf`, `ErrorRecoveryOf`, `IsRetryableError`) | Verified (`AidError`, `AidErrorCode`, `AidErrorCategory`) |
+| **Secret-Safe Logging & Redaction** | Verified (`createLogger`, `redact`, `redactUrl`) | Verified (`create_logger`, `redact`, `redact_url`) | Verified (`Redact`, `RedactURL`, `Logger`) | Verified (`redact_json`, `redact_url`, `AidLogger`) |
+| **Configuration Diagnostics** | Verified (`validateAIDConfig`, `diagnoseAID`, `AID.validateConfiguration`) | Verified (`validate_aid_config`, `AID.validate_configuration`) | Verified (`ValidateConfig`, `Client.ValidateConfiguration`) | Verified (`validate_aid_config`, `AidClient.validate_configuration`) |
+| **Testing Fixtures** | Verified (`createMockOIDCIssuer`, `createMockSession`, `createMockStorage`, `createMockAuthState`) | Verified (`create_mock_session`, `create_mock_storage`) | Verified (`NewMockSession`, `NewMockStorage`) | Verified (`create_mock_session`, `create_mock_storage`) |
+| **Retryable HTTP Policy + Jitter** | Verified (`isRetryableStatus`, `DEFAULT_RETRY_POLICY`) | Verified (`is_retryable_status`, `RetryPolicy`) | Verified (`IsRetryableStatus`, `RetryPolicy`) | Verified (`is_retryable_status`, `RetryPolicy`) |
+
+## 4. Platform-Specific Capabilities (By Design)
+
+| Capability | Applies To | Notes |
+| --- | --- | --- |
+| Browser Popup Auth (`signInWithPopup`) | TypeScript / JS | Browser `window.open` + origin-pinned `postMessage` handshake |
+| Cross-Tab Sync (`BroadcastChannel` + `storage` + Web Locks) | TypeScript / JS | Browser multi-tab refresh coordination & logout propagation |
+| Browser Sleep/Wake & Online Reconciliation | TypeScript / JS | `visibilitychange`, `window.focus`, `window.online` lifecycle hooks |
+| React Adapter (`ace-id/react`) & Prebuilt UI (`ace-id/ui`) | TypeScript / JS | Framework hooks (`useAuth`, `useAccessToken`, `useUser`) and auth sheet |
+| Browser Multi-Provider Registry (`AIDMultiProvider`) | TypeScript / JS | Isolated storage namespaces per provider in multi-tenant SPAs |
+| Web Fetch Handlers (`createAuthHandlers`, `getServerSession`) | TypeScript / JS | Next.js / Astro / Cloudflare / Node HTTP request/response handlers |

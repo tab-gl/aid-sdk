@@ -9,3 +9,10 @@ coverage/
 test-app/
 examples/popup/.env
 examples/popup/config.local.js
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+rust/target/
+

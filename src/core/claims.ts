@@ -1,5 +1,49 @@
 import type { AIDTokens, AIDUser } from './types.js';
 
+/**
+ * Typed view of verified OpenID Connect ID-token claims.
+ *
+ * Only claims verified against the issuer's JWKS are exposed through this type.
+ */
+export interface AIDIdTokenClaims {
+  iss: string;
+  sub: string;
+  aud: string | string[];
+  exp: number;
+  iat: number;
+  nbf?: number;
+  auth_time?: number;
+  nonce?: string;
+  acr?: string;
+  amr?: string[];
+  azp?: string;
+  at_hash?: string;
+  c_hash?: string;
+  jti?: string;
+  name?: string;
+  given_name?: string;
+  family_name?: string;
+  middle_name?: string;
+  nickname?: string;
+  preferred_username?: string;
+  username?: string;
+  email?: string;
+  email_verified?: boolean;
+  picture?: string;
+  locale?: string;
+  [key: string]: unknown;
+}
+
+/** Return a defensive shallow copy of verified claims so callers cannot mutate SDK state. */
+export function cloneClaims<T extends AIDIdTokenClaims = AIDIdTokenClaims>(
+  claims: AIDIdTokenClaims,
+): T {
+  const copy: Record<string, unknown> = { ...claims };
+  if (Array.isArray(claims.aud)) copy.aud = [...claims.aud];
+  if (Array.isArray(claims.amr)) copy.amr = [...claims.amr];
+  return copy as T;
+}
+
 const RESERVED_CLAIMS = new Set([
   'iss', 'aud', 'exp', 'iat', 'nbf', 'sub',
   'nonce', 'at_hash', 'c_hash', 'auth_time', 'azp', 'jti',

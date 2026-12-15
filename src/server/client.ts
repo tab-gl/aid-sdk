@@ -288,7 +288,13 @@ async function requestJson(
       ...init,
       signal: timeout.signal,
       cache: 'no-store',
+      redirect: 'manual',
     });
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399)) {
+      const msg = `Unexpected HTTP redirect (${response.status || 302}) from OIDC endpoint`;
+      if (authenticationError) throw new AIDAuthenticationError(msg);
+      throw new AIDTokenError(msg);
+    }
 
     const text = await readBoundedText(response);
     let value: unknown = {};

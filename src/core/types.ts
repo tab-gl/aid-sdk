@@ -1,3 +1,4 @@
+import type { AIDEventHooks } from './events.js';
 import type { AIDLogSink } from './logging.js';
 
 export interface AIDStorage {
@@ -29,6 +30,8 @@ export interface AIDConfig {
   autoRefresh?: boolean;
   /** Seconds before expiry at which a token counts as expiring. Defaults to 60. */
   leewaySeconds?: number;
+  /** Seconds before expiry at which the `expiring` event fires. Defaults to `leewaySeconds`. */
+  expiryWarningSeconds?: number;
   /** Clock skew tolerated when verifying ID token times, in seconds. Defaults to 60. */
   clockSkewSeconds?: number;
   /** Additional attempts for retry-safe requests. Defaults to 2; `0` disables. */
@@ -43,6 +46,14 @@ export interface AIDConfig {
   allowedSigningAlgorithms?: string[];
   /** Prefix for storage keys. Defaults to `aid`, giving keys such as `aid:session`. */
   storageKeyPrefix?: string;
+  /**
+   * Synchronize login, logout, and token updates across browser tabs using
+   * storage events and BroadcastChannel (metadata only; tokens are never
+   * broadcast). Defaults to `true` in browsers; inert on servers.
+   */
+  syncTabs?: boolean;
+  /** Optional lifecycle event callbacks (login, logout, refresh, expiry, errors). */
+  hooks?: AIDEventHooks;
   /**
    * Minimum interval between token refreshes that happen only because the token
    * endpoint omitted `expires_in`. Defaults to 60 seconds.
@@ -119,6 +130,12 @@ export interface AIDSession {
   tokens: AIDTokens;
   /** Nonce from the original OIDC authentication; refresh ID tokens may omit it. */
   nonce?: string;
+  /** Verified `auth_time` claim from the ID token (epoch seconds), when present. */
+  authTime?: number;
+  /** Normalized issuer that produced this session; prevents cross-tenant leakage. */
+  issuer?: string;
+  /** Client ID that produced this session; prevents cross-client leakage. */
+  clientId?: string;
 }
 
 /**

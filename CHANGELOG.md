@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.2.6] - 2026-12-15
+
+### Added
+
+- **Shared cross-language OIDC conformance suite (`conformance/oidc-vectors.json`) & automated API-surface parity report (`docs/API-PARITY.md`)**: 98 shared vectors across 10 security & protocol categories executed natively by TypeScript (`test/conformance.test.ts`), Python (`python/tests/test_conformance.py`), Go (`go/conformance_test.go`), and Rust (`rust/tests/conformance.rs`), plus source-extracted drift detection via `npm run check:parity`.
+- **Cross-tab session synchronization & refresh rotation coordination**: token-free `BroadcastChannel` notifications with `storage`-event fallback (`syncTabs`, default `true` in browsers), exclusive cross-tab refresh coordination via Web Locks (`navigator.locks`), concurrent-rotation `invalid_grant` adoption, and stale-tab overwrite protection (`obtainedAt` + `sessionEpoch`).
+- **Session expiry lifecycle events, sleep/wake reconciliation & cancellation**: `aid.on(event, listener)`, `aid.once(event, listener)`, and config `hooks` covering `login`, `logout`, `refresh`, `expiring`, `expired`, `tabSync`, and `error`; `visibilitychange`/`focus`/`online` wake reconciliation; caller `AbortSignal` support (`AIDRequestOptions`) on `refresh()`, `getValidAccessToken()`, `recoverSession()`, `fetchUserProfile()`, and `validateConfiguration()`; and full `aid.destroy()` abort + listener cleanup.
+- **Safe session introspection & health**: `aid.introspectSession()`, `deriveSessionHealth()`, and `'refreshing'` session status provide token-free metadata (`status`, `health`, `authenticated`, `subject`, `issuer`, `clientId`, `scopes`, `expiresAt`, `obtainedAt`, `remainingMs`, `expiryUnknown`, `hasRefreshToken`, `hasIdToken`, `authTime`).
+- **Verified ID-token claims access**: `aid.getIdTokenClaims()` (synchronous cached verified claims) and `aid.getVerifiedIdTokenClaims()` (JWKS-verified with subject matching, never returning unverified payloads).
+- **Offline-aware silent session recovery**: `aid.recoverSession()` restores or proactively refreshes sessions on startup without destroying recoverable state when offline (`navigator.onLine === false`) or encountering transient network errors.
+- **Origin-allowlisted authorized fetch wrapper**: `createAuthorizedFetch()` / `aid.createAuthorizedFetch()` attaches Bearer tokens strictly to allowlisted origins (defaulting to the redirect origin) and retries once after a single-flight refresh on HTTP `401`.
+- **Multi-provider manager**: `AIDMultiProvider` / `createMultiProviderAID()` coordinates multiple named OIDC providers with isolated prefixed storage (`PrefixedStorage`, `FallbackStorage`, `createSafeBrowserStorage`).
+- **Canonical 9-category error contract across all SDKs**: `AIDError.category` (`AIDErrorCategory`), `AIDError.recovery`, `aidErrorCategory()`, and `aidErrorRecovery()` unified across TypeScript, Python, Go, and Rust (documented in `docs/ERROR-SPECIFICATION.md`).
+- **React v0.2.6 hooks**: `useAceIDSessionInfo()`, `useAceIDClaims()`, plus `isRefreshing`, `sessionInfo`, `claims`, and `recoverSession` on `useAuth()` / `useAceIDState()` / `useAceIDActions()`.
+- **Testing fixtures, diagnostics CLI & benchmarks**: `createMockSession()`, `createMockStorage()`, and `createMockAuthState()` in `ace-id/testing`; secret-safe `npm run diagnose` (`scripts/diagnose.mjs`); and reproducible `npm run benchmark` (`scripts/benchmark.mjs`).
+- **Production documentation & policies**: `docs/SECURITY-ARCHITECTURE.md` (with Mermaid sequence diagrams, threat model, framework presets, provider matrix, and production checklist), `docs/ERROR-SPECIFICATION.md`, `docs/API-PARITY.md`, `docs/MIGRATION-0.2.5-TO-0.2.6.md`, `docs/STORAGE-SECURITY.md`, `SECURITY.md`, `SUPPORT.md`, and `examples/vite-react/main.tsx`.
+- **Multi-language SDKs**:
+  - **Python SDK** (`python/`, package `ace-id` / module `ace_id`, Python 3.10+, `cryptography`, public PKCE + confidential server clients, AES-256-GCM sealed payloads, `FileStorage` with `0600` permissions, CI in `.github/workflows/python.yml`).
+  - **Go SDK** (`go/`, module `github.com/tab-gl/aid-sdk/go`, package `aceid`, Go 1.22+, **zero external dependencies**, `AuthorizedTransport` `http.RoundTripper`, public PKCE + confidential server clients, CI in `.github/workflows/go.yml`).
+  - **Rust SDK** (`rust/`, crate `ace-id` / `ace_id`, Rust 1.75+, async Tokio + `rustls`, public PKCE + confidential server clients, CI in `.github/workflows/rust.yml`).
+
+### Security
+
+- **SSRF & metadata protection across TS, Python, Go, and Rust**: blocks RFC 1918 private networks, CGNAT (`100.64.0.0/10`), link-local and cloud metadata hosts (`169.254.169.254`, `fe80::/10`, `metadata.google.internal`, `metadata.internal`, `instance-data`), IPv6 ULA (`fc00::/7`), unspecified/multicast ranges, IPv4-mapped IPv6 bypasses (`::ffff:...`), URL credentials/fragments, ASCII control characters, and non-loopback HTTPS issuers pivoting to loopback endpoints across discovery, authorization, token, UserInfo, revocation, logout, and JWKS URIs.
+- **Secret-safe error & log sanitization**: `AIDError` constructors and structured redaction scrub standalone & embedded JWTs, `Bearer`/`Basic` credentials, sensitive keys, `URL` objects, and query/fragment secrets across all 4 SDKs.
+- **Hardened JWT verification**: enforces strict asymmetric algorithm allowlists even on direct `verifyIdToken()` calls, rejects forbidden JWS headers (`jwk`, `jku`, `x5u`, `x5c`, `crit`), and rejects non-finite (`NaN`/`Infinity`) numeric date claims (`exp`, `nbf`, `iat`, `auth_time`).
+- **Tenant & client storage isolation**: persisted sessions are stamped with `(issuer, clientId)` so misconfigured or multi-tenant clients ignore foreign sessions without destroying them (backwards-compatible with v0.2.5 sessions).
+- **Security & reliability regression suites**: dedicated adversarial, concurrency, SSRF, fuzzing, and lifecycle suites in `test/security-and-reliability.test.ts` and `python/tests/test_security_and_reliability.py`.
+
+### Improved
+
+- `DiscoveryCache` honors HTTP `Cache-Control` (`no-store`/`no-cache`/`max-age` clamping) and enforces bounded capacity (`maxEntries: 64`); JWKS caches bound capacity (`16` entries) with rotation cooldowns.
+- Bounded HTTP retries apply 50%–100% jitter, honor HTTP-date and delta-seconds `Retry-After`, exclude `501`/`505`, and never retry single-use authorization-code or refresh-token exchanges.
+- In-memory session snapshot caching reduces redundant browser storage reads and JSON parses while staying fresh across external writes and cross-tab updates.
+- Concurrent `fetchUserProfile()` calls are deduplicated via `SingleFlight`, preventing duplicate UserInfo network requests across simultaneous consumers.
+- `getAuthState()` preserves `'refresh-failed'` status while the underlying stored session remains unchanged instead of immediately resetting to `'expired'`/`'expiring'`.
+- `TabSyncManager` isolates browser-only globals (`window`, `BroadcastChannel`) and recovers gracefully from throwing or unavailable browser storage/channel APIs.
+
 ## [0.2.5] - 2026-11-29
 
 ### Added

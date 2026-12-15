@@ -1,6 +1,6 @@
 {
   "name": "ace-id",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Official JavaScript/TypeScript SDK for Ace ID (OpenID Connect).",
   "type": "module",
   "sideEffects": false,
@@ -82,11 +82,14 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run typecheck && npm run test && npm run build && npm run check:bundle && npm run verify:package",
+    "prepublishOnly": "npm run typecheck && npm run test && npm run build && npm run check:bundle && npm run verify:package && npm run check:parity",
     "check:bundle": "node scripts/check-bundle-size.mjs",
+    "check:parity": "node scripts/generate-api-parity-report.mjs --check",
+    "diagnose": "node scripts/diagnose.mjs",
+    "benchmark": "node scripts/benchmark.mjs",
     "verify:package": "node scripts/verify-package.mjs",
     "verify:tarball": "node scripts/verify-installed-tarball.mjs",
-    "verify": "npm run build && npm run check:bundle && npm run verify:package"
+    "verify": "npm run build && npm run check:bundle && npm run verify:package && npm run check:parity"
   },
   "dependencies": {
     "jose": "^5.9.6"

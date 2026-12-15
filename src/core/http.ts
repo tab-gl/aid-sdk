@@ -22,6 +22,18 @@ export class ResponseSizeError extends Error {
 }
 
 /**
+ * Thrown when an OIDC back-channel endpoint returns an HTTP redirect.
+ * Following arbitrary 3xx responses enables SSRF redirects to private or
+ * cloud-metadata addresses and can leak authorization credentials.
+ */
+export class RedirectNotAllowedError extends Error {
+  constructor(readonly status: number) {
+    super(`Unexpected HTTP redirect (${status}) from OIDC endpoint; redirects are disabled for SSRF protection`);
+    this.name = 'RedirectNotAllowedError';
+  }
+}
+
+/**
  * Read a response body as text, refusing to buffer more than `maxBytes`.
  *
  * The declared Content-Length is checked first (cheap rejection), then the
@@ -142,18 +154,28 @@ export function isRetryableStatus(status: number): boolean {
     (status >= 500 && status <= 599 && status !== 501 && status !== 505);
 }
 
-/** Honour `Retry-After` when the server sends one, in either supported format. */
-export function retryAfterMs(response: Response): number | undefined {
-  const header = response.headers.get('retry-after');
+/** Parse a raw `Retry-After` header value into milliseconds (delta-seconds or HTTP-date). */
+export function parseRetryAfterMs(header: string | null | undefined, nowMs = Date.now()): number | undefined {
   if (!header) return undefined;
-  const seconds = Number(header);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-  const date = Date.parse(header);
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+    return undefined;
+  }
+  if (!/[a-zA-Z]/.test(trimmed)) return undefined;
+  const date = Date.parse(trimmed);
   if (Number.isFinite(date)) {
-    const delta = date - Date.now();
+    const delta = date - nowMs;
     return delta > 0 ? delta : 0;
   }
   return undefined;
+}
+
+/** Honour `Retry-After` when the server sends one, in either supported format. */
+export function retryAfterMs(response: Response): number | undefined {
+  return parseRetryAfterMs(response.headers.get('retry-after'));
 }
 
 export interface RequestOptions {
@@ -212,8 +234,22 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function combineSignals(timeoutSignal: AbortSignal, callerSignal?: AbortSignal): AbortSignal {
+const responseTimeoutDisposers = new WeakMap<Response, () => void>();
+
+/** Dispose any body-read timeout timer attached to a `fetchWithRetry` response. */
+export function disposeResponseTimeout(response: Response): void {
+  const dispose = responseTimeoutDisposers.get(response);
+  if (dispose) {
+    responseTimeoutDisposers.delete(response);
+    dispose();
+  }
+}
+
+export function combineSignals(timeoutSignal: AbortSignal, callerSignal?: AbortSignal): AbortSignal {
   if (!callerSignal) return timeoutSignal;
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([timeoutSignal, callerSignal]);
+  }
   const controller = new AbortController();
   const forward = (source: AbortSignal): void => {
     if (source.aborted) {
@@ -252,9 +288,14 @@ export async function fetchWithRetry(
         ...init,
         signal: combineSignals(timeout.signal, options.signal),
         cache: 'no-store',
+        redirect: 'manual',
       });
+      if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399)) {
+        throw new RedirectNotAllowedError(response.status || 302);
+      }
       if (!isRetryableStatus(response.status) || attempt === policy.maxRetries) {
         keepTimerForBody = true;
+        responseTimeoutDisposers.set(response, timeout.dispose);
         return response;
       }
       // Drain nothing: the body is discarded with the response object.
@@ -265,6 +306,7 @@ export async function fetchWithRetry(
       await sleep(delay, options.signal);
     } catch (err) {
       lastError = err;
+      if (err instanceof RedirectNotAllowedError) throw err;
       if (options.signal?.aborted) throw err;
       if (attempt === policy.maxRetries) throw err;
       await sleep(backoffDelay(attempt, policy), options.signal);
@@ -286,7 +328,12 @@ export async function requestJson(
 ): Promise<{ response: Response; payload: Record<string, unknown>; text: string }> {
   const response = await fetchWithRetry(url, init, options);
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
-  const text = await readBoundedText(response, maxBytes);
+  let text: string;
+  try {
+    text = await readBoundedText(response, maxBytes);
+  } finally {
+    disposeResponseTimeout(response);
+  }
   let value: unknown = {};
   if (text.trim()) {
     value = JSON.parse(text) as unknown;
@@ -299,7 +346,7 @@ export async function requestJson(
 
 /** True for the failures a caller may retry: timeouts, aborts and transport errors. */
 export function isRetryableNetworkError(err: unknown): boolean {
-  if (err instanceof ResponseSizeError) return false;
+  if (err instanceof ResponseSizeError || err instanceof RedirectNotAllowedError) return false;
   if (err instanceof DOMException) return err.name === 'TimeoutError' || err.name === 'AbortError';
   if (err instanceof Error) {
     return err.name === 'TimeoutError' || err.name === 'AbortError' || err instanceof TypeError;

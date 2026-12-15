@@ -1,4 +1,6 @@
 import type { OIDCDiscoveryDocument } from '../core/discovery.js';
+import type { AIDSessionState } from '../core/session-state.js';
+import type { AIDSession, AIDStorage, AIDTokens, AIDUser } from '../core/types.js';
 
 export interface MockOIDCOptions {
   issuer?: string;
@@ -120,5 +122,127 @@ export function createMockOIDCIssuer(options: MockOIDCOptions = {}): MockOIDCIss
     setUser: (next) => {
       user = next;
     },
+  };
+}
+
+export interface MockSessionOptions {
+  user?: Partial<AIDUser>;
+  tokens?: Partial<AIDTokens>;
+  /** Relative expiry from `now` in seconds. Pass `null` for an unknown-expiry token. Defaults to 3600. */
+  expiresInSeconds?: number | null;
+  nonce?: string;
+  authTime?: number;
+  now?: number;
+}
+
+/**
+ * Create a deterministic {@link AIDSession} fixture for unit and component tests
+ * without calling a real identity provider.
+ */
+export function createMockSession(options: MockSessionOptions = {}): AIDSession {
+  const now = options.now ?? Date.now();
+  const expiresIn = options.expiresInSeconds === undefined ? 3600 : options.expiresInSeconds;
+  const user: AIDUser = {
+    sub: 'mock-user',
+    email: 'mock@example.test',
+    name: 'Mock User',
+    ...options.user,
+  };
+  const reportedLifetime = expiresIn === null ? undefined : (expiresIn >= 0 ? expiresIn : 3600);
+  const expiresAt = expiresIn === null ? undefined : now + expiresIn * 1000;
+  const obtainedAt = expiresIn !== null && expiresIn < 0 && expiresAt !== undefined
+    ? expiresAt - 3600 * 1000
+    : now;
+  const tokens: AIDTokens = {
+    accessToken: 'mock-access-token',
+    refreshToken: 'mock-refresh-token',
+    idToken: 'mock.id.token',
+    tokenType: 'Bearer',
+    obtainedAt,
+    scope: 'openid profile email',
+    ...(reportedLifetime !== undefined ? { expiresIn: reportedLifetime } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...options.tokens,
+  };
+  return {
+    user,
+    tokens,
+    nonce: options.nonce ?? 'mock-nonce',
+    ...(options.authTime !== undefined ? { authTime: options.authTime } : {}),
+  };
+}
+
+export interface MockStorage extends AIDStorage {
+  snapshot(): Record<string, string>;
+  keys(): string[];
+  clear(): void;
+  readonly reads: number;
+  readonly writes: number;
+}
+
+/**
+ * Inspectable in-memory {@link AIDStorage} adapter for tests and SSR stories.
+ * Optionally seeds an initial session under `${prefix}:session`.
+ */
+export function createMockStorage(
+  initial: { session?: AIDSession; prefix?: string; entries?: Record<string, string> } = {},
+): MockStorage {
+  const map = new Map<string, string>(Object.entries(initial.entries ?? {}));
+  if (initial.session) {
+    map.set(`${initial.prefix ?? 'aid'}:session`, JSON.stringify(initial.session));
+  }
+  let reads = 0;
+  let writes = 0;
+  return {
+    get(key) {
+      reads += 1;
+      return map.has(key) ? (map.get(key) as string) : null;
+    },
+    set(key, value) {
+      writes += 1;
+      map.set(key, value);
+    },
+    remove(key) {
+      writes += 1;
+      map.delete(key);
+    },
+    snapshot: () => Object.fromEntries(map.entries()),
+    keys: () => [...map.keys()],
+    clear: () => {
+      map.clear();
+    },
+    get reads() {
+      return reads;
+    },
+    get writes() {
+      return writes;
+    },
+  };
+}
+
+/** Build any {@link AIDSessionState} snapshot for UI component tests. */
+export function createMockAuthState(
+  status: AIDSessionState['status'],
+  options: MockSessionOptions & { error?: Error } = {},
+): AIDSessionState {
+  if (status === 'unauthenticated') return { status: 'unauthenticated' };
+  const session = createMockSession(
+    status === 'expired' && options.expiresInSeconds === undefined
+      ? { ...options, expiresInSeconds: -60 }
+      : options,
+  );
+  if (status === 'expired') return { status: 'expired', session };
+  if (status === 'refreshing') return { status: 'refreshing', session };
+  if (status === 'refresh-failed') {
+    return {
+      status: 'refresh-failed',
+      error: options.error ?? new Error('Mock refresh failed'),
+      session,
+    };
+  }
+  return {
+    status: 'authenticated',
+    session,
+    expiryUnknown: session.tokens.expiresAt === undefined,
   };
 }

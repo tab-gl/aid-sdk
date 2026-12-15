@@ -1,6 +1,17 @@
 export { AID } from './browser/client.js';
-export type { AIDProfileOptions, AIDRefreshOptions } from './browser/client.js';
-export { MemoryStorage, SessionStorage, LocalStorage } from './browser/storage.js';
+export type { AIDProfileOptions, AIDRefreshOptions, AIDRequestOptions } from './browser/client.js';
+export {
+  MemoryStorage,
+  SessionStorage,
+  LocalStorage,
+  PrefixedStorage,
+  FallbackStorage,
+  createSafeBrowserStorage,
+} from './browser/storage.js';
+export { createAuthorizedFetch } from './browser/authorized-fetch.js';
+export type { AuthorizedFetchOptions } from './browser/authorized-fetch.js';
+export { AIDMultiProvider, createMultiProviderAID } from './browser/multi-provider.js';
+export type { MultiProviderOptions, MultiProviderStateChange } from './browser/multi-provider.js';
 export { createCodeVerifier, createCodeChallenge } from './browser/pkce.js';
 export {
   AIDError,
@@ -13,10 +24,12 @@ export {
   AIDSessionError,
   AIDProfileError,
   aidErrorCode,
+  aidErrorCategory,
+  aidErrorRecovery,
   isAIDError,
   isRetryableError,
 } from './core/errors.js';
-export type { AIDErrorCode } from './core/errors.js';
+export type { AIDErrorCode, AIDErrorCategory } from './core/errors.js';
 export type {
   AIDConfig,
   AIDAuthorizationOptions,
@@ -27,6 +40,7 @@ export type {
   AIDUser,
   AIDProjectConfig,
 } from './core/types.js';
+export type { AIDIdTokenClaims } from './core/claims.js';
 export {
   DEFAULT_UNKNOWN_EXPIRY_REFRESH_INTERVAL_MS,
   hasKnownExpiry,
@@ -36,17 +50,30 @@ export {
 export type { TokenRefreshPolicy } from './core/tokens.js';
 export { clearJwksCache, jwksCacheSize } from './core/jwt.js';
 
-// Session state
-export { deriveSessionState } from './core/session-state.js';
+// Session state & introspection
+export { deriveSessionState, deriveSessionHealth, introspectSessionData } from './core/session-state.js';
 export type {
   AIDSessionState,
   AIDSessionStatus,
+  AIDSessionHealth,
+  AIDSessionInfo,
   AIDSessionListener,
   AIDSessionStateAuthenticated,
   AIDSessionStateUnauthenticated,
+  AIDSessionStateRefreshing,
   AIDSessionStateExpired,
   AIDSessionStateRefreshFailed,
 } from './core/session-state.js';
+
+// Lifecycle event hooks
+export { AuthEventBus } from './core/events.js';
+export type {
+  AIDErrorOperation,
+  AIDEventHooks,
+  AIDEventListener,
+  AIDEventMap,
+  AIDEventName,
+} from './core/events.js';
 
 // Configuration diagnostics
 export { validateAIDConfig, summarizeAIDChecks } from './core/config.js';

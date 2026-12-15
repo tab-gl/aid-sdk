@@ -129,7 +129,7 @@ export function validateAIDConfig(config: unknown): AIDConfigReport {
         : `${field} must be a positive finite number (default ${defaultValue}).`);
   }
 
-  for (const field of ['unknownExpiryRefreshIntervalMs', 'leewaySeconds', 'clockSkewSeconds'] as const) {
+  for (const field of ['unknownExpiryRefreshIntervalMs', 'leewaySeconds', 'expiryWarningSeconds', 'clockSkewSeconds'] as const) {
     const candidate = value[field];
     if (candidate === undefined) continue;
     check(checks, field, isNonNegativeFinite(candidate),
@@ -158,6 +158,23 @@ export function validateAIDConfig(config: unknown): AIDConfigReport {
       typeof value.autoRefresh === 'boolean'
         ? `autoRefresh is ${value.autoRefresh ? 'enabled' : 'disabled'}.`
         : 'autoRefresh must be a boolean.');
+  }
+
+  if (value.syncTabs !== undefined) {
+    check(checks, 'sync-tabs', typeof value.syncTabs === 'boolean',
+      typeof value.syncTabs === 'boolean'
+        ? `syncTabs is ${value.syncTabs ? 'enabled' : 'disabled'}.`
+        : 'syncTabs must be a boolean.');
+  }
+
+  if (value.hooks !== undefined) {
+    const hooks = value.hooks;
+    const valid = !!hooks && typeof hooks === 'object' && !Array.isArray(hooks) &&
+      Object.values(hooks as Record<string, unknown>).every(
+        (fn) => fn === undefined || typeof fn === 'function',
+      );
+    check(checks, 'hooks', valid,
+      valid ? 'hooks contains valid callback functions.' : 'hooks must be an object whose defined values are functions.');
   }
 
   if (value.additionalRedirectOrigins !== undefined) {

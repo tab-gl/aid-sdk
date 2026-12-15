@@ -47,6 +47,8 @@ jobs:
         run: npm run check:bundle
       - name: Verify package exports and payload
         run: npm run verify:package
+      - name: Verify cross-language API parity report
+        run: npm run check:parity
       - name: Check publish contents
         run: npm pack --dry-run
       - name: Install and verify the generated tarball

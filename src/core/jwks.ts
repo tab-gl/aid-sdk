@@ -1,4 +1,6 @@
 import { createRemoteJWKSet } from 'jose';
+import { hasObfuscatedHostSyntax, isProhibitedInternalHost } from './discovery.js';
+import { AIDTokenError } from './errors.js';
 
 /**
  * Bounded, issuer-keyed cache of remote JWK sets.
@@ -35,10 +37,26 @@ export interface JwksCacheOptions {
 
 /** Return the cached remote JWK set for `jwksUri`, creating it on first use. */
 export function jwksFor(jwksUri: string, options: JwksCacheOptions = {}): RemoteJWKSet {
+  if (hasObfuscatedHostSyntax(jwksUri)) {
+    throw new AIDTokenError('JWKS URI contains an obfuscated, non-canonical, or prohibited host');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(jwksUri);
+  } catch (err) {
+    throw new AIDTokenError('JWKS URI is not a valid URL', err);
+  }
+  if (isProhibitedInternalHost(parsed.hostname)) {
+    throw new AIDTokenError('JWKS URI must not point to a prohibited private, link-local, or metadata host');
+  }
+  if (parsed.username || parsed.password || jwksUri.includes('#') || parsed.hash) {
+    throw new AIDTokenError('JWKS URI must not contain user information or a fragment');
+  }
+
   const cached = jwksSets.get(jwksUri);
   if (cached) return cached;
 
-  const created = createRemoteJWKSet(new URL(jwksUri), {
+  const created = createRemoteJWKSet(parsed, {
     cooldownDuration: options.cooldownMs ?? DEFAULT_JWKS_COOLDOWN_MS,
     ...(options.timeoutMs !== undefined ? { timeoutDuration: options.timeoutMs } : {}),
   });

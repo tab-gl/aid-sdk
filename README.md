@@ -1,24 +1,35 @@
 # Ace ID SDK
 
-JavaScript/TypeScript, Android, and iOS SDKs for authenticating users with Ace ID through OpenID Connect (OIDC) Authorization Code + PKCE.
+JavaScript/TypeScript, Python, Go, Rust, Android, and iOS SDKs for authenticating users with Ace ID through OpenID Connect (OIDC) Authorization Code + PKCE.
 
 **Documentation:** [docs.ace-base.cc/projects/ace-id-sdk](https://docs.ace-base.cc/projects/ace-id-sdk)  
 **Source:** [tab-gl/aid-sdk](https://github.com/tab-gl/aid-sdk)
 
-## Release target: v0.2.5
+## Release target: v0.2.6
 
-The coordinated v0.2.5 artifacts are built and validated by the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). See the [release checklist](RELEASE-CHECKLIST.md) for outstanding production sign-off gates.
+The coordinated v0.2.6 artifacts are built and validated by CI, a shared **98-vector cross-language OIDC conformance suite** (`conformance/oidc-vectors.json`), an automated source-verified [API Parity Report](docs/API-PARITY.md), and the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). Python, Go, and Rust SDKs live in `python/`, `go/`, and `rust/` with dedicated CI workflows.
 
-| Platform | v0.2.5 artifact |
+**Key v0.2.6 documentation:**
+- [Security Architecture & Production Guide](docs/SECURITY-ARCHITECTURE.md) (Mermaid sequence diagrams, threat model, framework presets, provider compatibility matrix, deployment checklist)
+- [Cross-Language Error Specification](docs/ERROR-SPECIFICATION.md)
+- [API-Surface & Conformance Parity Report](docs/API-PARITY.md)
+- [Migration Guide: v0.2.5 → v0.2.6](docs/MIGRATION-0.2.5-TO-0.2.6.md)
+- [Browser Storage Security](docs/STORAGE-SECURITY.md)
+- [Security Policy](SECURITY.md) · [SDK Support Policy](SUPPORT.md) · [Release Checklist](RELEASE-CHECKLIST.md)
+
+| Platform | v0.2.6 artifact / path |
 | --- | --- |
-| JavaScript / TypeScript | `ace-id@0.2.5` on [npm](https://www.npmjs.com/package/ace-id) |
-| Android | `ace-id-sdk-android-0.2.5.aar`; Maven Central staging/publish workflow |
-| iOS (Swift Package) | `0.2.5` source tag and archive; no binary framework |
+| JavaScript / TypeScript | `ace-id@0.2.6` on [npm](https://www.npmjs.com/package/ace-id) |
+| Python (3.10+) | [`python/`](python/README.md) (`pip install ace-id`) |
+| Go (1.22+, zero external deps) | [`go/`](go/README.md) (`github.com/tab-gl/aid-sdk/go`) |
+| Rust (1.75+, async Tokio) | [`rust/`](rust/README.md) (crate `ace-id`) |
+| Android | `ace-id-sdk-android-0.2.6.aar`; Maven Central staging/publish workflow |
+| iOS (Swift Package) | `0.2.6` source tag and archive; no binary framework |
 
 ## JavaScript / TypeScript
 
 ```bash
-npm install ace-id@0.2.5
+npm install ace-id@0.2.6
 ```
 
 Node.js runtimes require Node 20 or newer for the global Web Crypto API. Browser use requires Web Crypto in a secure context (HTTPS or localhost).
@@ -129,21 +140,42 @@ document.querySelector("#sign-in")?.addEventListener("click", () => sheet.open()
 
 `client` must use the popup-only callback route (call `handlePopupCallback()` there); `redirectClient` must use the top-level callback route (call `handleCallback()` there). Configure both with the same storage so either successful flow updates the same session. Use the provider hints supported by your issuer—provider IDs are not standardized by OIDC. Built-in icons are `google`, `apple`, `microsoft`, `github`, `email`, and `key`; custom providers can use `{ text: "SSO" }` or `{ src: "/provider.svg" }`. `theme` accepts light/dark palettes and color overrides; `brand` accepts a name, eyebrow, and HTTPS or same-origin logo. The bundled Figtree font is licensed under OFL-1.1 (see `FONT-LICENSE.txt`). Closing the sheet during a popup attempt cancels it; closing the sign-in popup or declining at the provider displays the cancellation state. The sheet's success, error, loading, and cancellation states are exposed to assistive technology and through the controller's `state` property.
 
-Session state, refresh and profile:
+Session state, expiry events, introspection, authorized fetch, refresh and profile:
 
 ```ts
 const stop = aid.onAuthStateChange((state) => {
   switch (state.status) {
     case "authenticated": return renderDashboard(state.session.user);
+    case "refreshing": return showRefreshingBadge();
+    case "expiring": return warnExpiring();
     case "expired": return refreshOrPrompt();
     case "refresh-failed": return showRetry(state.error);
     case "unauthenticated": return renderSignIn();
   }
 });
 
+aid.on("expiring", ({ expiresInSeconds }) => notify(`Expiring in ${expiresInSeconds}s`));
+aid.on("tabSync", ({ event }) => console.log("Synced across tabs:", event));
+
+const info = aid.introspectSession();           // token-free session health & metadata
+const claims = await aid.getVerifiedIdTokenClaims();
+const session = await aid.recoverSession();     // offline-aware silent recovery
+const apiFetch = aid.createAuthorizedFetch({ allowedOrigins: ["https://api.example.com"] });
+const res = await apiFetch("https://api.example.com/me");
+
 const token = await aid.getValidAccessToken();  // refreshes when needed
-const user = await aid.fetchUserProfile();      // UserInfo, subject-checked
+const user = await aid.fetchUserProfile();      // UserInfo, single-flight + subject-checked
 ```
+
+See also: [Storage Security Guide](docs/STORAGE-SECURITY.md) · [Vite + React example](examples/vite-react/main.tsx)
+
+## Python, Go, and Rust SDKs
+
+All three server/CLI SDKs implement the same OIDC Authorization Code + PKCE (`S256`) public client (`AID` / `Client` / `AidClient`), confidential HTTP Basic server client (`AIDServer` / `ServerClient` / `AidServerClient`), asymmetric-only JWKS verification, single-flight refresh and profile deduplication, AES-256-GCM sealed session payloads, and redacted logging:
+
+- **Python (`python/`)**: `pip install ace-id` — see [`python/README.md`](python/README.md)
+- **Go (`go/`)**: `go get github.com/tab-gl/aid-sdk/go@v0.2.6` (zero external dependencies) — see [`go/README.md`](go/README.md)
+- **Rust (`rust/`)**: `ace-id = "0.2.6"` (async Tokio + `rustls`) — see [`rust/README.md`](rust/README.md)
 
 Entry points: `ace-id` (browser/Node), `ace-id/ui` (framework-agnostic browser sheet), `ace-id/react`,
 `ace-id/server`, `ace-id/diagnostics`, `ace-id/testing`. Each is
@@ -188,11 +220,11 @@ sink. Without a `logger` or `debug: true`, the SDK logs nothing.
 
 ## Android (Maven Central)
 
-Use after the v0.2.5 Maven Central publication has completed:
+Use after the v0.2.6 Maven Central publication has completed:
 
 ```kotlin
 dependencies {
-    implementation("cc.ace-base:ace-id-android:0.2.5")
+    implementation("cc.ace-base:ace-id-android:0.2.6")
 }
 ```
 

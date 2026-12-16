@@ -12,14 +12,28 @@ on:
       - 'go/**'
       - 'conformance/**'
       - '.github/workflows/go.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Go SDK version to tag (without v, e.g. 0.2.6)'
+        required: true
+        default: '0.2.6'
+        type: string
+      publish:
+        description: 'Publish by creating the Go module version tag after tests pass'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   test:
+    name: Test (Go ${{ matrix.go-version }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         go-version: ['1.22', '1.23']
     defaults:
@@ -40,3 +54,56 @@ jobs:
             grep -E '(FAIL|Error|panic|\.go:[0-9]+:)' "$RUNNER_TEMP/go-test.log" | head -n 30 | sed 's/^/::error::/'
             exit 1
           }
+
+  publish:
+    name: Publish Go module version
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Validate version
+        id: version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Version must be semantic version without the leading v (for example 0.2.6)."
+            exit 1
+          fi
+          echo "tag=go/v$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Create Go module tag
+        uses: actions/github-script@v7
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        with:
+          script: |
+            const tag = process.env.TAG;
+            const { owner, repo } = context.repo;
+            const ref = `refs/tags/${tag}`;
+
+            try {
+              await github.rest.git.getRef({ owner, repo, ref: ref.replace(/^refs\//, '') });
+              core.setFailed(`Tag ${tag} already exists. Go module versions are immutable; choose a new version.`);
+              return;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            const { data: branch } = await github.rest.git.getRef({
+              owner,
+              repo,
+              ref: 'heads/main'
+            });
+
+            await github.rest.git.createRef({
+              owner,
+              repo,
+              ref,
+              sha: branch.object.sha
+            });
+
+            core.notice(`Created ${tag} at ${branch.object.sha}. The Go module proxy can now discover this version.`);

@@ -1,0 +1,131 @@
+name: Publish Rust SDK to crates.io
+
+on:
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/crates-io.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Crate version to publish (must match rust/Cargo.toml)"
+        required: true
+        default: "0.2.6"
+        type: string
+      publish:
+        description: "Publish to crates.io (main branch only)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Rust crate and package
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets
+
+      - name: Run tests
+        run: cargo test --all-targets --verbose
+
+      - name: Verify crates.io package
+        run: cargo publish --dry-run
+
+  publish:
+    name: Publish ace-id to crates.io
+    needs: verify
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' &&
+          inputs.publish == true &&
+          github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Validate crate identity and version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          PACKAGE_JSON="$(cargo metadata --no-deps --format-version 1 --manifest-path rust/Cargo.toml)"
+          CRATE_NAME="$(printf '%s' "$PACKAGE_JSON" | jq -er '.packages[] | select(.manifest_path | endswith("/rust/Cargo.toml")) | .name')"
+          CRATE_VERSION="$(printf '%s' "$PACKAGE_JSON" | jq -er '.packages[] | select(.manifest_path | endswith("/rust/Cargo.toml")) | .version')"
+          test "$CRATE_NAME" = "ace-id" || {
+            echo "::error::Expected crate name ace-id; found $CRATE_NAME"
+            exit 1
+          }
+          test "$CRATE_VERSION" = "$REQUESTED_VERSION" || {
+            echo "::error::Requested $REQUESTED_VERSION but rust/Cargo.toml declares $CRATE_VERSION"
+            exit 1
+          }
+
+      - name: Check crates.io version availability
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          response="$RUNNER_TEMP/crates-io-version.json"
+          status="$(curl --silent --show-error --output "$response" --write-out '%{http_code}' \
+            --header 'User-Agent: tab-gl/aid-sdk crates-io-publish-workflow' \
+            "https://crates.io/api/v1/crates/ace-id/$REQUESTED_VERSION")"
+          case "$status" in
+            404)
+              echo "ace-id $REQUESTED_VERSION is not published; continuing."
+              ;;
+            200)
+              echo "::error::ace-id $REQUESTED_VERSION is already published. Crates.io versions are immutable."
+              exit 1
+              ;;
+            *)
+              cat "$response"
+              echo "::error::Unexpected crates.io API response: HTTP $status"
+              exit 1
+              ;;
+          esac
+
+      - name: Require crates.io publishing token
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::Missing CARGO_REGISTRY_TOKEN. Add a crates.io API token as a repository Actions secret before enabling the publish input."
+            exit 1
+          fi
+
+      - name: Publish crate
+        working-directory: rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish

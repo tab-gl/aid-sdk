@@ -88,6 +88,9 @@ export function validatePostLogoutRedirect(
   redirectUri: string,
   additionalOrigins: readonly string[] = [],
 ): string {
+  if (typeof target !== 'string' || target.trim().length === 0 || CONTROL_CHARACTERS.test(target)) {
+    throw new AIDError('CONFIGURATION_ERROR', 'signOut redirectTo must be a valid absolute URL without control characters');
+  }
   let candidate: URL;
   let callback: URL;
   try {
@@ -145,6 +148,9 @@ export function assertCallbackUrl(
   redirectUri: string,
   options: CallbackUrlOptions = {},
 ): URL {
+  if (typeof rawUrl !== 'string' || CONTROL_CHARACTERS.test(rawUrl)) {
+    throw new AIDCallbackError('Callback URL is not a valid URL');
+  }
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -172,7 +178,7 @@ export function assertCallbackUrl(
   if (parsed.searchParams.has('redirect_uri')) {
     throw new AIDCallbackError('Callback URL must not contain a redirect_uri parameter');
   }
-  for (const parameter of ['code', 'state', 'error', 'iss']) {
+  for (const parameter of ['code', 'state', 'error', 'error_description', 'iss']) {
     if (parsed.searchParams.getAll(parameter).length > 1) {
       throw new AIDCallbackError(`Callback URL contains duplicate "${parameter}" parameters`);
     }

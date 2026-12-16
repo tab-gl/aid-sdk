@@ -1,0 +1,90 @@
+name: Cross-Language Conformance & Differential Matrix
+
+on:
+  pull_request:
+    paths:
+      - 'conformance/**'
+      - 'scripts/generate-api-parity-report.mjs'
+      - 'docs/API-PARITY.md'
+      - 'src/**'
+      - 'test/conformance.test.ts'
+      - 'python/**'
+      - 'go/**'
+      - 'rust/**'
+      - '.github/workflows/conformance.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'conformance/**'
+      - 'src/**'
+      - 'python/**'
+      - 'go/**'
+      - 'rust/**'
+      - '.github/workflows/conformance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  four-way-conformance:
+    name: 4-Language OIDC Conformance & SSRF Verification (TS, Python, Go, Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Setup Node 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+          cache: npm
+      - name: Setup Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Setup Go 1.23
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.23'
+          cache: false
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify API parity report (source-extracted)
+        run: node scripts/generate-api-parity-report.mjs --check
+
+      - name: TypeScript conformance + security & SSRF suite
+        run: |
+          npm ci --no-fund
+          npx vitest run test/conformance.test.ts test/security-and-reliability.test.ts
+
+      - name: Python conformance + security & SSRF suite
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "python[dev]"
+          pytest -v python/tests/test_conformance.py python/tests/test_security_and_reliability.py
+
+      - name: Go conformance + SSRF suite (with race detector)
+        working-directory: go
+        run: |
+          set -o pipefail
+          go vet ./...
+          go test -race -v -run 'TestSharedOIDCConformanceVectors|TestServerSideSSRF' ./... 2>&1 | tee "$RUNNER_TEMP/go-conf.log" || {
+            grep -E '(FAIL|Error|panic|\.go:[0-9]+:)' "$RUNNER_TEMP/go-conf.log" | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          }
+
+      - name: Rust conformance + SSRF suite
+        working-directory: rust
+        run: |
+          set -o pipefail
+          cargo test --test conformance --test ssrf -- --nocapture 2>&1 | tee "$RUNNER_TEMP/rust-conf.log" || {
+            tail -n 40 "$RUNNER_TEMP/rust-conf.log" | sed 's/^/::error::/'
+            exit 1
+          }

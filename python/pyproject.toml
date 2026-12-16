@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ace-id"
+version = "0.2.6"
+description = "Official Python SDK for Ace ID (OpenID Connect Authorization Code + PKCE)."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "aceyash-dev" }]
+keywords = ["ace-id", "openid-connect", "oidc", "oauth2", "authentication", "pkce", "jwks"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Typing :: Typed",
+]
+dependencies = [
+  "cryptography>=41.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/tab-gl/aid-sdk#readme"
+Repository = "https://github.com/tab-gl/aid-sdk.git"
+Documentation = "https://docs.ace-base.cc/projects/ace-id-sdk"
+Issues = "https://github.com/tab-gl/aid-sdk/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ace_id = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

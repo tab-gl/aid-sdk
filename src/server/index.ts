@@ -18,15 +18,18 @@ export {
   AIDSessionError,
   AIDProfileError,
   aidErrorCode,
+  aidErrorCategory,
+  aidErrorRecovery,
   isAIDError,
   isRetryableError,
 } from '../core/errors.js';
-export type { AIDErrorCode } from '../core/errors.js';
+export type { AIDErrorCode, AIDErrorCategory } from '../core/errors.js';
 export type {
   AIDServerConfig,
   AIDTokens,
   AIDUser,
 } from '../core/types.js';
+export type { AIDIdTokenClaims } from '../core/claims.js';
 export type { OIDCDiscoveryDocument } from '../core/discovery.js';
 export { createLogger, redact } from '../core/logging.js';
 export type { AIDLogger, AIDLogEntry, AIDLogSink } from '../core/logging.js';

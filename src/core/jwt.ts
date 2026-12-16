@@ -86,7 +86,7 @@ export function resolveSigningAlgorithms(
 }
 
 export async function verifyIdToken(opts: VerifyIdTokenOptions): Promise<JWTPayload> {
-  const algorithms = opts.algorithms ?? DEFAULT_ALLOWED_SIGNING_ALGORITHMS;
+  const algorithms = resolveSigningAlgorithms(undefined, opts.algorithms ?? DEFAULT_ALLOWED_SIGNING_ALGORITHMS);
   let payload: JWTPayload;
   try {
     const jwks = jwksFor(opts.jwksUri);
@@ -98,6 +98,7 @@ export async function verifyIdToken(opts: VerifyIdTokenOptions): Promise<JWTPayl
     });
     payload = verified;
   } catch (err) {
+    if (err instanceof AIDTokenError) throw err;
     throw new AIDTokenError('ID token verification failed', err, undefined, {
       retryable: isKeyFetchFailure(err),
     });
@@ -136,7 +137,7 @@ export function validateVerifiedIdTokenClaims(
   if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
     throw new AIDTokenError('ID token is missing "sub" claim');
   }
-  if (typeof payload.exp !== 'number') {
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
     throw new AIDTokenError('ID token is missing "exp" claim');
   }
   if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) {
@@ -144,6 +145,14 @@ export function validateVerifiedIdTokenClaims(
   }
   const tolerance = opts.clockToleranceSeconds ?? 60;
   const now = Date.now() / 1000;
+  if (payload.nbf !== undefined) {
+    if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf)) {
+      throw new AIDTokenError('ID token "nbf" claim must be a valid timestamp');
+    }
+    if (payload.nbf > now + tolerance) {
+      throw new AIDTokenError('ID token is not yet valid ("nbf" claim is in the future)');
+    }
+  }
   if (payload.iat > now + tolerance) {
     throw new AIDTokenError('ID token "iat" claim is in the future');
   }

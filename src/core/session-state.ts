@@ -10,7 +10,20 @@ import { hasKnownExpiry, isTokenExpired } from './tokens.js';
  * "session present but expired" from "refresh failed" — three situations that
  * call for three different UX responses.
  */
-export type AIDSessionStatus = 'authenticated' | 'unauthenticated' | 'expired' | 'refresh-failed';
+export type AIDSessionStatus =
+  | 'authenticated'
+  | 'unauthenticated'
+  | 'refreshing'
+  | 'expired'
+  | 'refresh-failed';
+
+export type AIDSessionHealth =
+  | 'valid'
+  | 'expiring'
+  | 'expired'
+  | 'unknown'
+  | 'unauthenticated'
+  | 'refresh-failed';
 
 export interface AIDSessionStateAuthenticated {
   status: 'authenticated';
@@ -21,6 +34,12 @@ export interface AIDSessionStateAuthenticated {
 
 export interface AIDSessionStateUnauthenticated {
   status: 'unauthenticated';
+}
+
+export interface AIDSessionStateRefreshing {
+  status: 'refreshing';
+  /** The current session while token refresh is in flight. */
+  session?: AIDSession;
 }
 
 export interface AIDSessionStateExpired {
@@ -38,14 +57,44 @@ export interface AIDSessionStateRefreshFailed {
 export type AIDSessionState =
   | AIDSessionStateAuthenticated
   | AIDSessionStateUnauthenticated
+  | AIDSessionStateRefreshing
   | AIDSessionStateExpired
   | AIDSessionStateRefreshFailed;
+
+/**
+ * Credential-free session metadata returned by {@link AID#introspectSession}.
+ *
+ * Never contains raw access tokens, refresh tokens, ID tokens, or nonces.
+ */
+export interface AIDSessionInfo {
+  status: AIDSessionStatus;
+  health: AIDSessionHealth;
+  authenticated: boolean;
+  issuer: string;
+  clientId: string;
+  subject: string | null;
+  scopes: string[];
+  expiresAt: number | null;
+  obtainedAt: number | null;
+  remainingMs: number | null;
+  expiryUnknown: boolean;
+  hasRefreshToken: boolean;
+  hasIdToken: boolean;
+  authTime: number | null;
+}
 
 export type AIDSessionListener = (state: AIDSessionState) => void;
 
 export interface DeriveSessionStateOptions {
   /** Seconds of clock skew tolerated before a token counts as expired. */
   leewaySeconds?: number;
+  now?: number;
+}
+
+export interface IntrospectSessionOptions {
+  issuer: string;
+  clientId: string;
+  expiryWarningSeconds?: number;
   now?: number;
 }
 
@@ -81,6 +130,9 @@ function isSameState(a: AIDSessionState, b: AIDSessionState): boolean {
   switch (a.status) {
     case 'unauthenticated':
       return true;
+    case 'refreshing':
+      return b.status === 'refreshing' &&
+        tokenFingerprint(a.session?.tokens) === tokenFingerprint(b.session?.tokens);
     case 'refresh-failed':
       return b.status === 'refresh-failed' && a.error.message === b.error.message;
     case 'expired':
@@ -92,6 +144,99 @@ function isSameState(a: AIDSessionState, b: AIDSessionState): boolean {
     default:
       return false;
   }
+}
+
+/**
+ * Derive coarse-grained session health from a session state and warning window.
+ */
+export function deriveSessionHealth(
+  state: AIDSessionState,
+  options: { expiryWarningSeconds?: number; now?: number } = {},
+): AIDSessionHealth {
+  const now = options.now ?? Date.now();
+  const warningMs = (options.expiryWarningSeconds ?? 60) * 1000;
+  switch (state.status) {
+    case 'unauthenticated':
+      return 'unauthenticated';
+    case 'refresh-failed':
+      return 'refresh-failed';
+    case 'expired':
+      return 'expired';
+    case 'refreshing': {
+      const session = state.session;
+      if (!session) return 'unauthenticated';
+      if (!hasKnownExpiry(session.tokens)) return 'unknown';
+      const remaining = (session.tokens.expiresAt as number) - now;
+      if (remaining <= 0) return 'expired';
+      return remaining <= warningMs ? 'expiring' : 'valid';
+    }
+    case 'authenticated': {
+      if (state.expiryUnknown || !hasKnownExpiry(state.session.tokens)) return 'unknown';
+      const remaining = (state.session.tokens.expiresAt as number) - now;
+      if (remaining <= 0) return 'expired';
+      return remaining <= warningMs ? 'expiring' : 'valid';
+    }
+    default:
+      return 'unauthenticated';
+  }
+}
+
+/**
+ * Build safe, credential-free session introspection metadata.
+ */
+export function introspectSessionData(
+  session: AIDSession | null | undefined,
+  state: AIDSessionState,
+  options: IntrospectSessionOptions,
+): AIDSessionInfo {
+  const now = options.now ?? Date.now();
+  const health = deriveSessionHealth(state, {
+    expiryWarningSeconds: options.expiryWarningSeconds,
+    now,
+  });
+  if (!session) {
+    return {
+      status: state.status,
+      health,
+      authenticated: false,
+      issuer: options.issuer,
+      clientId: options.clientId,
+      subject: null,
+      scopes: [],
+      expiresAt: null,
+      obtainedAt: null,
+      remainingMs: null,
+      expiryUnknown: false,
+      hasRefreshToken: false,
+      hasIdToken: false,
+      authTime: null,
+    };
+  }
+  const knownExpiry = hasKnownExpiry(session.tokens);
+  const expiresAt = knownExpiry ? (session.tokens.expiresAt as number) : null;
+  const remainingMs = expiresAt !== null ? Math.max(0, expiresAt - now) : null;
+  const scopes = typeof session.tokens.scope === 'string' && session.tokens.scope.trim().length > 0
+    ? session.tokens.scope.trim().split(/\s+/)
+    : [];
+  const authenticated = state.status === 'authenticated'
+    ? (!knownExpiry ? false : (expiresAt as number) > now)
+    : false;
+  return {
+    status: state.status,
+    health,
+    authenticated,
+    issuer: options.issuer,
+    clientId: options.clientId,
+    subject: session.user.sub,
+    scopes,
+    expiresAt,
+    obtainedAt: typeof session.tokens.obtainedAt === 'number' ? session.tokens.obtainedAt : null,
+    remainingMs,
+    expiryUnknown: !knownExpiry,
+    hasRefreshToken: Boolean(session.tokens.refreshToken),
+    hasIdToken: Boolean(session.tokens.idToken),
+    authTime: typeof session.authTime === 'number' && Number.isFinite(session.authTime) ? session.authTime : null,
+  };
 }
 
 /**

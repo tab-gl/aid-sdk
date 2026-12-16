@@ -1,4 +1,4 @@
-import { normalizeTokens, userFromClaims } from '../core/claims.js';
+import { cloneClaims, userFromClaims, type AIDIdTokenClaims } from '../core/claims.js';
 import {
   summarizeAIDChecks,
   validateAIDConfig,
@@ -16,10 +16,17 @@ import {
   AIDCallbackError,
   AIDDiscoveryError,
   AIDError,
+  AIDNetworkError,
   AIDProfileError,
   AIDTokenError,
 } from '../core/errors.js';
 import {
+  AuthEventBus,
+  type AIDEventListener,
+  type AIDEventName,
+} from '../core/events.js';
+import {
+  combineSignals,
   withRequestTimeout,
   DEFAULT_REQUEST_TIMEOUT_MS,
   ResponseSizeError,
@@ -38,7 +45,14 @@ import {
   normalizeReturnTo,
   validatePostLogoutRedirect,
 } from '../core/redirect.js';
-import { SessionStateEmitter, type AIDSessionListener, type AIDSessionState } from '../core/session-state.js';
+import {
+  introspectSessionData,
+  SessionStateEmitter,
+  type AIDSessionInfo,
+  type AIDSessionListener,
+  type AIDSessionState,
+} from '../core/session-state.js';
+import { SingleFlight } from '../core/single-flight.js';
 import {
   DEFAULT_UNKNOWN_EXPIRY_REFRESH_INTERVAL_MS,
   normalizeTokenResponse,
@@ -55,9 +69,11 @@ import type {
   AuthTransaction,
   AIDAuthorizationOptions,
 } from '../core/types.js';
+import { createAuthorizedFetch, type AuthorizedFetchOptions } from './authorized-fetch.js';
 import { parseCallback } from './callback.js';
 import { createCodeChallenge, createCodeVerifier, randomString } from './pkce.js';
 import { SessionStorage } from './storage.js';
+import { TabSyncManager, type TabSyncAction } from './tab-sync.js';
 
 const DEFAULT_SCOPE = 'openid profile email';
 const DEFAULT_TRANSACTION_TTL_MS = 10 * 60 * 1000;
@@ -106,28 +122,39 @@ interface ResolvedAIDConfig {
   discoveryCacheTtlMs: number;
   autoRefresh: boolean;
   leewaySeconds: number;
+  expiryWarningSeconds: number;
   clockSkewSeconds: number;
   maxRetries: number;
   additionalRedirectOrigins: string[];
   allowedSigningAlgorithms: readonly string[];
   storageKeyPrefix: string;
+  syncTabs: boolean;
 }
 
 export interface AIDProfileOptions {
   /** Reuse the claims already in the session instead of calling UserInfo. */
   useCachedSession?: boolean;
+  /** Optional signal to cancel the in-flight UserInfo request. */
+  signal?: AbortSignal;
 }
 
 export interface AIDRefreshOptions {
   /** Seconds before expiry at which a token counts as expiring. */
   leewaySeconds?: number;
+  /** Optional signal to cancel the in-flight refresh or discovery request. */
+  signal?: AbortSignal;
+}
+
+export interface AIDRequestOptions {
+  /** Optional signal to cancel the in-flight network request. */
+  signal?: AbortSignal;
 }
 
 /**
  * Browser and Node entry point for the Ace ID SDK.
  *
  * Session handling is deliberately explicit: {@link AID#getAuthState} reports one
- * of four states, {@link AID#onAuthStateChange} streams changes, and
+ * of five states, {@link AID#onAuthStateChange} streams changes, and
  * {@link AID#getValidAccessToken} refreshes on demand. Concurrent refreshes are
  * collapsed into one request, because a rotating refresh token can only be
  * redeemed once.
@@ -138,15 +165,29 @@ export class AID {
   private readonly discoveryCache: DiscoveryCache;
   private readonly logger: AIDLogger;
   private readonly state = new SessionStateEmitter();
+  private readonly events = new AuthEventBus();
+  private readonly profileFlight = new SingleFlight();
+  private readonly tabSync: TabSyncManager;
   private readonly transactionKey: string;
   private readonly authorizationFlowLockKey: string;
   private readonly sessionKey: string;
+  private readonly refreshLockName: string;
+  private readonly lifecycleAbort = new AbortController();
   private refreshPromise?: Promise<AIDSession>;
   private refreshTimer?: ReturnType<typeof setTimeout>;
+  private expiringTimer?: ReturnType<typeof setTimeout>;
+  private expiredTimer?: ReturnType<typeof setTimeout>;
   private autoRefreshActive: boolean;
+  private visibilityListener?: () => void;
+  private focusListener?: () => void;
+  private onlineListener?: () => void;
+  private cachedSessionRaw?: string;
+  private cachedSessionValue?: AIDSession;
+  private verifiedClaimsCache?: { idToken: string; claims: AIDIdTokenClaims };
   private readonly processingCallbackStates = new Set<string>();
   private popupSignInActive = false;
   private cancelActivePopupSignIn?: (error: unknown) => boolean;
+  private destroyed = false;
   /**
    * Bumped whenever the session is cleared. An in-flight refresh compares it
    * after its network round trip so a logout cannot be undone by a late write.
@@ -178,6 +219,7 @@ export class AID {
       config.unknownExpiryRefreshIntervalMs ?? DEFAULT_UNKNOWN_EXPIRY_REFRESH_INTERVAL_MS;
     const discoveryCacheTtlMs = config.discoveryCacheTtlMs ?? DEFAULT_DISCOVERY_CACHE_TTL_MS;
     const leewaySeconds = config.leewaySeconds ?? DEFAULT_TOKEN_LEEWAY_SECONDS;
+    const expiryWarningSeconds = config.expiryWarningSeconds ?? leewaySeconds;
     const clockSkewSeconds = config.clockSkewSeconds ?? DEFAULT_CLOCK_SKEW_SECONDS;
     const maxRetries = config.maxRetries ?? 2;
 
@@ -193,6 +235,7 @@ export class AID {
       discoveryCacheTtlMs,
       autoRefresh: config.autoRefresh === true,
       leewaySeconds,
+      expiryWarningSeconds,
       clockSkewSeconds,
       maxRetries,
       additionalRedirectOrigins: (config.additionalRedirectOrigins ?? []).map(
@@ -200,6 +243,7 @@ export class AID {
       ),
       allowedSigningAlgorithms: config.allowedSigningAlgorithms ?? DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
       storageKeyPrefix: config.storageKeyPrefix ?? DEFAULT_STORAGE_PREFIX,
+      syncTabs: config.syncTabs !== false,
     };
     this.rawConfig = config;
     this.logger = createLogger({
@@ -214,14 +258,30 @@ export class AID {
     this.transactionKey = `${this.config.storageKeyPrefix}:transaction`;
     this.authorizationFlowLockKey = `${this.config.storageKeyPrefix}:authorization-flow-lock`;
     this.sessionKey = `${this.config.storageKeyPrefix}:session`;
+    this.refreshLockName = `ace-id:refresh:${this.config.storageKeyPrefix}:${this.config.issuer}:${this.config.clientId}`;
     this.autoRefreshActive = this.config.autoRefresh;
+    this.events.registerHooks(config.hooks);
+    this.tabSync = new TabSyncManager({
+      channelName: `ace-id:${this.config.storageKeyPrefix}:sync`,
+      sessionKey: this.sessionKey,
+      onRemoteChange: (action) => this.handleRemoteTabSync(action),
+    });
+    if (this.config.syncTabs) {
+      this.tabSync.start();
+    }
+    this.attachVisibilityListener();
     // Hydrate the observable state so a listener attached immediately after
     // construction already sees the persisted session.
     this.state.update(this.getSession(), { leewaySeconds: this.config.leewaySeconds });
+    this.scheduleExpiryTimers();
   }
 
-  private getDiscovery(options: { forceRefresh?: boolean } = {}): Promise<OIDCDiscoveryDocument> {
-    return this.discoveryCache.get(this.config.issuer, options);
+  private getDiscovery(options: { forceRefresh?: boolean; signal?: AbortSignal } = {}): Promise<OIDCDiscoveryDocument> {
+    const signal = combineSignals(this.lifecycleAbort.signal, options.signal);
+    return this.discoveryCache.get(this.config.issuer, {
+      ...(options.forceRefresh !== undefined ? { forceRefresh: options.forceRefresh } : {}),
+      signal,
+    });
   }
 
   /** Drop the cached discovery document, forcing a refetch on the next call. */
@@ -531,12 +591,13 @@ export class AID {
   }
 
   async handleCallback(url?: string): Promise<AIDCallbackResult> {
-    return this.processCallback(url ?? getCurrentUrl());
+    return this.processCallback(url ?? getCurrentUrl(), undefined, 'redirect');
   }
 
   private async processCallback(
     current: string,
     isCancelled?: () => boolean,
+    method: 'redirect' | 'popup' = 'redirect',
   ): Promise<AIDCallbackResult> {
     // Reject a code that arrived on the wrong origin or path before anything
     // else happens: exchanging it would send a foreign code to our token endpoint.
@@ -568,12 +629,14 @@ export class AID {
       this.logger.warn('callback.provider_error', 'Authorization server returned an error', {
         error: params.error,
       });
-      throw new AIDCallbackError(
+      const providerErr = new AIDCallbackError(
         `Authorization error: ${params.error}` +
           (params.errorDescription ? ` — ${params.errorDescription}` : ''),
         undefined,
         params.error === 'access_denied' ? { details: { reason: 'provider_cancelled' } } : undefined,
       );
+      this.events.emit('error', { operation: 'callback', error: providerErr });
+      throw providerErr;
     }
     if (!params.code || !params.state) {
       throw new AIDCallbackError('Callback is missing "code" or "state" parameter');
@@ -647,18 +710,30 @@ export class AID {
       if (this.sessionEpoch !== epoch) {
         throw new AIDCallbackError('Sign-out occurred while the callback was being processed');
       }
+      const verifiedClaims = claims as AIDIdTokenClaims;
+      const authTime = typeof verifiedClaims.auth_time === 'number' && Number.isFinite(verifiedClaims.auth_time)
+        ? verifiedClaims.auth_time
+        : undefined;
       const session: AIDSession = {
-        user: userFromClaims(claims as Record<string, unknown>),
-        tokens, nonce: transaction.nonce,
+        user: userFromClaims(verifiedClaims),
+        tokens,
+        nonce: transaction.nonce,
+        ...(authTime !== undefined ? { authTime } : {}),
       };
+      this.verifiedClaimsCache = { idToken: tokens.idToken, claims: cloneClaims(verifiedClaims) };
       // Persist the session without the navigation hint: returnTo belongs to
       // this one callback, not to the stored session lifetime.
-      this.saveSession(session);
+      const persistedSession = this.saveSession(session, { force: true });
+      this.events.emit('login', { session: cloneSession(persistedSession), method });
       this.logger.info('callback.completed', 'Authorization code exchanged and ID token verified', {
-        subject: session.user.sub,
+        subject: persistedSession.user.sub,
       });
-      return returnTo === undefined ? session : { ...session, returnTo };
+      return returnTo === undefined ? persistedSession : { ...persistedSession, returnTo };
     } catch (err) {
+      this.events.emit('error', {
+        operation: 'callback',
+        error: err instanceof Error ? err : new Error('Authorization callback failed'),
+      });
       this.logger.warn('callback.failed', 'Authorization callback failed', { error: err });
       throw err;
     } finally {
@@ -668,18 +743,54 @@ export class AID {
   }
 
   getSession(): AIDSession | null {
-    const raw = this.config.storage.get(this.sessionKey);
-    if (!raw) return null;
+    let raw: string | null;
+    try {
+      raw = this.config.storage.get(this.sessionKey);
+    } catch (err) {
+      this.cachedSessionRaw = undefined;
+      this.cachedSessionValue = undefined;
+      this.logger.warn('session.storage_unavailable', 'Failed to read session from storage', { error: err });
+      return null;
+    }
+    if (!raw) {
+      this.cachedSessionRaw = undefined;
+      this.cachedSessionValue = undefined;
+      return null;
+    }
+    if (raw === this.cachedSessionRaw && this.cachedSessionValue) {
+      return cloneSession(this.cachedSessionValue);
+    }
     try {
       const parsed: unknown = JSON.parse(raw);
       if (!isValidSession(parsed)) {
-        this.config.storage.remove(this.sessionKey);
+        this.cachedSessionRaw = undefined;
+        this.cachedSessionValue = undefined;
+        try { this.config.storage.remove(this.sessionKey); } catch { /* best-effort cleanup */ }
         this.logger.warn('session.corrupt', 'Stored session failed validation and was discarded');
         return null;
       }
-      return parsed;
+      // Tenant & client isolation: if a stored session carries an issuer or
+      // clientId belonging to another tenant/client sharing the same storage
+      // key prefix, never adopt it and never delete the other tenant's data.
+      if (
+        (parsed.issuer !== undefined && parsed.issuer !== this.config.issuer) ||
+        (parsed.clientId !== undefined && parsed.clientId !== this.config.clientId)
+      ) {
+        this.cachedSessionRaw = undefined;
+        this.cachedSessionValue = undefined;
+        this.logger.warn(
+          'session.tenant_mismatch',
+          'Stored session belongs to a different issuer or clientId and was ignored',
+        );
+        return null;
+      }
+      this.cachedSessionRaw = raw;
+      this.cachedSessionValue = cloneSession(parsed);
+      return cloneSession(parsed);
     } catch {
-      this.config.storage.remove(this.sessionKey);
+      this.cachedSessionRaw = undefined;
+      this.cachedSessionValue = undefined;
+      try { this.config.storage.remove(this.sessionKey); } catch { /* best-effort cleanup */ }
       this.logger.warn('session.corrupt', 'Stored session was not valid JSON and was discarded');
       return null;
     }
@@ -692,24 +803,242 @@ export class AID {
 
   /** Current session state, re-derived from storage before it is returned. */
   getAuthState(): AIDSessionState {
-    return this.state.update(this.getSession(), { leewaySeconds: this.config.leewaySeconds });
+    if (this.refreshPromise && this.state.current.status === 'refreshing') {
+      return this.state.current;
+    }
+    const session = this.getSession();
+    if (
+      this.state.current.status === 'refresh-failed' &&
+      session &&
+      this.state.current.session?.tokens.accessToken === session.tokens.accessToken &&
+      this.state.current.session?.tokens.expiresAt === session.tokens.expiresAt
+    ) {
+      return this.state.current;
+    }
+    return this.state.update(session, { leewaySeconds: this.config.leewaySeconds });
   }
 
   /**
    * Subscribe to session-state changes.
    *
    * The listener is invoked once immediately with the current state, then on
-   * every real change (sign-in, refresh, expiry, sign-out, failed refresh).
+   * every real change (sign-in, refresh, refreshing, expiry, sign-out, failed refresh).
    * Returns an unsubscribe function.
    */
   onAuthStateChange(listener: AIDSessionListener): () => void {
     const unsubscribe = this.state.subscribe(listener);
+    this.scheduleExpiryTimers();
     try {
       listener(this.getAuthState());
     } catch {
       // The initial synchronous call is best-effort, like later notifications.
     }
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      this.reconcileExpiryTimerNeed();
+    };
+  }
+
+  /** Subscribe to a discrete authentication lifecycle event. */
+  on<K extends AIDEventName>(event: K, listener: AIDEventListener<K>): () => void {
+    const unsubscribe = this.events.on(event, listener);
+    if (event === 'expiring' || event === 'expired') {
+      this.scheduleExpiryTimers();
+    }
+    return () => {
+      unsubscribe();
+      if (event === 'expiring' || event === 'expired') {
+        this.reconcileExpiryTimerNeed();
+      }
+    };
+  }
+
+  /** Subscribe to a single occurrence of a lifecycle event. */
+  once<K extends AIDEventName>(event: K, listener: AIDEventListener<K>): () => void {
+    const unsubscribe = this.events.once(event, listener);
+    if (event === 'expiring' || event === 'expired') {
+      this.scheduleExpiryTimers();
+    }
+    return () => {
+      unsubscribe();
+      if (event === 'expiring' || event === 'expired') {
+        this.reconcileExpiryTimerNeed();
+      }
+    };
+  }
+
+  /** Notify before the current session expires (controlled by `expiryWarningSeconds`). */
+  onSessionExpiring(listener: AIDEventListener<'expiring'>): () => void {
+    return this.on('expiring', listener);
+  }
+
+  /** Notify when the current session expires. */
+  onSessionExpired(listener: AIDEventListener<'expired'>): () => void {
+    return this.on('expired', listener);
+  }
+
+  /**
+   * Return credential-free metadata describing the current session (issuer,
+   * subject, scopes, expiry, health) without exposing raw tokens.
+   */
+  introspectSession(): AIDSessionInfo {
+    const session = this.getSession();
+    const state = this.getAuthState();
+    return introspectSessionData(session, state, {
+      issuer: this.config.issuer,
+      clientId: this.config.clientId,
+      expiryWarningSeconds: this.config.expiryWarningSeconds,
+    });
+  }
+
+  /**
+   * Return verified ID-token claims cached for the active session, or `null` if
+   * no verified claims are cached yet. Use {@link AID#getVerifiedIdTokenClaims}
+   * to verify a hydrated session's ID token against the issuer JWKS on demand.
+   */
+  getIdTokenClaims<T extends AIDIdTokenClaims = AIDIdTokenClaims>(): T | null {
+    const session = this.getSession();
+    if (!session?.tokens.idToken) return null;
+    if (this.verifiedClaimsCache?.idToken === session.tokens.idToken) {
+      return cloneClaims<T>(this.verifiedClaimsCache.claims);
+    }
+    return null;
+  }
+
+  /**
+   * Return verified ID-token claims for the active session. Reuses the cached
+   * verification result when the ID token has not changed; otherwise verifies
+   * the token against the issuer's JWKS before returning claims.
+   */
+  async getVerifiedIdTokenClaims<T extends AIDIdTokenClaims = AIDIdTokenClaims>(): Promise<T | null> {
+    const session = this.getSession();
+    if (!session?.tokens.idToken) return null;
+    if (this.verifiedClaimsCache?.idToken === session.tokens.idToken) {
+      return cloneClaims<T>(this.verifiedClaimsCache.claims);
+    }
+    const discovery = await this.getDiscovery();
+    if (!discovery.jwks_uri) {
+      throw new AIDDiscoveryError('Discovery document is missing "jwks_uri" required to verify the ID token');
+    }
+    const claims = await verifyIdToken({
+      idToken: session.tokens.idToken,
+      jwksUri: discovery.jwks_uri,
+      issuer: discovery.issuer,
+      audience: this.config.clientId,
+      nonce: session.nonce,
+      nonceRequired: false,
+      clockToleranceSeconds: this.config.clockSkewSeconds,
+      algorithms: resolveSigningAlgorithms(
+        discovery.id_token_signing_alg_values_supported,
+        this.config.allowedSigningAlgorithms,
+      ),
+    });
+    const verified = claims as AIDIdTokenClaims;
+    if (verified.sub !== session.user.sub) {
+      throw new AIDTokenError('ID token subject does not match the current session');
+    }
+    this.verifiedClaimsCache = { idToken: session.tokens.idToken, claims: cloneClaims(verified) };
+    return cloneClaims<T>(verified);
+  }
+
+  /**
+   * Attempt to restore a usable session without prompting the user.
+   *
+   * - If the session is already valid, returns it with no network calls.
+   * - If expired/near-expiry and a refresh token is present, refreshes once.
+   * - Offline-aware: if the browser reports offline or a transient network error
+   *   occurs, the stored session is preserved instead of being cleared.
+   */
+  async recoverSession(options: AIDRefreshOptions = {}): Promise<AIDSession | null> {
+    const leewaySeconds = options.leewaySeconds ?? this.config.leewaySeconds;
+    if (!Number.isFinite(leewaySeconds) || leewaySeconds < 0) {
+      throw new AIDError('CONFIGURATION_ERROR', 'leewaySeconds must be a non-negative finite number');
+    }
+    const session = this.getSession();
+    if (!session) {
+      this.state.set({ status: 'unauthenticated' });
+      return null;
+    }
+    const needsRefresh = shouldRefreshToken(session.tokens, {
+      leewaySeconds,
+      unknownExpiryRefreshIntervalMs: this.config.unknownExpiryRefreshIntervalMs,
+    });
+    if (!needsRefresh) {
+      this.state.update(session, { leewaySeconds: this.config.leewaySeconds });
+      return session;
+    }
+    if (!session.tokens.refreshToken) {
+      this.state.update(session, { leewaySeconds: this.config.leewaySeconds });
+      return null;
+    }
+    if (isOfflineBrowser()) {
+      const offlineError = new AIDNetworkError(
+        'Cannot recover session while offline; preserving stored session until connectivity returns',
+      );
+      this.reportRefreshFailure(offlineError);
+      this.events.emit('error', { operation: 'recovery', error: offlineError });
+      return null;
+    }
+    try {
+      return await this.refresh(options.signal ? { signal: options.signal } : undefined);
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error('Session recovery failed');
+      this.events.emit('error', { operation: 'recovery', error });
+      if (this.getSession()) {
+        this.reportRefreshFailure(error);
+      }
+      return null;
+    }
+  }
+
+  /**
+   * Create a `fetch` wrapper that automatically attaches Bearer tokens to
+   * allowlisted origins and retries once after a single-flight refresh on 401.
+   */
+  createAuthorizedFetch(options: AuthorizedFetchOptions = {}): typeof fetch {
+    const defaultOrigin = new URL(this.config.redirectUri).origin;
+    return createAuthorizedFetch(this, {
+      ...options,
+      allowedOrigins: options.allowedOrigins ?? [defaultOrigin],
+    });
+  }
+
+  /** Start synchronizing session updates across browser tabs. */
+  startTabSync(): void {
+    if (this.destroyed) return;
+    this.tabSync.start();
+  }
+
+  /** Stop synchronizing session updates across browser tabs. */
+  stopTabSync(): void {
+    this.tabSync.stop();
+  }
+
+  /**
+   * Release all timers, browser listeners, cross-tab channels, in-flight
+   * requests, and subscribers. Safe to call multiple times.
+   */
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.sessionEpoch += 1;
+    this.lifecycleAbort.abort(new AIDAuthenticationError('AID client has been destroyed'));
+    this.cancelActivePopupSignIn?.(new AIDAuthenticationError(
+      'Popup sign-in was cancelled because the AID client was destroyed',
+      undefined,
+      { details: { reason: 'client_destroyed' } },
+    ));
+    this.stopAutoRefresh();
+    this.cancelExpiryTimers();
+    this.tabSync.stop();
+    this.detachVisibilityListener();
+    this.state.clear();
+    this.events.clear();
+    this.profileFlight.clear();
+    this.discoveryCache.clear();
+    this.cachedSessionRaw = undefined;
+    this.cachedSessionValue = undefined;
+    this.verifiedClaimsCache = undefined;
   }
 
   isAuthenticated(): boolean {
@@ -726,16 +1055,24 @@ export class AID {
   getAccessToken(): string | null { return this.getSession()?.tokens.accessToken ?? null; }
 
   /** Concurrent calls share the same refresh operation. */
-  async refresh(): Promise<AIDSession> {
-    if (this.refreshPromise) return this.refreshPromise;
-    this.refreshPromise = this.performRefresh();
-    try { return await this.refreshPromise; }
+  async refresh(options: AIDRequestOptions = {}): Promise<AIDSession> {
+    if (this.destroyed) {
+      throw new AIDAuthenticationError('AID client has been destroyed');
+    }
+    if (options.signal?.aborted) {
+      throw new AIDNetworkError('Token refresh was aborted', options.signal.reason);
+    }
+    if (this.refreshPromise) {
+      return raceWithAbort(this.refreshPromise, options.signal, 'Token refresh was aborted');
+    }
+    this.refreshPromise = this.performRefresh(options.signal);
+    try { return await raceWithAbort(this.refreshPromise, options.signal, 'Token refresh was aborted'); }
     finally { this.refreshPromise = undefined; }
   }
 
   /** Alias of {@link AID#refresh} matching the cross-platform API name. */
-  async refreshSession(): Promise<AIDSession> {
-    return this.refresh();
+  async refreshSession(options: AIDRequestOptions = {}): Promise<AIDSession> {
+    return this.refresh(options);
   }
 
   /**
@@ -746,9 +1083,15 @@ export class AID {
    * reused instead of re-requested, so an unreported lifetime cannot trigger a
    * refresh on every call (which also breaks refresh-token rotation).
    */
-  async getValidAccessToken(leewaySeconds = this.config.leewaySeconds): Promise<string | null> {
+  async getValidAccessToken(
+    leewaySeconds = this.config.leewaySeconds,
+    options: AIDRequestOptions = {},
+  ): Promise<string | null> {
     if (!Number.isFinite(leewaySeconds) || leewaySeconds < 0) {
       throw new AIDError('CONFIGURATION_ERROR', 'leewaySeconds must be a non-negative finite number');
+    }
+    if (options.signal?.aborted) {
+      throw new AIDNetworkError('Access token retrieval was aborted', options.signal.reason);
     }
     const session = this.getSession();
     if (!session) return null;
@@ -759,7 +1102,7 @@ export class AID {
     if (!needsRefresh) return session.tokens.accessToken;
     if (!session.tokens.refreshToken) { this.clearSession(); return null; }
     try {
-      return (await this.refresh()).tokens.accessToken;
+      return (await this.refresh(options)).tokens.accessToken;
     } catch (err) {
       this.reportRefreshFailure(err);
       throw err;
@@ -769,41 +1112,67 @@ export class AID {
   /**
    * Fetch the account profile from the UserInfo endpoint.
    *
-   * Pass `useCachedSession: true` to skip the network call and return the claims
-   * already held in the session. The returned user is persisted in the session so
-   * `getUser()` reflects it.
+   * Concurrent profile requests for the same subject collapse into a single
+   * HTTP request. Pass `useCachedSession: true` to skip the network call and
+   * return the claims already held in the session. The returned user is
+   * persisted in the session so `getUser()` reflects it.
    */
   async fetchUserProfile(options: AIDProfileOptions = {}): Promise<AIDUser> {
+    if (this.destroyed) {
+      throw new AIDAuthenticationError('AID client has been destroyed');
+    }
+    if (options.signal?.aborted) {
+      throw new AIDNetworkError('Profile request was aborted', options.signal.reason);
+    }
     const session = this.getSession();
     if (!session) throw new AIDAuthenticationError('No authenticated session exists');
     if (options.useCachedSession === true) return session.user;
 
-    const discovery = await this.getDiscovery();
-    if (!discovery.userinfo_endpoint) {
-      throw new AIDProfileError('The identity provider does not advertise a userinfo_endpoint');
-    }
-    const accessToken = await this.getValidAccessToken();
-    if (!accessToken) throw new AIDAuthenticationError('No usable access token for the profile request');
+    const signal = combineSignals(this.lifecycleAbort.signal, options.signal);
+    const flightPromise = this.profileFlight.run(session.user.sub, async () => {
+      try {
+        const discovery = await this.getDiscovery(signal ? { signal } : {});
+        if (!discovery.userinfo_endpoint) {
+          throw new AIDProfileError('The identity provider does not advertise a userinfo_endpoint');
+        }
+        const accessToken = await this.getValidAccessToken(
+          this.config.leewaySeconds,
+          signal ? { signal } : {},
+        );
+        if (!accessToken) throw new AIDAuthenticationError('No usable access token for the profile request');
 
-    const profile = await requestUserProfile({
-      userinfoEndpoint: discovery.userinfo_endpoint,
-      accessToken,
-      expectedSubject: session.user.sub,
-      timeoutMs: this.config.requestTimeoutMs,
-      retry: { maxRetries: this.config.maxRetries },
-    });
+        const profile = await requestUserProfile({
+          userinfoEndpoint: discovery.userinfo_endpoint,
+          accessToken,
+          expectedSubject: session.user.sub,
+          timeoutMs: this.config.requestTimeoutMs,
+          retry: { maxRetries: this.config.maxRetries },
+          ...(signal ? { signal } : {}),
+        });
 
-    // Re-read the session: a concurrent refresh may have replaced it while the
-    // profile request was in flight, and that newer session must win.
-    const latest = this.getSession() ?? session;
-    if (latest.user.sub !== profile.user.sub) {
-      throw new AIDProfileError('Profile subject changed while the request was in flight');
-    }
-    this.saveSession({ ...latest, user: profile.user });
-    this.logger.debug('profile.updated', 'Session user refreshed from UserInfo', {
-      subject: profile.user.sub,
+        // Re-read the session: a concurrent refresh may have replaced it while the
+        // profile request was in flight, and that newer session must win.
+        if (this.destroyed) {
+          throw new AIDAuthenticationError('AID client was destroyed while the profile request was in flight');
+        }
+        const latest = this.getSession() ?? session;
+        if (latest.user.sub !== profile.user.sub) {
+          throw new AIDProfileError('Profile subject changed while the request was in flight');
+        }
+        this.saveSession({ ...latest, user: profile.user });
+        this.logger.debug('profile.updated', 'Session user refreshed from UserInfo', {
+          subject: profile.user.sub,
+        });
+        return profile.user;
+      } catch (err) {
+        this.events.emit('error', {
+          operation: 'profile',
+          error: err instanceof Error ? err : new Error('Profile request failed'),
+        });
+        throw err;
+      }
     });
-    return profile.user;
+    return raceWithAbort(flightPromise, options.signal, 'Profile request was aborted');
   }
 
   async signOut(options: { redirectTo?: string } = {}): Promise<void> {
@@ -887,11 +1256,14 @@ export class AID {
    * Never throws: every problem is reported as a named check so the caller can
    * render it or log it.
    */
-  async validateConfiguration(): Promise<AIDConfigReport> {
+  async validateConfiguration(options: AIDRequestOptions = {}): Promise<AIDConfigReport> {
     const base = validateAIDConfig(this.rawConfig);
     const checks: AIDConfigCheck[] = [...base.checks];
     try {
-      const discovery = await this.discoveryCache.get(this.config.issuer, { forceRefresh: true });
+      const discovery = await this.getDiscovery({
+        forceRefresh: true,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
       checks.push({ name: 'discovery', status: 'pass', message: `Discovery succeeded for ${discovery.issuer}.` });
       const methods = Array.isArray(discovery.code_challenge_methods_supported)
         ? discovery.code_challenge_methods_supported
@@ -950,71 +1322,174 @@ export class AID {
     return summarizeAIDChecks(checks);
   }
 
-  private async performRefresh(): Promise<AIDSession> {
-    const session = this.getSession();
-    if (!session) throw new AIDAuthenticationError('No authenticated session exists');
+  private async performRefresh(callerSignal?: AbortSignal): Promise<AIDSession> {
+    const initialSession = this.getSession();
+    if (!initialSession) throw new AIDAuthenticationError('No authenticated session exists');
     const epoch = this.sessionEpoch;
-    if (!session.tokens.refreshToken) {
-      this.clearSession();
-      throw new AIDAuthenticationError('The current session does not contain a refresh token');
-    }
-    const discovery = await this.getDiscovery();
-    // grant_types_supported is optional in OIDC Discovery / RFC 8414. Only reject
-    // when the provider advertises the field and omits refresh_token.
-    if (discovery.grant_types_supported && !discovery.grant_types_supported.includes('refresh_token')) {
-      throw new AIDAuthenticationError('The identity provider does not advertise refresh_token support');
-    }
+    const signal = combineSignals(this.lifecycleAbort.signal, callerSignal);
 
-    let tokens: AIDTokens;
-    try {
-      tokens = await refreshTokens({
-        tokenEndpoint: discovery.token_endpoint, clientId: this.config.clientId,
-        refreshToken: session.tokens.refreshToken, scope: session.tokens.scope,
-        timeoutMs: this.config.requestTimeoutMs,
-      });
-    } catch (err) {
-      if (isInvalidRefreshTokenError(err)) this.clearSession();
-      throw err;
-    }
+    return withCrossTabRefreshLock(this.refreshLockName, async () => {
+      if (this.destroyed || this.sessionEpoch !== epoch) {
+        throw new AIDAuthenticationError('Session ended while the token refresh was waiting');
+      }
+      if (signal?.aborted) {
+        throw new AIDNetworkError('Token refresh was aborted', signal.reason);
+      }
 
-    let user = session.user;
-    if (tokens.idToken) {
-      if (!discovery.jwks_uri) {
-        throw new AIDDiscoveryError('Discovery document is missing "jwks_uri" required to verify the refreshed ID token');
+      // Re-read storage inside the lock: another tab may already have rotated
+      // the refresh token while we were waiting. Adopting the fresher session
+      // prevents double-redeeming a single-use rotating refresh token.
+      const latest = this.getSession();
+      if (!latest) {
+        throw new AIDAuthenticationError('No authenticated session exists');
       }
-      const claims = await verifyIdToken({
-        idToken: tokens.idToken, jwksUri: discovery.jwks_uri,
-        issuer: discovery.issuer, audience: this.config.clientId,
-        nonce: session.nonce, nonceRequired: false,
-        clockToleranceSeconds: this.config.clockSkewSeconds,
-        algorithms: resolveSigningAlgorithms(
-          discovery.id_token_signing_alg_values_supported,
-          this.config.allowedSigningAlgorithms,
-        ),
+      if (
+        latest.user.sub === initialSession.user.sub &&
+        (
+          (latest.tokens.refreshToken && latest.tokens.refreshToken !== initialSession.tokens.refreshToken) ||
+          (latest.tokens.accessToken !== initialSession.tokens.accessToken &&
+            !shouldRefreshToken(latest.tokens, {
+              leewaySeconds: this.config.leewaySeconds,
+              unknownExpiryRefreshIntervalMs: this.config.unknownExpiryRefreshIntervalMs,
+            }))
+        )
+      ) {
+        this.state.update(latest, { leewaySeconds: this.config.leewaySeconds });
+        this.scheduleAutoRefresh();
+        this.scheduleExpiryTimers();
+        return latest;
+      }
+
+      const session = latest;
+      const previousRefreshToken = session.tokens.refreshToken;
+      if (!previousRefreshToken) {
+        this.clearSession('local');
+        throw new AIDAuthenticationError('The current session does not contain a refresh token');
+      }
+      const discovery = await this.getDiscovery(signal ? { signal } : {});
+      if (this.destroyed || this.sessionEpoch !== epoch) {
+        throw new AIDAuthenticationError('Session ended while the token refresh was in progress');
+      }
+      if (signal?.aborted) {
+        throw new AIDNetworkError('Token refresh was aborted', signal.reason);
+      }
+      // grant_types_supported is optional in OIDC Discovery / RFC 8414. Only reject
+      // when the provider advertises the field and omits refresh_token.
+      if (discovery.grant_types_supported && !discovery.grant_types_supported.includes('refresh_token')) {
+        throw new AIDAuthenticationError('The identity provider does not advertise refresh_token support');
+      }
+
+      this.state.set({ status: 'refreshing', session });
+
+      let tokens: AIDTokens;
+      try {
+        tokens = await refreshTokens({
+          tokenEndpoint: discovery.token_endpoint,
+          clientId: this.config.clientId,
+          refreshToken: previousRefreshToken,
+          scope: session.tokens.scope,
+          timeoutMs: this.config.requestTimeoutMs,
+          ...(signal ? { signal } : {}),
+        });
+      } catch (err) {
+        // Cross-tab rotation race recovery: if another tab rotated the refresh
+        // token in parallel (e.g. when Web Locks is unavailable) and persisted
+        // a valid newer session, adopt it rather than wiping the user out.
+        if (isInvalidRefreshTokenError(err) && !this.destroyed && this.sessionEpoch === epoch) {
+          const concurrent = this.getSession();
+          if (
+            concurrent &&
+            concurrent.user.sub === session.user.sub &&
+            (concurrent.tokens.refreshToken !== previousRefreshToken ||
+              concurrent.tokens.accessToken !== session.tokens.accessToken)
+          ) {
+            this.state.update(concurrent, { leewaySeconds: this.config.leewaySeconds });
+            this.scheduleAutoRefresh();
+            this.scheduleExpiryTimers();
+            this.logger.info(
+              'token.refresh_adopted_concurrent',
+              'Adopted fresher session rotated by another tab after invalid_grant',
+            );
+            return concurrent;
+          }
+        }
+        const error = err instanceof Error ? err : new Error('Token refresh failed');
+        this.events.emit('error', { operation: 'refresh', error });
+        if (isInvalidRefreshTokenError(err)) {
+          this.clearSession('invalid-grant');
+        } else {
+          this.reportRefreshFailure(error);
+        }
+        throw err;
+      }
+
+      let user = session.user;
+      let authTime = session.authTime;
+      try {
+        if (tokens.idToken) {
+          if (!discovery.jwks_uri) {
+            throw new AIDDiscoveryError('Discovery document is missing "jwks_uri" required to verify the refreshed ID token');
+          }
+          const claims = await verifyIdToken({
+            idToken: tokens.idToken,
+            jwksUri: discovery.jwks_uri,
+            issuer: discovery.issuer,
+            audience: this.config.clientId,
+            nonce: session.nonce,
+            nonceRequired: false,
+            clockToleranceSeconds: this.config.clockSkewSeconds,
+            algorithms: resolveSigningAlgorithms(
+              discovery.id_token_signing_alg_values_supported,
+              this.config.allowedSigningAlgorithms,
+            ),
+          });
+          if (typeof claims.sub !== 'string' || claims.sub !== session.user.sub) {
+            throw new AIDTokenError('Refreshed ID token subject does not match the current session');
+          }
+          const verifiedClaims = claims as AIDIdTokenClaims;
+          this.verifiedClaimsCache = { idToken: tokens.idToken, claims: cloneClaims(verifiedClaims) };
+          if (typeof verifiedClaims.auth_time === 'number' && Number.isFinite(verifiedClaims.auth_time)) {
+            authTime = verifiedClaims.auth_time;
+          }
+          user = userFromClaims(verifiedClaims);
+        } else if (session.tokens.idToken) {
+          tokens.idToken = session.tokens.idToken;
+        }
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error('Refreshed ID token verification failed');
+        this.events.emit('error', { operation: 'refresh', error });
+        this.reportRefreshFailure(error);
+        throw err;
+      }
+      // Logout (or a callback that replaced the session, or destroy()) wins over
+      // this refresh: never resurrect a session that was ended while in flight.
+      if (this.destroyed || this.sessionEpoch !== epoch) {
+        throw new AIDAuthenticationError('Session ended while the token refresh was in progress');
+      }
+      const refreshedSession: AIDSession = {
+        user,
+        tokens,
+        nonce: session.nonce,
+        ...(authTime !== undefined ? { authTime } : {}),
+        issuer: this.config.issuer,
+        clientId: this.config.clientId,
+      };
+      const persisted = this.saveSession(refreshedSession);
+      const rotated = Boolean(
+        persisted.tokens.refreshToken && persisted.tokens.refreshToken !== previousRefreshToken,
+      );
+      this.events.emit('refresh', { session: cloneSession(persisted), rotated });
+      this.logger.debug('token.refreshed', 'Access token refreshed', {
+        expiresAt: persisted.tokens.expiresAt,
+        rotated,
       });
-      if (typeof claims.sub !== 'string' || claims.sub !== session.user.sub) {
-        throw new AIDTokenError('Refreshed ID token subject does not match the current session');
-      }
-      user = userFromClaims(claims as Record<string, unknown>);
-    } else if (session.tokens.idToken) {
-      tokens.idToken = session.tokens.idToken;
-    }
-    // Logout (or a callback that replaced the session) wins over this refresh:
-    // never resurrect a session that was ended while the request was in flight.
-    if (this.sessionEpoch !== epoch) {
-      throw new AIDAuthenticationError('Session ended while the token refresh was in progress');
-    }
-    const refreshedSession: AIDSession = { user, tokens, nonce: session.nonce };
-    this.saveSession(refreshedSession);
-    this.logger.debug('token.refreshed', 'Access token refreshed', {
-      expiresAt: tokens.expiresAt,
-      rotated: Boolean(tokens.refreshToken),
+      return persisted;
     });
-    return refreshedSession;
   }
 
   /** Emit a refresh failure without changing what is stored. */
   private reportRefreshFailure(err: unknown): void {
+    if (this.destroyed) return;
     const session = this.getSession();
     this.state.set({
       status: 'refresh-failed',
@@ -1026,40 +1501,131 @@ export class AID {
     this.cancelAutoRefresh();
   }
 
-  private saveSession(session: AIDSession): void {
-    try { this.config.storage.set(this.sessionKey, JSON.stringify(session)); }
-    catch (err) { throw new AIDError('STORAGE_ERROR', 'Failed to persist session', err); }
-    this.state.update(session, { leewaySeconds: this.config.leewaySeconds });
+  private saveSession(session: AIDSession, options: { force?: boolean } = {}): AIDSession {
+    const stamped: AIDSession = {
+      ...session,
+      issuer: this.config.issuer,
+      clientId: this.config.clientId,
+    };
+    if (this.destroyed) return cloneSession(stamped);
+
+    // Prevent a stale tab from overwriting a strictly newer session persisted by
+    // another tab for the same subject unless this is an explicit new sign-in.
+    if (!options.force) {
+      const existing = this.getSession();
+      if (existing && existing.user.sub === stamped.user.sub && isStaleComparedTo(stamped, existing)) {
+        const adopted: AIDSession = {
+          ...existing,
+          user: { ...existing.user, ...stamped.user },
+        };
+        if (adopted.tokens.accessToken === existing.tokens.accessToken &&
+            JSON.stringify(adopted.user) === JSON.stringify(existing.user)) {
+          this.state.update(existing, { leewaySeconds: this.config.leewaySeconds });
+          this.scheduleAutoRefresh();
+          this.scheduleExpiryTimers();
+          return existing;
+        }
+        return this.saveSession(adopted, { force: true });
+      }
+    }
+
+    const serialized = JSON.stringify(stamped);
+    let currentRaw: string | null = null;
+    try {
+      currentRaw = this.config.storage.get(this.sessionKey);
+    } catch {
+      currentRaw = null;
+    }
+    if (serialized !== this.cachedSessionRaw || currentRaw !== serialized) {
+      try { this.config.storage.set(this.sessionKey, serialized); }
+      catch (err) { throw new AIDError('STORAGE_ERROR', 'Failed to persist session', err); }
+    }
+    this.cachedSessionRaw = serialized;
+    this.cachedSessionValue = cloneSession(stamped);
+    this.state.update(stamped, { leewaySeconds: this.config.leewaySeconds });
     this.scheduleAutoRefresh();
+    this.scheduleExpiryTimers();
+    this.tabSync.broadcast('updated');
+    return cloneSession(stamped);
   }
 
-  private clearSession(): void {
+  private clearSession(reason: 'local' | 'tab-sync' | 'invalid-grant' = 'local'): void {
+    const hadSession = this.cachedSessionValue !== undefined || this.state.current.status !== 'unauthenticated';
     this.sessionEpoch += 1;
-    this.config.storage.remove(this.sessionKey);
+    this.cachedSessionRaw = undefined;
+    this.cachedSessionValue = undefined;
+    this.verifiedClaimsCache = undefined;
+    if (reason !== 'tab-sync') {
+      this.config.storage.remove(this.sessionKey);
+      this.tabSync.broadcast('cleared');
+    }
     this.cancelAutoRefresh();
+    this.cancelExpiryTimers();
     this.state.set({ status: 'unauthenticated' });
+    if (hadSession || reason === 'local') {
+      this.events.emit('logout', { reason });
+    }
+  }
+
+  private handleRemoteTabSync(action: TabSyncAction): void {
+    if (this.destroyed) return;
+    if (action === 'cleared') {
+      this.clearSession('tab-sync');
+      this.events.emit('tab-sync', { action: 'cleared', session: null });
+      this.logger.debug('tabsync.cleared', 'Session cleared from another tab');
+      return;
+    }
+    const previousStatus = this.state.current.status;
+    this.cachedSessionRaw = undefined;
+    this.cachedSessionValue = undefined;
+    const session = this.getSession();
+    if (!session) {
+      this.clearSession('tab-sync');
+      this.events.emit('tab-sync', { action: 'cleared', session: null });
+      return;
+    }
+    if (this.verifiedClaimsCache && this.verifiedClaimsCache.idToken !== session.tokens.idToken) {
+      this.verifiedClaimsCache = undefined;
+    }
+    this.state.update(session, { leewaySeconds: this.config.leewaySeconds });
+    this.scheduleAutoRefresh();
+    this.scheduleExpiryTimers();
+    if (previousStatus === 'unauthenticated') {
+      this.events.emit('login', { session: cloneSession(session), method: 'tab-sync' });
+    }
+    this.events.emit('tab-sync', { action: 'updated', session: cloneSession(session) });
+    this.logger.debug('tabsync.updated', 'Session synchronized from another tab', {
+      subject: session.user.sub,
+    });
   }
 
   private scheduleAutoRefresh(): void {
-    if (!this.autoRefreshActive) return;
+    if (!this.autoRefreshActive || this.destroyed) return;
     this.cancelAutoRefresh();
     const session = this.getSession();
     if (!session || !session.tokens.refreshToken) return;
     const expiresAt = session.tokens.expiresAt;
     if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= 0) return;
 
-    const delay = expiresAt - this.config.leewaySeconds * 1000 - Date.now();
+    const rawDelay = expiresAt - this.config.leewaySeconds * 1000 - Date.now();
+    const clamped = Math.max(rawDelay, MIN_AUTO_REFRESH_DELAY_MS);
+    const delay = cappedTimerDelay(clamped);
+    const needsReschedule = clamped > MAX_TIMER_DELAY_MS;
     const timer = setTimeout(() => {
       this.refreshTimer = undefined;
+      if (needsReschedule) {
+        this.scheduleAutoRefresh();
+        return;
+      }
       void this.runScheduledRefresh();
-    }, Math.max(delay, MIN_AUTO_REFRESH_DELAY_MS));
+    }, delay);
     // A pending refresh must not keep a Node process alive on its own.
     (timer as { unref?: () => void }).unref?.();
     this.refreshTimer = timer;
   }
 
   private async runScheduledRefresh(): Promise<void> {
-    if (!this.autoRefreshActive) return;
+    if (!this.autoRefreshActive || this.destroyed) return;
     const session = this.getSession();
     if (!session?.tokens.refreshToken) return;
     try {
@@ -1074,6 +1640,183 @@ export class AID {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = undefined;
     }
+  }
+
+  private needsExpiryTimers(): boolean {
+    return (
+      this.state.listenerCount > 0 ||
+      this.events.hasListeners('expiring') ||
+      this.events.hasListeners('expired')
+    );
+  }
+
+  private reconcileExpiryTimerNeed(): void {
+    if (!this.needsExpiryTimers()) {
+      this.cancelExpiryTimers();
+    }
+  }
+
+  private scheduleExpiryTimers(): void {
+    if (this.destroyed || !this.needsExpiryTimers() || isDocumentHidden()) {
+      this.cancelExpiryTimers();
+      return;
+    }
+    this.cancelExpiryTimers();
+    const session = this.getSession();
+    if (!session) return;
+    const expiresAt = session.tokens.expiresAt;
+    if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= 0) return;
+
+    const now = Date.now();
+    const remainingMs = expiresAt - now;
+    if (remainingMs <= 0) {
+      this.state.update(session, { leewaySeconds: this.config.leewaySeconds, now });
+      return;
+    }
+
+    const warningMs = this.config.expiryWarningSeconds * 1000;
+    const expiringDelay = remainingMs - warningMs;
+    if (this.events.hasListeners('expiring') && warningMs > 0) {
+      if (expiringDelay > 0) {
+        const delay = cappedTimerDelay(expiringDelay);
+        const needsReschedule = expiringDelay > MAX_TIMER_DELAY_MS;
+        const timer = setTimeout(() => {
+          this.expiringTimer = undefined;
+          if (needsReschedule) {
+            this.scheduleExpiryTimers();
+            return;
+          }
+          const latest = this.getSession();
+          if (!latest || latest.tokens.expiresAt !== expiresAt) return;
+          const left = Math.max(0, expiresAt - Date.now());
+          this.events.emit('expiring', { session: latest, expiresAt, remainingMs: left });
+        }, delay);
+        (timer as { unref?: () => void }).unref?.();
+        this.expiringTimer = timer;
+      }
+    }
+
+    const expiredDelay = cappedTimerDelay(remainingMs);
+    const expiredNeedsReschedule = remainingMs > MAX_TIMER_DELAY_MS;
+    const expiredTimer = setTimeout(() => {
+      this.expiredTimer = undefined;
+      if (expiredNeedsReschedule) {
+        this.scheduleExpiryTimers();
+        return;
+      }
+      const latest = this.getSession();
+      if (!latest || latest.tokens.expiresAt !== expiresAt) return;
+      this.state.update(latest, { leewaySeconds: this.config.leewaySeconds });
+      this.events.emit('expired', { session: latest, expiresAt });
+    }, expiredDelay);
+    (expiredTimer as { unref?: () => void }).unref?.();
+    this.expiredTimer = expiredTimer;
+  }
+
+  private cancelExpiryTimers(): void {
+    if (this.expiringTimer !== undefined) {
+      clearTimeout(this.expiringTimer);
+      this.expiringTimer = undefined;
+    }
+    if (this.expiredTimer !== undefined) {
+      clearTimeout(this.expiredTimer);
+      this.expiredTimer = undefined;
+    }
+  }
+
+  private reconcileOnWake(triggerRefreshIfNeeded: boolean): void {
+    if (this.destroyed) return;
+    if (isDocumentHidden()) {
+      this.cancelExpiryTimers();
+      return;
+    }
+    const prev = this.state.current;
+    const next = this.getAuthState();
+    const activeSession = next.status === 'authenticated' || next.status === 'expired' ? next.session : undefined;
+    const expiresAt = activeSession?.tokens.expiresAt;
+    const now = Date.now();
+    if (next.status === 'expired' && prev.status !== 'expired' && typeof expiresAt === 'number' && expiresAt <= now) {
+      this.events.emit('expired', { session: next.session, expiresAt });
+    } else if (activeSession && typeof expiresAt === 'number') {
+      const warningMs = this.config.expiryWarningSeconds * 1000;
+      const remainingMs = expiresAt - now;
+      if (remainingMs <= 0 && prev.status !== 'expired') {
+        this.events.emit('expired', { session: activeSession, expiresAt });
+      } else if (warningMs > 0 && remainingMs > 0 && remainingMs <= warningMs && this.events.hasListeners('expiring')) {
+        this.events.emit('expiring', { session: activeSession, expiresAt, remainingMs });
+      }
+    }
+    this.scheduleAutoRefresh();
+    this.scheduleExpiryTimers();
+    if (triggerRefreshIfNeeded && !isOfflineBrowser()) {
+      const session = this.getSession();
+      if (
+        session?.tokens.refreshToken &&
+        shouldRefreshToken(session.tokens, {
+          leewaySeconds: this.config.leewaySeconds,
+          unknownExpiryRefreshIntervalMs: this.config.unknownExpiryRefreshIntervalMs,
+        })
+      ) {
+        void this.runScheduledRefresh();
+      }
+    }
+  }
+
+  private attachVisibilityListener(): void {
+    if (typeof globalThis.document !== 'undefined' && typeof globalThis.document.addEventListener === 'function') {
+      this.visibilityListener = () => {
+        this.reconcileOnWake(this.autoRefreshActive);
+      };
+      try {
+        globalThis.document.addEventListener('visibilitychange', this.visibilityListener);
+      } catch {
+        this.visibilityListener = undefined;
+      }
+    }
+
+    if (typeof globalThis.window !== 'undefined' && typeof globalThis.window.addEventListener === 'function') {
+      this.focusListener = () => {
+        this.reconcileOnWake(false);
+      };
+      this.onlineListener = () => {
+        if (this.destroyed) return;
+        const wasRefreshFailed = this.state.current.status === 'refresh-failed';
+        this.reconcileOnWake(this.autoRefreshActive || wasRefreshFailed);
+      };
+      try {
+        globalThis.window.addEventListener('focus', this.focusListener);
+        globalThis.window.addEventListener('online', this.onlineListener);
+      } catch {
+        this.focusListener = undefined;
+        this.onlineListener = undefined;
+      }
+    }
+  }
+
+  private detachVisibilityListener(): void {
+    if (
+      this.visibilityListener &&
+      typeof globalThis.document !== 'undefined' &&
+      typeof globalThis.document.removeEventListener === 'function'
+    ) {
+      try {
+        globalThis.document.removeEventListener('visibilitychange', this.visibilityListener);
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    this.visibilityListener = undefined;
+
+    if (typeof globalThis.window !== 'undefined' && typeof globalThis.window.removeEventListener === 'function') {
+      if (this.focusListener) {
+        try { globalThis.window.removeEventListener('focus', this.focusListener); } catch { /* ignore */ }
+      }
+      if (this.onlineListener) {
+        try { globalThis.window.removeEventListener('online', this.onlineListener); } catch { /* ignore */ }
+      }
+    }
+    this.focusListener = undefined;
+    this.onlineListener = undefined;
   }
 
   private acquireAuthorizationFlowLock(id: string): void {
@@ -1254,7 +1997,7 @@ export class AID {
       }
 
       callbackStarted = true;
-      void this.processCallback(callbackUrl.toString(), () => callbackCancelled).then(
+      void this.processCallback(callbackUrl.toString(), () => callbackCancelled, 'popup').then(
         (result) => {
           callbackProcessingSettled = true;
           finish(undefined, result);
@@ -1366,7 +2109,7 @@ async function exchangeCodeForTokens(opts: ExchangeOpts): Promise<AIDTokens> {
 
 interface RefreshOpts {
   tokenEndpoint: string; clientId: string; refreshToken: string;
-  scope?: string; timeoutMs: number;
+  scope?: string; timeoutMs: number; signal?: AbortSignal;
 }
 
 async function refreshTokens(opts: RefreshOpts): Promise<AIDTokens> {
@@ -1377,7 +2120,7 @@ async function refreshTokens(opts: RefreshOpts): Promise<AIDTokens> {
   // A rotating refresh token may already have been redeemed by the failed
   // attempt, so a retry could invalidate the whole session. No retries here.
   const { response, payload } = await postFormJson(
-    opts.tokenEndpoint, body, 'Token refresh request failed', opts.timeoutMs,
+    opts.tokenEndpoint, body, 'Token refresh request failed', opts.timeoutMs, opts.signal,
   );
   return parseTokenResponse(response, payload, opts.refreshToken);
 }
@@ -1397,15 +2140,23 @@ async function revokeToken(opts: RevokeTokenOpts): Promise<void> {
 }
 
 async function postFormJson(
-  url: string, body: URLSearchParams, errorMessage: string, timeoutMs: number,
+  url: string,
+  body: URLSearchParams,
+  errorMessage: string,
+  timeoutMs: number,
+  callerSignal?: AbortSignal,
 ): Promise<{ response: Response; payload: Record<string, unknown> }> {
   const timeout = withRequestTimeout(timeoutMs);
+  const signal = combineSignals(timeout.signal, callerSignal);
   try {
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: body.toString(), signal: timeout.signal, cache: 'no-store',
+      body: body.toString(), signal, cache: 'no-store', redirect: 'manual',
     });
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399)) {
+      throw new AIDTokenError(`Unexpected HTTP redirect (${response.status || 302}) from token endpoint`);
+    }
     const payload = await readResponseJson(response);
     return { response, payload };
   } catch (err) {
@@ -1463,7 +2214,101 @@ function isValidSession(value: unknown): value is AIDSession {
   )) return false;
   if (tokens.idToken !== undefined && typeof tokens.idToken !== 'string') return false;
   if (tokens.scope !== undefined && typeof tokens.scope !== 'string') return false;
+  if (session.authTime !== undefined && (
+    typeof session.authTime !== 'number' || !Number.isFinite(session.authTime)
+  )) return false;
+  if (session.issuer !== undefined && (typeof session.issuer !== 'string' || !session.issuer)) return false;
+  if (session.clientId !== undefined && (typeof session.clientId !== 'string' || !session.clientId)) return false;
   return true;
+}
+
+function isStaleComparedTo(candidate: AIDSession, existing: AIDSession): boolean {
+  const candObtained = candidate.tokens.obtainedAt;
+  const existObtained = existing.tokens.obtainedAt;
+  if (typeof candObtained === 'number' && typeof existObtained === 'number') {
+    if (candObtained < existObtained) return true;
+    if (candObtained > existObtained) return false;
+  }
+  const candExp = candidate.tokens.expiresAt;
+  const existExp = existing.tokens.expiresAt;
+  if (
+    typeof candExp === 'number' &&
+    typeof existExp === 'number' &&
+    candidate.tokens.accessToken !== existing.tokens.accessToken &&
+    candExp < existExp
+  ) {
+    return true;
+  }
+  return false;
+}
+
+interface NavigatorLocksLike {
+  request<T>(name: string, options: { mode: 'exclusive' }, callback: () => Promise<T>): Promise<T>;
+}
+
+async function withCrossTabRefreshLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const locks = (globalThis.navigator as { locks?: NavigatorLocksLike } | undefined)?.locks;
+  if (locks && typeof locks.request === 'function') {
+    let entered = false;
+    try {
+      return await locks.request(name, { mode: 'exclusive' }, async () => {
+        entered = true;
+        return fn();
+      });
+    } catch (err) {
+      if (entered) throw err;
+      // Web Locks can reject with SecurityError in opaque origins or sandboxed
+      // iframes before entering the callback; fall back to local execution.
+    }
+  }
+  return fn();
+}
+
+async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined, message: string): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    throw new AIDNetworkError(message, signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new AIDNetworkError(message, signal.reason));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+function cloneSession(session: AIDSession): AIDSession {
+  return {
+    ...session,
+    user: { ...session.user },
+    tokens: { ...session.tokens },
+  };
+}
+
+function isDocumentHidden(): boolean {
+  try {
+    return typeof globalThis.document !== 'undefined' && globalThis.document.visibilityState === 'hidden';
+  } catch {
+    return false;
+  }
+}
+
+function isOfflineBrowser(): boolean {
+  try {
+    return typeof globalThis.navigator !== 'undefined' && globalThis.navigator.onLine === false;
+  } catch {
+    return false;
+  }
 }
 
 function isInvalidRefreshTokenError(err: unknown): boolean {

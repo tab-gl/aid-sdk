@@ -1,0 +1,684 @@
+{
+  "version": "0.2.6",
+  "description": "Shared cross-language OIDC protocol, security, and error-specification conformance vectors executed by TypeScript, Python, Go, and Rust SDK test suites.",
+  "pkce_s256": [
+    {
+      "id": "rfc7636-appendix-b",
+      "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+      "expectedChallenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    },
+    {
+      "id": "deterministic-43-char",
+      "verifier": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk012345",
+      "expectedChallenge": "ynCGjDH6BeFcnWhoMf_JgEr_KjczoJp6x9AoPXNxNJ8"
+    }
+  ],
+  "issuer_normalization": [
+    {
+      "id": "valid-https-trailing-slash",
+      "input": "https://id.example.com/tenant/",
+      "valid": true,
+      "expected": "https://id.example.com/tenant"
+    },
+    {
+      "id": "valid-https-default-port",
+      "input": "https://id.example.com:443///",
+      "valid": true,
+      "expected": "https://id.example.com"
+    },
+    {
+      "id": "valid-https-custom-port",
+      "input": "https://id.example.com:8443/oidc/",
+      "valid": true,
+      "expected": "https://id.example.com:8443/oidc"
+    },
+    {
+      "id": "valid-http-localhost",
+      "input": "http://localhost:8080/realms/dev/",
+      "valid": true,
+      "expected": "http://localhost:8080/realms/dev"
+    },
+    {
+      "id": "valid-http-127-loopback",
+      "input": "http://127.0.0.1:9000/",
+      "valid": true,
+      "expected": "http://127.0.0.1:9000"
+    },
+    {
+      "id": "valid-http-ipv6-loopback",
+      "input": "http://[::1]:9000/oidc/",
+      "valid": true,
+      "expected": "http://[::1]:9000/oidc"
+    },
+    {
+      "id": "reject-empty",
+      "input": "",
+      "valid": false
+    },
+    {
+      "id": "reject-http-non-loopback",
+      "input": "http://id.example.com",
+      "valid": false
+    },
+    {
+      "id": "reject-javascript-scheme",
+      "input": "javascript:alert(1)",
+      "valid": false
+    },
+    {
+      "id": "reject-userinfo",
+      "input": "https://user:pass@id.example.com",
+      "valid": false
+    },
+    {
+      "id": "reject-query",
+      "input": "https://id.example.com?foo=bar",
+      "valid": false
+    },
+    {
+      "id": "reject-fragment",
+      "input": "https://id.example.com#frag",
+      "valid": false
+    },
+    {
+      "id": "reject-control-char",
+      "input": "https://id.example.com/\r\nfoo",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-aws-metadata-ipv4",
+      "input": "https://169.254.169.254/latest/meta-data",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-gcp-metadata-host",
+      "input": "https://metadata.google.internal",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-rfc1918-10",
+      "input": "https://10.0.0.1",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-rfc1918-172",
+      "input": "https://172.16.0.1",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-rfc1918-192",
+      "input": "https://192.168.1.1",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-cgnat",
+      "input": "https://100.64.0.1",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-unspecified-v4",
+      "input": "https://0.0.0.0",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-ipv4-mapped-metadata",
+      "input": "https://[::ffff:169.254.169.254]",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-ipv4-mapped-loopback",
+      "input": "https://[::ffff:127.0.0.1]",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-ipv6-ula",
+      "input": "https://[fc00::1]",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-ipv6-link-local",
+      "input": "https://[fe80::1]",
+      "valid": false
+    },
+    {
+      "id": "reject-ssrf-ipv6-unspecified",
+      "input": "https://[::]",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv4-octal-loopback",
+      "input": "https://0177.0.0.1",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv4-octal-private",
+      "input": "https://012.0.0.1",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv4-decimal-integer",
+      "input": "https://2130706433",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv4-hex-loopback",
+      "input": "https://0x7f000001",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv4-hex-metadata",
+      "input": "https://0xa9fea9fe",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv4-shorthand-2part",
+      "input": "https://127.1",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv4-shorthand-3part-metadata",
+      "input": "https://169.254.43518",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv6-mapped-hex-metadata",
+      "input": "https://[::ffff:a9fe:a9fe]",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv6-mapped-expanded-metadata",
+      "input": "https://[0:0:0:0:0:ffff:a9fe:a9fe]",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv6-nat64-metadata",
+      "input": "https://[64:ff9b::a9fe:a9fe]",
+      "valid": false
+    },
+    {
+      "id": "reject-ipv6-zone-id",
+      "input": "https://[fe80::1%25eth0]",
+      "valid": false
+    },
+    {
+      "id": "reject-metadata-trailing-dot",
+      "input": "https://metadata.google.internal.",
+      "valid": false
+    },
+    {
+      "id": "reject-unicode-fullwidth-dot-ipv4",
+      "input": "https://127\u30020\u30020\u30021",
+      "valid": false
+    },
+    {
+      "id": "reject-unicode-fullwidth-dot-metadata",
+      "input": "https://169\u3002254\u3002169\u3002254",
+      "valid": false
+    },
+    {
+      "id": "normalize-uppercase-and-default-https-port",
+      "input": "https://ID.EXAMPLE.COM:443/tenant/",
+      "valid": true,
+      "expected": "https://id.example.com/tenant"
+    }
+  ],
+  "signing_algorithms": [
+    {
+      "id": "filter-out-none-and-hs256",
+      "advertised": ["none", "HS256", "RS256", "EdDSA"],
+      "allowed": null,
+      "valid": true,
+      "expected": ["RS256", "EdDSA"]
+    },
+    {
+      "id": "narrow-with-custom-allowlist",
+      "advertised": ["RS256", "ES256", "EdDSA"],
+      "allowed": ["ES256"],
+      "valid": true,
+      "expected": ["ES256"]
+    },
+    {
+      "id": "reject-symmetric-only-provider",
+      "advertised": ["HS256", "HS384", "HS512"],
+      "allowed": null,
+      "valid": false
+    },
+    {
+      "id": "reject-none-only-provider",
+      "advertised": ["none"],
+      "allowed": null,
+      "valid": false
+    },
+    {
+      "id": "reject-disjoint-intersection",
+      "advertised": ["RS256"],
+      "allowed": ["EdDSA"],
+      "valid": false
+    }
+  ],
+  "return_to_validation": [
+    {
+      "id": "relative-path",
+      "returnTo": "/dashboard?tab=security",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": true,
+      "expected": "https://app.example.com/dashboard?tab=security"
+    },
+    {
+      "id": "same-origin-absolute",
+      "returnTo": "https://app.example.com/settings",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": true,
+      "expected": "https://app.example.com/settings"
+    },
+    {
+      "id": "additional-allowed-origin",
+      "returnTo": "https://admin.example.com/home",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": ["https://admin.example.com"],
+      "valid": true,
+      "expected": "https://admin.example.com/home"
+    },
+    {
+      "id": "reject-cross-origin",
+      "returnTo": "https://evil.example.net/phish",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-protocol-relative",
+      "returnTo": "//evil.example.net/phish",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-javascript-scheme",
+      "returnTo": "javascript:alert(1)",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-data-scheme",
+      "returnTo": "data:text/html,<script>alert(1)</script>",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-credentials",
+      "returnTo": "https://user:pass@app.example.com/dashboard",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-http-downgrade",
+      "returnTo": "http://app.example.com/dashboard",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-control-chars",
+      "returnTo": "/dashboard\r\nSet-Cookie: a=b",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    }
+  ],
+  "callback_url_validation": [
+    {
+      "id": "valid-code-and-state",
+      "callbackUrl": "https://app.example.com/auth/callback?code=abc123&state=xyz789",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": true
+    },
+    {
+      "id": "valid-oauth-error",
+      "callbackUrl": "https://app.example.com/auth/callback?error=access_denied&state=xyz789",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": true
+    },
+    {
+      "id": "valid-trailing-slash-normalized",
+      "callbackUrl": "https://app.example.com/auth/callback/?code=abc&state=xyz",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": true
+    },
+    {
+      "id": "reject-wrong-origin",
+      "callbackUrl": "https://evil.example.net/auth/callback?code=abc&state=xyz",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-wrong-path",
+      "callbackUrl": "https://app.example.com/other/path?code=abc&state=xyz",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-duplicate-code",
+      "callbackUrl": "https://app.example.com/auth/callback?code=one&code=two&state=xyz",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-duplicate-state",
+      "callbackUrl": "https://app.example.com/auth/callback?code=one&state=s1&state=s2",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-duplicate-iss",
+      "callbackUrl": "https://app.example.com/auth/callback?code=one&state=s1&iss=https://a.example&iss=https://b.example",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-injected-redirect-uri-param",
+      "callbackUrl": "https://app.example.com/auth/callback?code=one&state=s1&redirect_uri=https://evil.example",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-userinfo",
+      "callbackUrl": "https://user:pass@app.example.com/auth/callback?code=one&state=s1",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-http-non-loopback",
+      "callbackUrl": "http://app.example.com/auth/callback?code=one&state=s1",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    },
+    {
+      "id": "reject-control-chars",
+      "callbackUrl": "https://app.example.com/auth/callback?code=one\n&state=s1",
+      "redirectUri": "https://app.example.com/auth/callback",
+      "additionalOrigins": [],
+      "valid": false
+    }
+  ],
+  "id_token_claims": {
+    "referenceNowOffsetSeconds": 0,
+    "issuer": "https://id.example.com",
+    "audience": "client-123",
+    "clockToleranceSeconds": 60,
+    "cases": [
+      {
+        "id": "valid-standard-claims",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": true
+      },
+      {
+        "id": "valid-multi-aud-matching-azp",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": ["client-123", "other-api"], "azp": "client-123", "expOffset": 600, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": true
+      },
+      {
+        "id": "valid-refresh-omitted-nonce",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10 },
+        "nonce": "n-1",
+        "nonceRequired": false,
+        "valid": true
+      },
+      {
+        "id": "valid-max-age-satisfied",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "authTimeOffset": -30, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "maxAgeSeconds": 300,
+        "valid": true
+      },
+      {
+        "id": "reject-missing-sub",
+        "claims": { "iss": "https://id.example.com", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-missing-exp",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-missing-iat",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-future-iat",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": 300, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-future-nbf",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "nbfOffset": 300, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-multi-aud-missing-azp",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": ["client-123", "other-api"], "expOffset": 600, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-mismatched-azp",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "azp": "evil-client", "expOffset": 600, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-missing-required-nonce",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10 },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-mismatched-nonce",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "nonce": "wrong" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-max-age-missing-auth-time",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "maxAgeSeconds": 60,
+        "valid": false
+      },
+      {
+        "id": "reject-max-age-exceeded",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "authTimeOffset": -600, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "maxAgeSeconds": 60,
+        "valid": false
+      },
+      {
+        "id": "reject-string-exp-claim",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "exp": "9999999999", "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-boolean-exp-claim",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "exp": true, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-null-exp-claim",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "exp": null, "iatOffset": -10, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-string-iat-claim",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iat": "1700000000", "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      },
+      {
+        "id": "reject-boolean-nbf-claim",
+        "claims": { "iss": "https://id.example.com", "sub": "user-1", "aud": "client-123", "expOffset": 600, "iatOffset": -10, "nbf": false, "nonce": "n-1" },
+        "nonce": "n-1",
+        "nonceRequired": true,
+        "valid": false
+      }
+    ]
+  },
+  "retryable_http_status": [
+    { "status": 200, "retryable": false },
+    { "status": 400, "retryable": false },
+    { "status": 401, "retryable": false },
+    { "status": 403, "retryable": false },
+    { "status": 404, "retryable": false },
+    { "status": 408, "retryable": true },
+    { "status": 425, "retryable": true },
+    { "status": 429, "retryable": true },
+    { "status": 500, "retryable": true },
+    { "status": 501, "retryable": false },
+    { "status": 502, "retryable": true },
+    { "status": 503, "retryable": true },
+    { "status": 504, "retryable": true },
+    { "status": 505, "retryable": false }
+  ],
+  "error_categories": [
+    { "code": "CONFIGURATION_ERROR", "category": "configuration" },
+    { "code": "DISCOVERY_ERROR", "category": "discovery" },
+    { "code": "CALLBACK_ERROR", "category": "callback" },
+    { "code": "TOKEN_ERROR", "category": "token" },
+    { "code": "AUTHENTICATION_ERROR", "category": "authentication" },
+    { "code": "SESSION_ERROR", "category": "session" },
+    { "code": "PROFILE_ERROR", "category": "profile" },
+    { "code": "NETWORK_ERROR", "category": "network" },
+    { "code": "STORAGE_ERROR", "category": "storage" }
+  ],
+  "redaction": {
+    "sampleJwt": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsImV4cCI6OTk5OTk5OTk5OX0.c2lnbmF0dXJlX3NlY3JldF9ieXRlcw",
+    "sensitiveKeys": [
+      "access_token",
+      "refresh_token",
+      "id_token",
+      "client_secret",
+      "code_verifier",
+      "authorization",
+      "nonce",
+      "state",
+      "jwt"
+    ],
+    "sensitiveUrl": "https://user:pass@app.example.com/cb?code=secret-code-99&state=secret-state#id_token=secret-id",
+    "forbiddenSubstrings": ["secret-code-99", "secret-state", "secret-id", "user:pass"]
+  },
+  "session_refresh_policy": [
+    {
+      "id": "fresh-known-expiry",
+      "expiresInMsFromNow": 300000,
+      "obtainedMsAgo": 5000,
+      "leewaySeconds": 60,
+      "unknownIntervalMs": 300000,
+      "expectedShouldRefresh": false
+    },
+    {
+      "id": "within-leeway",
+      "expiresInMsFromNow": 30000,
+      "obtainedMsAgo": 300000,
+      "leewaySeconds": 60,
+      "unknownIntervalMs": 300000,
+      "expectedShouldRefresh": true
+    },
+    {
+      "id": "already-expired",
+      "expiresInMsFromNow": -10000,
+      "obtainedMsAgo": 600000,
+      "leewaySeconds": 60,
+      "unknownIntervalMs": 300000,
+      "expectedShouldRefresh": true
+    },
+    {
+      "id": "unknown-expiry-recent",
+      "expiresInMsFromNow": null,
+      "obtainedMsAgo": 10000,
+      "leewaySeconds": 60,
+      "unknownIntervalMs": 300000,
+      "expectedShouldRefresh": false
+    },
+    {
+      "id": "unknown-expiry-stale",
+      "expiresInMsFromNow": null,
+      "obtainedMsAgo": 600000,
+      "leewaySeconds": 60,
+      "unknownIntervalMs": 300000,
+      "expectedShouldRefresh": true
+    }
+  ],
+  "retry_after_parsing": {
+    "referenceNowMs": 1792567600000,
+    "cases": [
+      { "id": "delta-seconds-integer", "header": "5", "expectedMs": 5000 },
+      { "id": "delta-seconds-zero", "header": "0", "expectedMs": 0 },
+      { "id": "delta-seconds-fractional", "header": "1.5", "expectedMs": 1500 },
+      { "id": "delta-seconds-trimmed", "header": "  12  ", "expectedMs": 12000 },
+      { "id": "reject-negative", "header": "-5", "expectedMs": null },
+      { "id": "reject-nan", "header": "NaN", "expectedMs": null },
+      { "id": "reject-infinity", "header": "Infinity", "expectedMs": null },
+      { "id": "reject-whitespace-only", "header": "   ", "expectedMs": null },
+      { "id": "http-date-future", "header": "Wed, 21 Oct 2026 07:28:00 GMT", "expectedMs": 80000 },
+      { "id": "http-date-past-clamped", "header": "Wed, 21 Oct 2026 07:20:00 GMT", "expectedMs": 0 },
+      { "id": "reject-malformed", "header": "not-a-valid-header", "expectedMs": null }
+    ]
+  },
+  "dns_rebinding_validation": [
+    { "id": "allow-public-ipv4", "hostname": "id.example.com", "addresses": ["93.184.216.34"], "valid": true },
+    { "id": "allow-loopback-host-loopback-ips", "hostname": "localhost", "addresses": ["127.0.0.1", "::1"], "valid": true },
+    { "id": "reject-rebind-metadata", "hostname": "id.example.com", "addresses": ["169.254.169.254"], "valid": false },
+    { "id": "reject-rebind-rfc1918", "hostname": "id.example.com", "addresses": ["10.0.0.1"], "valid": false },
+    { "id": "reject-rebind-loopback-v4", "hostname": "id.example.com", "addresses": ["127.0.0.1"], "valid": false },
+    { "id": "reject-rebind-loopback-v6", "hostname": "id.example.com", "addresses": ["::1"], "valid": false },
+    { "id": "reject-rebind-mapped-v6-metadata", "hostname": "id.example.com", "addresses": ["::ffff:169.254.169.254"], "valid": false },
+    { "id": "reject-rebind-nat64-metadata", "hostname": "id.example.com", "addresses": ["64:ff9b::169.254.169.254"], "valid": false },
+    { "id": "reject-rebind-link-local-v6", "hostname": "id.example.com", "addresses": ["fe80::1"], "valid": false },
+    { "id": "reject-dual-record-mixed-public-private", "hostname": "id.example.com", "addresses": ["93.184.216.34", "10.0.0.5"], "valid": false }
+  ]
+}

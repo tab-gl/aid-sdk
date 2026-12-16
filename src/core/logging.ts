@@ -44,12 +44,27 @@ export interface AIDLogger {
 /** Keys whose values must never be logged, matched case-insensitively. */
 const SENSITIVE_KEY = /(?:^|[_.-])(?:access_?token|refresh_?token|id_?token|token|secret|password|passwd|authorization|auth_?code|code_?verifier|code_?challenge|assertion|assertion_?jwt|client_?secret|nonce|cookie|set-?cookie|session_?id|private_?key|api_?key|jwt|state)(?:$|[_.-])/i;
 
-/** A compact JWS/JWE: three or five dot-separated base64url segments. */
+/** A compact JWS/JWE: three dot-separated base64url segments. */
 const JWT_SHAPED = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/;
+const EMBEDDED_JWT = /\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const AUTH_SCHEME_TOKEN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
+const SENSITIVE_QUERY_PARAM = /([?&](?:access_?token|refresh_?token|id_?token|token|code|code_verifier|client_secret|secret|password|state|nonce)=)[^&#\s]+/gi;
 
 const MAX_DEPTH = 4;
 const MAX_ARRAY_ITEMS = 20;
 const MAX_STRING_LENGTH = 512;
+
+/**
+ * Scrub credential material (JWTs, Bearer/Basic tokens, sensitive URL query
+ * parameters) from arbitrary human-readable strings such as error messages.
+ */
+export function sanitizeMessage(input: string): string {
+  if (JWT_SHAPED.test(input)) return '[redacted-token]';
+  return input
+    .replace(EMBEDDED_JWT, '[redacted-token]')
+    .replace(AUTH_SCHEME_TOKEN, '$1 [redacted]')
+    .replace(SENSITIVE_QUERY_PARAM, '$1[redacted]');
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
@@ -69,8 +84,8 @@ export function redact(value: unknown, depth = 0): unknown {
   if (depth >= MAX_DEPTH) return '[truncated]';
 
   if (typeof value === 'string') {
-    if (JWT_SHAPED.test(value)) return '[redacted-token]';
-    return value.length > MAX_STRING_LENGTH ? `${value.slice(0, MAX_STRING_LENGTH)}…` : value;
+    const safe = sanitizeMessage(value);
+    return safe.length > MAX_STRING_LENGTH ? `${safe.slice(0, MAX_STRING_LENGTH)}…` : safe;
   }
   if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
     return value;
@@ -78,7 +93,7 @@ export function redact(value: unknown, depth = 0): unknown {
   if (typeof value === 'function' || typeof value === 'symbol') return '[function]';
 
   if (value instanceof Error) {
-    const out: Record<string, unknown> = { name: value.name, message: value.message };
+    const out: Record<string, unknown> = { name: value.name, message: sanitizeMessage(value.message) };
     const code = (value as { code?: unknown }).code;
     if (typeof code === 'string') out.code = code;
     return out;
@@ -86,7 +101,7 @@ export function redact(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) {
     return value.slice(0, MAX_ARRAY_ITEMS).map((item) => redact(item, depth + 1));
   }
-  if (value instanceof URL) return value.toString();
+  if (value instanceof URL) return redactUrl(value.toString());
   if (value instanceof URLSearchParams) return '[url-search-params]';
   if (value instanceof Headers) return '[headers]';
   if (!isPlainObject(value)) return '[object]';

@@ -1,0 +1,38 @@
+name: Rust SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - 'conformance/**'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'conformance/**'
+      - '.github/workflows/rust.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy
+        run: cargo clippy --all-targets
+      - name: Run tests
+        run: |
+          set -o pipefail
+          cargo test --verbose 2>&1 | tee "$RUNNER_TEMP/rust-test.log" || {
+            grep -E '(FAILED|panicked at|assertion|error\[)' "$RUNNER_TEMP/rust-test.log" | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          }

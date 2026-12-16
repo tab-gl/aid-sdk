@@ -1,0 +1,33 @@
+[package]
+name = "ace-id"
+version = "0.2.6"
+edition = "2021"
+rust-version = "1.75"
+description = "Official Rust SDK for Ace ID (OpenID Connect Authorization Code + PKCE)."
+license = "MIT"
+repository = "https://github.com/tab-gl/aid-sdk"
+homepage = "https://github.com/tab-gl/aid-sdk#readme"
+documentation = "https://docs.ace-base.cc/projects/ace-id-sdk"
+readme = "README.md"
+keywords = ["oidc", "oauth2", "pkce", "jwks", "authentication"]
+categories = ["authentication", "web-programming"]
+
+[lib]
+name = "ace_id"
+path = "src/lib.rs"
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+jsonwebtoken = "9"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["net", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }

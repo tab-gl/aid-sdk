@@ -1,32 +1,46 @@
-# v0.2.5 release checklist
+# v0.2.6 release checklist
 
-**Release state:** v0.2.5 candidate is merged to `main`; it is not tagged or published. The release workflow has been run with both publishing inputs disabled. Do not publish until the exact-release-commit and manual gates below are satisfied.
+**Release state:** Feature-frozen `v0.2.6-rc.1` candidate verified across all automated CI gates on PR #21 (branch `arena/9156fd20-aid-sdk`). Ready to cut `v0.2.6-rc.1` after review; promote to stable `v0.2.6` only after the exact-release-commit and manual live-provider gates below are completed on `main`.
 
-## Candidate verification record — 2026-11-26
+## Release Deliverables
 
-- [x] `npm test` on Node 22.22.3 with Vitest 4.1.12: **302 passed, 1 skipped** (the optional live-issuer discovery test is skipped without configuration).
-- [x] `npm run typecheck` passed after updating the fake popup mock types for Vitest 4.
-- [x] Minimum Node.js 20.20.2: typecheck, full test suite (**302 passed, 1 skipped**), build/bundle/package verification, and installed-tarball Web Crypto PKCE checks passed.
-- [x] `npm run verify` passed: ESM and CommonJS entry points, NodeNext ESM/CJS declarations, SSR import/construction with explicit storage, and bundle budgets (UI entry: **40.9 kB gzip**).
-- [x] On 2026-11-26, the v0.2.5 tarball was installed into a clean consumer: all six public subpaths loaded in ESM and CommonJS; explicit-storage SSR construction and Web Crypto PKCE generation passed in both on Node 20.20.2; NodeNext resolved `.d.ts`/`.d.cts` declarations for every subpath; and tree-shaking produced an **8,113 B** named `createCodeVerifier` bundle versus an **80,429 B** namespace bundle. Re-run this on the exact release commit.
-- [x] Headless Chromium 158.0.8127.0 / Playwright 1.65.1 on Linux: keyboard focus/trap/restore, mobile viewport bounds, popup and redirect PKCE flows, session reload, provider cancellation, direct callback recovery, and COOP opener loss passed against the local OIDC fixture. This is not a live issuer or assistive-technology test.
-- [x] All GitHub Actions workflows passed `actionlint`; YAML parsing and `bash -n` passed for all 43 `run:` blocks. Release-note generation preserved Markdown code spans, and the checksum manifest verified using paths relative to downloaded assets. Artifact upload/download actions are pinned to Node 24-compatible `actions/upload-artifact` v7.0.2 and `actions/download-artifact` v8.0.2 SHAs, addressing the deprecated Node 20 runtime notice from the first no-publish run.
-- [x] Dependency tree is consistent: `npm ci` and `npm ls` pass with one deduplicated esbuild **0.28.2** across tsup, Vite, and the checker; `@types/node`, `@types/react`, and linkedom are updated to compatible patches.
-- [x] Full `npm audit` and `npm audit --omit=dev`: **0 vulnerabilities**.
-- [x] React adapter test warning removed by using the React DOM renderer for client-side tests; Node 20/22 test runs pass without the prior mixed-renderer warning.
-- [ ] Run an authorization-code sign-in against a non-production live issuer/client. `ACE_ID_TEST_ISSUER` currently performs discovery only; it does not prove an interactive flow. Use a public client, no client secret, and do not put test-account credentials in this repository or chat.
-- [ ] Run headed Chrome/Edge/Firefox/Safari checks and a real mobile/device + keyboard-only/screen-reader pass. Record browser/OS/version, origins, callback URIs, COOP/CSP, scenario, result, and date in `examples/popup/README.md`.
+- [Security Audit Report](docs/SECURITY-AUDIT-REPORT.md)
+- [Cross-Language Conformance & Compatibility Report](docs/CONFORMANCE-REPORT.md)
+- [Performance Benchmark & Package Verification Report](docs/BENCHMARK-REPORT.md)
+- [Source-Extracted API Parity Matrix](docs/API-PARITY.md)
+- [Error Specification](docs/ERROR-SPECIFICATION.md)
+- [Security Architecture](docs/SECURITY-ARCHITECTURE.md)
+- [Storage Security Guide](docs/STORAGE-SECURITY.md)
+- [Migration Guide (0.2.5 -> 0.2.6)](docs/MIGRATION-0.2.5-TO-0.2.6.md)
+- [Security Policy](SECURITY.md) · [Support Policy](SUPPORT.md)
 
-## Exact release commit gates
+## Automated Verification Record — 2026-12-15
 
-- [ ] After the release-workflow action updates are merged, record the full release commit SHA and verify the `main` checkout is clean.
-- [ ] Run the Node CI matrix and the release-build workflow on that exact SHA. Confirm typecheck, tests, build, package exports, bundle budgets, actual installed tarball, Android tests/AAR, and iOS Simulator tests all pass for the same commit.
-- [ ] Re-run `npm audit` and `npm audit --omit=dev` on the exact release commit; require **0 vulnerabilities** or record maintainer approval for any newly disclosed advisory.
-- [ ] Inspect the exact `.tgz` contents and verify the v0.2.5 tarball installs from the generated artifact; confirm ESM, CommonJS, types, SSR, and tree-shaking results.
-- [ ] Confirm npm Trusted Publishing is configured for npm package `ace-id` (`tab-gl/aid-sdk` / `release.yml`) with the required GitHub OIDC permissions. Do not add a long-lived npm token unless the maintainer intentionally uses the documented fallback.
-- [ ] Confirm Android signing/Central deployment configuration in GitHub Actions. Upload the signed v0.2.5 bundle to the user-managed Central staging deployment; review its POM, AAR, signatures, and checksums before pressing **Publish** in Central Portal.
-- [ ] Dispatch `.github/workflows/release.yml` from `main` at the same validated commit. Enable `publish_npm` and/or `publish_release` only after all release-build jobs pass; verify npm provenance, immutable `0.2.5` tag, release assets, and `SHA256SUMS`.
-- [ ] Confirm the `0.2.5` tag's iOS workflow passes. The iOS deliverable is source-only; no binary framework is advertised.
-- [ ] Replace the `Unreleased` changelog heading with the actual release date only when the release is approved, then preserve the release notes with the published artifacts.
+### Local verification (`ace-id@0.2.6`, Node 22.22.3, Python 3.11.2)
+- [x] `npm run typecheck`: 0 TypeScript errors (`tsc --noEmit`).
+- [x] `npm test`: **484 passed, 1 skipped** across **39 test files** (including **139/139** shared OIDC/SSRF/differential conformance vectors in `test/conformance.test.ts` and **17/17** security/SSRF/concurrency/lifecycle cases in `test/security-and-reliability.test.ts`; optional live-issuer test skipped without env config).
+- [x] `npm run verify`: all 6 ESM/CJS/DTS subpaths verified (`ace-id` 50, `ace-id/server` 22, `ace-id/react` 9, `ace-id/ui` 1, `ace-id/testing` 4, `ace-id/diagnostics` 1), SSR-safe construction passed, `check:parity` verified **14 capabilities across 4 SDKs + 139 shared vectors**, and all 7 gzip bundle budgets passed (`index.js` **36.2/45 kB**, `index.cjs` **36.4/45 kB**, `react/index.js` **3.4/4 kB**, `ui/index.js` **40.9/50 kB**, `server/index.js` **16.7/30 kB**, `diagnostics.js` **9.8/15 kB**, `testing/oidc-mock.js` **2.1/6 kB**).
+- [x] Installed tarball verification (`npm pack` + `scripts/verify-installed-tarball.mjs` on `ace-id-0.2.6.tgz`): ESM/CJS/NodeNext `.d.ts`/`.d.cts`, SSR, PKCE, and tree-shaking (**16,022 B** named vs **114,201 B** namespace) all passed.
+- [x] `npm audit` and `npm audit --omit=dev`: **0 vulnerabilities** (`jose` sole runtime dependency).
+- [x] `npm run benchmark` & `scripts/diagnose.mjs --offline --json`: PKCE S256 **0.0974 ms**, ES256 verify **0.2203 ms**, `getSession()` **0.0008 ms**, `redact()` **0.0124 ms**, concurrent refresh coalescing **1:20**; offline diagnostics 5/5 passing.
+- [x] Python SDK (`python/`): **158/158** `pytest` tests passed (`test_ace_id.py`, `test_conformance.py` 139/139, `test_security_and_reliability.py` 13/13 including live HTTP 302 redirect and DNS-rebinding tests).
 
-Do not retarget or overwrite an existing version tag, reuse an npm version, or publish from a feature branch. The Android Maven Central upload is a separate user-managed publication even when the GitHub release includes the AAR.
+### Native GitHub Actions CI verification (PR #21 — `arena/9156fd20-aid-sdk`)
+- [x] **Node SDK CI** (`.github/workflows/ci.yml`): **PASS** across Node **20, 22, and 24**.
+- [x] **Python SDK CI** (`.github/workflows/python.yml`): **PASS** across Python **3.10, 3.11, 3.12, and 3.13**.
+- [x] **Go SDK CI** (`.github/workflows/go.yml`): **PASS** (`go vet ./...` + `go test -race -v ./...`, including 139 conformance vectors and live SSRF/redirect/DNS-rebinding tests) on Go **1.22 and 1.23**. *(Caught & fixed real `nbf: false` claim bug in `go/jwt.go`.)*
+- [x] **Rust SDK CI** (`.github/workflows/rust.yml`): **PASS** (`cargo clippy --all-targets` + `cargo test --verbose`, including 139 conformance vectors and live SSRF/redirect/DNS-rebinding tests) on Rust **stable**. *(Caught & fixed real `nbf: false` claim bug in `rust/src/jwt.rs`.)*
+- [x] **4-Language Conformance & SSRF Matrix** (`.github/workflows/conformance.yml`): **PASS** (TypeScript + Python + Go `-race` + Rust `clippy`/`test` executing all 139 shared vectors and SSRF suites together).
+- [x] **Real Multi-Tab Chromium Playwright E2E** (`.github/workflows/browser-e2e.yml`): **PASS** (6/6 real multi-tab scenarios against built `dist/ace-id.global.js`: simultaneous refresh, single-use refresh-token rotation, cross-tab logout during slow refresh, browser sleep/wake `visibilitychange`, storage `QuotaExceededError` fallback, and tab closure while holding a Web Lock).
+- [x] **Android SDK CI** (`.github/workflows/android.yml`): **PASS**.
+- [x] **iOS SDK CI** (`.github/workflows/ios.yml`): **PASS**.
+- [x] **Release dry-run build** (`.github/workflows/release.yml`): npm pack & consumer verification + Android AAR build & test **PASS** (Swift Package archive runs on macOS runner).
+
+## Pre-GA Manual & Exact-Release-Commit Gates
+
+- [ ] Run an interactive authorization-code sign-in against a non-production live OIDC issuer in headed Chrome, Edge, Firefox, and Safari, plus physical mobile and assistive-technology checks for `ace-id/ui`.
+- [ ] Merge PR #21 into `main` and confirm all workflows (`ci.yml`, `python.yml`, `go.yml`, `rust.yml`, `android.yml`, `ios.yml`, `conformance.yml`, `browser-e2e.yml`, `release.yml`) pass on the exact merged `main` commit SHA.
+- [ ] Re-run `npm audit` and `npm audit --omit=dev` on the exact release commit; require **0 vulnerabilities** or record explicit maintainer approval for any newly disclosed advisory.
+- [ ] Publish `v0.2.6-rc.1` pre-release tag first if conducting external staging validation, then dispatch `.github/workflows/release.yml` from `main` for stable `v0.2.6` (confirming npm Trusted Publishing, signed Android v0.2.6 Central staging bundle if publishing Android, `SHA256SUMS`, and Swift Package archive).
+
+Do not retarget or overwrite an existing version tag, reuse an npm version, or publish from a feature branch.

@@ -210,6 +210,10 @@ try {
   const installed = adb('install', '-r', apk);
   if (!installed.includes('Success')) throw new Error(`install failed: ${installed}`);
   adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
+  // A slow emulator reports that its launcher does not respond, above the
+  // application. A crash of the application still fails the test.
+  shell('settings put global hide_error_dialogs 1');
+  shell('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS');
   // Skip the first-run screens of Chrome.
   shell(`echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line`);
   shell(`am set-debug-app --persistent ${BROWSER}`);

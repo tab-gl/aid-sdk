@@ -105,17 +105,26 @@ function activityState() {
   return record ? /\bstate=(\w+)/.exec(record)?.[1] ?? 'unknown' : 'none';
 }
 
-/** Android reads some developer settings only when its framework starts. */
-async function restartAndroid(command) {
-  adb('root');
-  adb('wait-for-device');
-  shell(command);
-  shell('setprop sys.boot_completed 0; stop; start');
-  await until('Android to restart', () => shell('getprop sys.boot_completed').trim() === '1', 180);
-  await until('the package manager', () => shell(`pm path ${APP}`).includes('package:'), 60);
-  shell('wm dismiss-keyguard');
-  adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
-  await until('the launcher', () => front() !== 'unknown', 60);
+/**
+ * Turn on "Don't keep activities". Writing the setting is not enough: Android
+ * is told about a change only by the switch of the developer options.
+ */
+async function destroyActivitiesInTheBackground() {
+  const active = () => shell('settings get global always_finish_activities').trim() === '1';
+  shell('settings put global development_settings_enabled 1');
+  shell("am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es ':settings:fragment_args_key' immediately_destroy_activities");
+  await sleep(4000);
+  for (let page = 0; page < 60 && !active(); page++) {
+    const option = screen().find((node) => /^Don.*t keep activities$/.test(node.text));
+    if (option) {
+      tap(option);
+      await sleep(1500);
+    } else {
+      shell('input swipe 540 1700 540 700 200');
+      await sleep(500);
+    }
+  }
+  await until("the switch 'Don't keep activities'", active, 5);
 }
 
 const signedIn = () => until('the signed-in user', () => find(SIGNED_IN));
@@ -124,8 +133,13 @@ async function fresh() {
   shell(`am force-stop ${APP}`);
   shell(`am force-stop ${BROWSER}`);
   shell(`pm clear ${APP}`);
+  // Android still ends the old task for a moment, and the new one with it.
+  await sleep(4000);
   launch();
-  await until('the sign-in button', () => find(SIGN_IN));
+  await until('the sign-in button', () => {
+    if (!pid()) launch();
+    return find(SIGN_IN);
+  }, 90);
 }
 
 const scenarios = {
@@ -171,14 +185,20 @@ const scenarios = {
     await signedIn();
   },
 
-  // The last one, because it restarts Android with another setting.
+  // The last one, because it changes how Android treats every application.
   'completes a sign-in after Android destroyed the activity': async () => {
-    await restartAndroid('settings put global always_finish_activities 1');
+    await destroyActivitiesInTheBackground();
     await fresh();
     await openBrowser();
     const before = pid();
-    await until('Android to destroy the activity', () => activityState() !== 'STOPPED' && activityState() !== 'RESUMED', 20);
-    console.log(`  activity: ${activityState()}, process: ${pid() === before ? 'the same' : 'another'}`);
+    let state;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      state = activityState();
+      if (state === 'DESTROYED') break;
+      await sleep(1000);
+    }
+    if (state !== 'DESTROYED') throw new Error(`the activity was not destroyed but ${state}`);
+    if (pid() !== before) throw new Error('the process ended too, which another scenario covers');
     await approve();
     await signedIn();
   },
@@ -205,6 +225,7 @@ const control = {
 };
 
 let failed = 0;
+const passed = [];
 try {
   adb('uninstall', APP);
   const installed = adb('install', '-r', apk);
@@ -226,6 +247,7 @@ try {
       await fresh();
       await run();
       console.log(`✓ ${name}`);
+      passed.push(name);
     } catch (error) {
       failed++;
       console.log(`✗ ${name}: ${error.message}`);
@@ -236,4 +258,6 @@ try {
 } finally {
   provider.stop();
 }
+// Readable from the check, without the log.
+if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Android sign-in::Passed: ${passed.join('; ') || 'none'}. Failed: ${failed}.`);
 process.exit(failed ? 1 : 0);

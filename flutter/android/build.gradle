@@ -8,7 +8,8 @@ apply plugin: 'com.android.library'
 
 android {
     namespace = 'cc.acebase.aceidflutter'
-    compileSdk = 34
+    // flutter_secure_storage and flutter_web_auth_2 require 36.
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24
@@ -21,6 +22,5 @@ android {
 }
 
 dependencies {
-    // The newest version that compiles against API 34, for Flutter 3.22.
     implementation 'androidx.browser:browser:1.8.0'
 }

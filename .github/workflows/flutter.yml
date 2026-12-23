@@ -96,6 +96,13 @@ jobs:
           ../../.github/scripts/annotate.sh "flutter create changed a file" git diff --exit-code -- .
           sed -i 's/flutter\.minSdkVersion/24/' android/app/build.gradle*
           grep -n 'minSdk' android/app/build.gradle*
+          # The template of Flutter 3.22 is older than what compileSdk 36 needs.
+          if grep -q '"7\.3\.0"' android/settings.gradle 2>/dev/null; then
+            sed -i 's/"7\.3\.0"/"8.9.1"/; s/"1\.7\.10"/"2.1.0"/' android/settings.gradle
+            sed -i 's/flutter\.compileSdkVersion/36/; s/VERSION_1_8/VERSION_17/' android/app/build.gradle
+            sed -i 's/gradle-[0-9.]*-all/gradle-8.11.1-all/' android/gradle/wrapper/gradle-wrapper.properties
+            cat android/settings.gradle android/app/build.gradle
+          fi
       - name: Download the Gradle dependencies
         working-directory: flutter/example
         # Maven Central limits the rate of shared runners. Gradle keeps what it

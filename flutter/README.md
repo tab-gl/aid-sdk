@@ -27,7 +27,7 @@ dependency_overrides:
       path: dart
 ```
 
-Android needs `minSdk` 24. iOS needs version 12, or 17.4 for an `https` redirect. The web and desktop are not supported.
+Android needs `minSdk` 24 and `compileSdk` 36, which requires the Android Gradle Plugin 8.9.1 and Gradle 8.11.1 or newer. A project created with an older Flutter has to raise them. iOS needs version 12, or 17.4 for an `https` redirect. The web and desktop are not supported.
 
 | Dependency | Purpose |
 | --- | --- |

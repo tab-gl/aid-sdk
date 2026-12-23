@@ -2,7 +2,7 @@ name: ace_id
 description: >-
   Ace ID SDK for Dart: OpenID Connect Authorization Code + PKCE (S256) sign-in
   with cryptographic ID token verification.
-version: 0.3.0
+version: 0.2.7
 repository: https://github.com/tab-gl/aid-sdk/tree/main/dart
 issue_tracker: https://github.com/tab-gl/aid-sdk/issues
 topics: [authentication, oidc, oauth2, pkce, jwt]

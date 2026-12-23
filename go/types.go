@@ -6,7 +6,7 @@ import (
 )
 
 // Version is the Ace ID Go SDK version.
-const Version = "0.3.0"
+const Version = "0.2.7"
 
 // Storage persists Ace ID sessions and temporary OAuth transactions.
 type Storage interface {

@@ -1,2 +1,2 @@
 /// The version of this package.
-const aceIdVersion = '0.3.0';
+const aceIdVersion = '0.2.7';

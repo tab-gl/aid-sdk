@@ -1,4 +1,4 @@
-# Cross-Language Conformance & API Compatibility Report — Ace ID v0.3.0
+# Cross-Language Conformance & API Compatibility Report — Ace ID v0.2.7
 
 **Updated:** 2026-12-23  
 **Shared vector file:** [`conformance/oidc-vectors.json`](../conformance/oidc-vectors.json)  
@@ -36,13 +36,13 @@ All **139 shared OIDC, SSRF, JWT, retry, and redaction vectors across 12 section
 | Dart | `dart/test/conformance_test.dart` | 139/139 | GitHub Actions, PR #22, Dart 3.4.0, 3.5 and stable |
 | PHP | `php/tests/ConformanceTest.php` | 139/139 | GitHub Actions, PR #22, PHP 8.2 to 8.5 |
 
-The vectors themselves did not change between v0.2.6 and v0.3.0.
+The vectors themselves did not change between v0.2.6 and v0.2.7.
 
 ---
 
 ## 2. Native CI Execution Evidence for v0.2.6 (PR #21)
 
-The evidence for v0.3.0 is collected in [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) once CI has run on its release commit.
+The evidence for v0.2.7 is collected in [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) once CI has run on its release commit.
 
 Every required platform and language workflow ran natively on GitHub Actions runners against the feature-frozen `v0.2.6` candidate on branch `arena/9156fd20-aid-sdk`:
 
@@ -66,13 +66,13 @@ Every required platform and language workflow ran natively on GitHub Actions run
 - **Storage key compatibility:** `storageKeyPrefix` continues to default to `'aid'`, preserving existing persisted browser sessions without forcing re-login on upgrade.
 - **Automated parity gate:** `npm run check:parity` (`scripts/generate-api-parity-report.mjs --check`) extracts 14 core capabilities directly from TypeScript, Python, Go, Rust, Dart, and PHP source files and fails CI if `docs/API-PARITY.md` drifts from actual exports or vector counts.
 - **Migration guide:** See [`docs/MIGRATION-0.2.5-TO-0.2.6.md`](MIGRATION-0.2.5-TO-0.2.6.md) for upgrade instructions, optional multi-tenant `storageKeyPrefix`, and new lifecycle/diagnostics APIs.
-- **`v0.2.6` -> `v0.3.0`:** Only additions. No public symbol of an existing SDK was removed or changed, so no migration guide is needed.
+- **`v0.2.6` -> `v0.2.7`:** Only additions. No public symbol of an existing SDK was removed or changed, so no migration guide is needed.
 
 ---
 
 ## 4. Supported Runtime & Platform Matrix
 
-See [`SUPPORT.md`](../SUPPORT.md) for full support windows and deprecation policies. Summary for `v0.3.0`:
+See [`SUPPORT.md`](../SUPPORT.md) for full support windows and deprecation policies. Summary for `v0.2.7`:
 
 | SDK | Minimum Runtime | Tested in CI |
 | --- | --- | --- |

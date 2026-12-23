@@ -38,7 +38,7 @@ on:
       version:
         description: "Semantic version to build"
         required: true
-        default: "0.3.0"
+        default: "0.2.7"
       publish_release:
         description: "Create a GitHub Release after all build/test jobs pass (main only)"
         required: true
@@ -64,13 +64,13 @@ jobs:
     steps:
       - name: Validate version and publishing branch
         env:
-          RELEASE_VERSION: ${{ inputs.version || '0.3.0' }}
+          RELEASE_VERSION: ${{ inputs.version || '0.2.7' }}
           PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
           PUBLISH_NPM: ${{ inputs.publish_npm || false }}
         run: |
           set -euo pipefail
-          test "$RELEASE_VERSION" = "0.3.0" || {
-            echo "This release workflow is scoped to 0.3.0; received: $RELEASE_VERSION" >&2
+          test "$RELEASE_VERSION" = "0.2.7" || {
+            echo "This release workflow is scoped to 0.2.7; received: $RELEASE_VERSION" >&2
             exit 1
           }
           if { [ "$PUBLISH_RELEASE" = "true" ] || [ "$PUBLISH_NPM" = "true" ]; } && [ "$GITHUB_REF" != "refs/heads/main" ]; then
@@ -91,7 +91,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Verify package version
-        run: node -e "const p=require('./package.json'); if (p.version !== '0.3.0') throw new Error('Expected package.json version 0.3.0, got '+p.version)"
+        run: node -e "const p=require('./package.json'); if (p.version !== '0.2.7') throw new Error('Expected package.json version 0.2.7, got '+p.version)"
       - name: Install locked dependencies
         run: npm ci --no-fund
       - name: Audit production and development dependencies
@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           mkdir -p release
           npm pack --pack-destination release
-          tar -tzf release/ace-id-0.3.0.tgz > release/npm-tarball-files.txt
+          tar -tzf release/ace-id-0.2.7.tgz > release/npm-tarball-files.txt
           grep -q '^package/dist/index.js$' release/npm-tarball-files.txt
           grep -q '^package/dist/index.cjs$' release/npm-tarball-files.txt
           grep -q '^package/dist/index.d.ts$' release/npm-tarball-files.txt
@@ -130,9 +130,9 @@ jobs:
             echo "Release tarball must not contain sources, tests, or release scripts." >&2
             exit 1
           fi
-          npm run verify:tarball -- release/ace-id-0.3.0.tgz
+          npm run verify:tarball -- release/ace-id-0.2.7.tgz
           mkdir -p /tmp/npm-package-check
-          tar -xzf release/ace-id-0.3.0.tgz -C /tmp/npm-package-check package/README.md package/LICENSE package/FONT-LICENSE.txt
+          tar -xzf release/ace-id-0.2.7.tgz -C /tmp/npm-package-check package/README.md package/LICENSE package/FONT-LICENSE.txt
           test -f /tmp/npm-package-check/package/README.md
           test -f /tmp/npm-package-check/package/LICENSE
           test -f /tmp/npm-package-check/package/FONT-LICENSE.txt
@@ -165,9 +165,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          cp android/library/build/outputs/aar/library-release.aar release/ace-id-sdk-android-0.3.0.aar
+          cp android/library/build/outputs/aar/library-release.aar release/ace-id-sdk-android-0.2.7.aar
           cd release
-          sha256sum ace-id-sdk-android-0.3.0.aar > ace-id-sdk-android-0.3.0.aar.sha256
+          sha256sum ace-id-sdk-android-0.2.7.aar > ace-id-sdk-android-0.2.7.aar.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android
@@ -218,8 +218,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          git archive --format=tar --prefix=ace-id-sdk/ "$GITHUB_SHA" Package.swift Sources Tests README.md LICENSE CHANGELOG.md | gzip -n > release/ace-id-sdk-swift-source-0.3.0.tar.gz
-          tar -tzf release/ace-id-sdk-swift-source-0.3.0.tar.gz >/dev/null
+          git archive --format=tar --prefix=ace-id-sdk/ "$GITHUB_SHA" Package.swift Sources Tests README.md LICENSE CHANGELOG.md | gzip -n > release/ace-id-sdk-swift-source-0.2.7.tar.gz
+          tar -tzf release/ace-id-sdk-swift-source-0.2.7.tar.gz >/dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-swift
@@ -249,10 +249,10 @@ jobs:
       - name: Verify package versions
         run: |
           set -euo pipefail
-          grep -qx 'version: 0.3.0' dart/pubspec.yaml
-          grep -qx 'version: 0.3.0' flutter/pubspec.yaml
-          grep -qF "aceIdVersion = '0.3.0'" dart/lib/src/version.dart
-          grep -qF "SDK = '0.3.0'" php/src/Version.php
+          grep -qx 'version: 0.2.7' dart/pubspec.yaml
+          grep -qx 'version: 0.2.7' flutter/pubspec.yaml
+          grep -qF "aceIdVersion = '0.2.7'" dart/lib/src/version.dart
+          grep -qF "SDK = '0.2.7'" php/src/Version.php
       - name: Validate the Dart package
         working-directory: dart
         run: |
@@ -285,7 +285,7 @@ jobs:
       - name: Verify package identity and install dependencies
         run: |
           set -euo pipefail
-          node -e "const p=require('./package.json'); if (p.name !== 'ace-id' || p.version !== '0.3.0' || p.repository.url !== 'https://github.com/tab-gl/aid-sdk.git') throw new Error('Unexpected npm package identity, version, or repository')"
+          node -e "const p=require('./package.json'); if (p.name !== 'ace-id' || p.version !== '0.2.7' || p.repository.url !== 'https://github.com/tab-gl/aid-sdk.git') throw new Error('Unexpected npm package identity, version, or repository')"
           npm ci --no-fund
       - name: Use an npm version that supports trusted publishing
         run: |
@@ -296,9 +296,9 @@ jobs:
         id: published
         run: |
           set -euo pipefail
-          if v=$(npm view "ace-id@0.3.0" version 2>/dev/null) && [ "$v" = "0.3.0" ]; then
+          if v=$(npm view "ace-id@0.2.7" version 2>/dev/null) && [ "$v" = "0.2.7" ]; then
             echo "already=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::ace-id@0.3.0 is already on npm; skipping publish."
+            echo "::notice::ace-id@0.2.7 is already on npm; skipping publish."
           else
             echo "already=false" >> "$GITHUB_OUTPUT"
           fi
@@ -343,26 +343,26 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          test "$RELEASE_VERSION" = "0.3.0"
-          test -f release/ace-id-0.3.0.tgz
-          test -f release/ace-id-sdk-android-0.3.0.aar
-          test -f release/ace-id-sdk-swift-source-0.3.0.tar.gz
+          test "$RELEASE_VERSION" = "0.2.7"
+          test -f release/ace-id-0.2.7.tgz
+          test -f release/ace-id-sdk-android-0.2.7.aar
+          test -f release/ace-id-sdk-swift-source-0.2.7.tar.gz
           if git ls-remote --tags origin "refs/tags/$RELEASE_VERSION" | grep -q .; then
             echo "Tag $RELEASE_VERSION already exists; refusing to overwrite or retarget it." >&2
             exit 1
           fi
           (
             cd release
-            sha256sum ace-id-0.3.0.tgz ace-id-sdk-android-0.3.0.aar ace-id-sdk-swift-source-0.3.0.tar.gz > SHA256SUMS
+            sha256sum ace-id-0.2.7.tgz ace-id-sdk-android-0.2.7.aar ace-id-sdk-swift-source-0.2.7.tar.gz > SHA256SUMS
             # Reproducible release gate: the manifest must verify beside downloaded assets.
             sha256sum -c SHA256SUMS
           )
           # Every downloaded release artifact must be non-empty.
-          for artifact in release/ace-id-0.3.0.tgz release/ace-id-sdk-android-0.3.0.aar release/ace-id-sdk-swift-source-0.3.0.tar.gz; do
+          for artifact in release/ace-id-0.2.7.tgz release/ace-id-sdk-android-0.2.7.aar release/ace-id-sdk-swift-source-0.2.7.tar.gz; do
             test -s "$artifact"
           done
           awk '
-            index($0, "## [0.3.0]") == 1 { print "# Ace ID SDK 0.3.0"; copying = 1; next }
+            index($0, "## [0.2.7]") == 1 { print "# Ace ID SDK 0.2.7"; copying = 1; next }
             copying && index($0, "## [") == 1 { exit }
             copying { print }
           ' CHANGELOG.md > release/RELEASE-NOTES.md
@@ -371,8 +371,8 @@ jobs:
 
           ## Install
 
-          - npm: `npm install ace-id@0.3.0` after npm publication, or install from the attached tarball with `npm install ./ace-id-0.3.0.tgz`.
-          - Swift Package: add `https://github.com/tab-gl/aid-sdk` and select version `0.3.0`.
+          - npm: `npm install ace-id@0.2.7` after npm publication, or install from the attached tarball with `npm install ./ace-id-0.2.7.tgz`.
+          - Swift Package: add `https://github.com/tab-gl/aid-sdk` and select version `0.2.7`.
           - Android: use the attached AAR build artifact and verify it against `SHA256SUMS`; Maven Central uses a separate signed user-managed bundle.
 
           This workflow builds the JavaScript/TypeScript npm package tarball, an Android AAR, and the source-distributed iOS Swift Package. If enabled, npm publication uses provenance; the signed Android Maven Central bundle is a separate user-managed staging/publication. Artifacts are produced only after npm checks, Android unit tests/AAR assembly, and iOS Simulator compile/tests pass.
@@ -384,10 +384,10 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$RELEASE_VERSION" \
-            release/ace-id-0.3.0.tgz \
-            release/ace-id-sdk-android-0.3.0.aar \
-            release/ace-id-sdk-android-0.3.0.aar.sha256 \
-            release/ace-id-sdk-swift-source-0.3.0.tar.gz \
+            release/ace-id-0.2.7.tgz \
+            release/ace-id-sdk-android-0.2.7.aar \
+            release/ace-id-sdk-android-0.2.7.aar.sha256 \
+            release/ace-id-sdk-swift-source-0.2.7.tar.gz \
             release/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \

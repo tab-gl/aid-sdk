@@ -14,11 +14,11 @@
 | **Dart** | `dart/lib/ace_id.dart` and the libraries it exports | 95 | 28 | 7 | `dart/test/conformance_test.dart` |
 | **PHP** | `php/src/` (PSR-4 classes, excluding `Internal`) | 57 | 26 | 7 | `php/tests/ConformanceTest.php` |
 
-_Note on mobile SDKs:_ Android/Kotlin and Java (`android/`) and iOS/Swift (`Sources/AceID/`) are released on coordinated version `0.3.0` with native browser-session OIDC flows and dedicated CI workflows (`.github/workflows/android.yml`, `.github/workflows/ios.yml`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (`flutter/`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (`.github/workflows/flutter.yml`) cover the browser session, links and secure storage.
+_Note on mobile SDKs:_ Android/Kotlin and Java (`android/`) and iOS/Swift (`Sources/AceID/`) are released on coordinated version `0.2.7` with native browser-session OIDC flows and dedicated CI workflows (`.github/workflows/android.yml`, `.github/workflows/ios.yml`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (`flutter/`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (`.github/workflows/flutter.yml`) cover the browser session, links and secure storage.
 
 ## 2. Shared OIDC Conformance Vector Coverage (`conformance/oidc-vectors.json`)
 
-Every Tier-1 SDK above executes the exact same **139 protocol and security test vectors** from `conformance/oidc-vectors.json` (version `0.3.0`):
+Every Tier-1 SDK above executes the exact same **139 protocol and security test vectors** from `conformance/oidc-vectors.json` (version `0.2.7`):
 
 | Conformance Category | Vector Count | What It Proves |
 | --- | ---: | --- |

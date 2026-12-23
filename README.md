@@ -5,9 +5,9 @@ JavaScript/TypeScript, Python, Go, Rust, Dart, Flutter, PHP, Android, and iOS SD
 **Documentation:** [docs.ace-base.cc/projects/ace-id-sdk](https://docs.ace-base.cc/projects/ace-id-sdk)  
 **Source:** [tab-gl/aid-sdk](https://github.com/tab-gl/aid-sdk)
 
-## Release target: v0.3.0
+## Release target: v0.2.7
 
-The coordinated v0.3.0 artifacts are built and validated by CI, a shared **139-vector cross-language OIDC conformance suite** (`conformance/oidc-vectors.json`), an automated source-verified [API Parity Report](docs/API-PARITY.md), and the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). Python, Go, Rust, Dart, Flutter, and PHP SDKs live in `python/`, `go/`, `rust/`, `dart/`, `flutter/`, and `php/` with dedicated CI workflows.
+The coordinated v0.2.7 artifacts are built and validated by CI, a shared **139-vector cross-language OIDC conformance suite** (`conformance/oidc-vectors.json`), an automated source-verified [API Parity Report](docs/API-PARITY.md), and the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). Python, Go, Rust, Dart, Flutter, and PHP SDKs live in `python/`, `go/`, `rust/`, `dart/`, `flutter/`, and `php/` with dedicated CI workflows.
 
 **Key documentation:**
 - [Security Architecture & Production Guide](docs/SECURITY-ARCHITECTURE.md) (Mermaid sequence diagrams, threat model, framework presets, provider compatibility matrix, deployment checklist)
@@ -17,22 +17,22 @@ The coordinated v0.3.0 artifacts are built and validated by CI, a shared **139-v
 - [Browser Storage Security](docs/STORAGE-SECURITY.md)
 - [Security Policy](SECURITY.md) · [SDK Support Policy](SUPPORT.md) · [Release Checklist](RELEASE-CHECKLIST.md)
 
-| Platform | v0.3.0 artifact / path |
+| Platform | v0.2.7 artifact / path |
 | --- | --- |
-| JavaScript / TypeScript | `ace-id@0.3.0` on [npm](https://www.npmjs.com/package/ace-id) |
+| JavaScript / TypeScript | `ace-id@0.2.7` on [npm](https://www.npmjs.com/package/ace-id) |
 | Python (3.10+) | [`python/`](python/README.md) (`pip install ace-id`) |
 | Go (1.22+, zero external deps) | [`go/`](go/README.md) (`github.com/tab-gl/aid-sdk/go`) |
 | Rust (1.75+, async Tokio) | [`rust/`](rust/README.md) (crate `ace-id`) |
 | Dart (3.4+) | [`dart/`](dart/README.md) (package `ace_id`) |
 | Flutter (3.22+, Android and iOS) | [`flutter/`](flutter/README.md) (package `ace_id_flutter`) |
 | PHP (8.2+) | [`php/`](php/README.md) (package `tab-gl/ace-id`) |
-| Android (Kotlin and Java) | `ace-id-sdk-android-0.3.0.aar`; Maven Central staging/publish workflow |
-| iOS (Swift Package) | [Swift Package Index](https://swiftpackageindex.com/tab-gl/aid-sdk) · `0.3.0` source tag and archive; no binary framework |
+| Android (Kotlin and Java) | `ace-id-sdk-android-0.2.7.aar`; Maven Central staging/publish workflow |
+| iOS (Swift Package) | [Swift Package Index](https://swiftpackageindex.com/tab-gl/aid-sdk) · `0.2.7` source tag and archive; no binary framework |
 
 ## JavaScript / TypeScript
 
 ```bash
-npm install ace-id@0.3.0
+npm install ace-id@0.2.7
 ```
 
 Node.js runtimes require Node 20 or newer for the global Web Crypto API. Browser use requires Web Crypto in a secure context (HTTPS or localhost).
@@ -177,8 +177,8 @@ See also: [Storage Security Guide](docs/STORAGE-SECURITY.md) · [Security Audit 
 All three server/CLI SDKs implement the same OIDC Authorization Code + PKCE (`S256`) public client (`AID` / `Client` / `AidClient`), confidential HTTP Basic server client (`AIDServer` / `ServerClient` / `AidServerClient`), asymmetric-only JWKS verification, single-flight refresh and profile deduplication, AES-256-GCM sealed session payloads, and redacted logging:
 
 - **Python (`python/`)**: `pip install ace-id` — see [`python/README.md`](python/README.md)
-- **Go (`go/`)**: `go get github.com/tab-gl/aid-sdk/go@v0.3.0` (zero external dependencies) — see [`go/README.md`](go/README.md)
-- **Rust (`rust/`)**: `ace-id = "0.3.0"` (async Tokio + `rustls`) — see [`rust/README.md`](rust/README.md)
+- **Go (`go/`)**: `go get github.com/tab-gl/aid-sdk/go@v0.2.7` (zero external dependencies) — see [`go/README.md`](go/README.md)
+- **Rust (`rust/`)**: `ace-id = "0.2.7"` (async Tokio + `rustls`) — see [`rust/README.md`](rust/README.md)
 
 ## Dart, Flutter and PHP
 
@@ -256,11 +256,11 @@ sink. Without a `logger` or `debug: true`, the SDK logs nothing.
 
 ## Android (Maven Central)
 
-Use after the v0.3.0 Maven Central publication has completed:
+Use after the v0.2.7 Maven Central publication has completed:
 
 ```kotlin
 dependencies {
-    implementation("cc.ace-base:ace-id-android:0.3.0")
+    implementation("cc.ace-base:ace-id-android:0.2.7")
 }
 ```
 

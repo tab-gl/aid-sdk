@@ -6,7 +6,7 @@ Official async Rust SDK (`rustls`, Tokio) for authenticating users with Ace ID t
 
 ```toml
 [dependencies]
-ace-id = "0.3.0"
+ace-id = "0.2.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -57,7 +57,7 @@ let user = server
 let cookie = seal_payload(session_secret, &user, Duration::from_secs(86400))?;
 ```
 
-## Security parity with JavaScript/TypeScript v0.3.0
+## Security parity with JavaScript/TypeScript v0.2.7
 
 - PKCE `S256` only, CSPRNG (`OsRng`), strict callback URL validation, constant-time `state` / `nonce` (`subtle`)
 - Asymmetric-only JWKS + ID token verification (`RS256/384/512`, `PS256/384/512`, `ES256/384`, `EdDSA`); `HS*` and `none` rejected

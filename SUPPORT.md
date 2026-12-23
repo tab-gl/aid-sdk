@@ -1,6 +1,6 @@
 # SDK Support, Compatibility & Deprecation Policy
 
-## Supported SDKs & Minimum Runtime Matrix (`v0.3.0`)
+## Supported SDKs & Minimum Runtime Matrix (`v0.2.7`)
 
 | SDK | Package / Module | Minimum Runtime | Conformance Suite | CI Status |
 | --- | --- | --- | --- | --- |
@@ -16,7 +16,7 @@
 
 ## Versioning & Deprecation Policy
 
-- **Coordinated versioning**: All official SDKs in this repository ship on the same version tag (e.g., `0.3.0`).
+- **Coordinated versioning**: All official SDKs in this repository ship on the same version tag (e.g., `0.2.7`).
 - **Pre-1.0 semantics (`0.x.y`)**:
   - Patch releases (`0.2.x`) deliver security fixes, bug fixes, and backwards-compatible hardening without breaking existing public APIs.
   - Minor releases (`0.x.0`) may introduce new capabilities or deprecate legacy APIs with at least one minor release of deprecation notice and a written migration guide (`docs/MIGRATION-*.md`).

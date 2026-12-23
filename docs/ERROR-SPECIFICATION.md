@@ -1,4 +1,4 @@
-# Ace ID Cross-Language Error Specification (`v0.3.0`)
+# Ace ID Cross-Language Error Specification (`v0.2.7`)
 
 All Tier-1 Ace ID SDKs (**TypeScript/JS**, **Python**, **Go**, **Rust**, **Dart**, and **PHP**) enforce an identical **9-code / 9-category** error contract verified by `conformance/oidc-vectors.json`.
 

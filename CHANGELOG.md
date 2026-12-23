@@ -1,6 +1,10 @@
 # Changelog
 
-## [0.3.0] - Unreleased
+## [0.2.7] - 2026-12-23
+
+### Compatibility
+
+This release adds three SDKs but keeps the `0.2` line, so that consumers of `0.2.6` can take it without changing their requirement. No public API of an existing SDK was removed or changed, and stored sessions stay valid. The TypeScript, Python, Go, Rust and Swift SDKs differ from `0.2.6` only in their version number. Consumers with an exact pin (Gradle, `=0.2.6` in Cargo) stay on their version until they change it.
 
 ### Added
 

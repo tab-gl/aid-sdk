@@ -8,7 +8,7 @@ The user signs in through `ASWebAuthenticationSession` on iOS, and a Custom Tab 
 
 ```yaml
 dependencies:
-  ace_id_flutter: ^0.3.0
+  ace_id_flutter: ^0.2.7
 ```
 
 Until the packages are on pub.dev, install both from the repository:

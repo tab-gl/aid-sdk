@@ -112,6 +112,13 @@ function activityState() {
 async function destroyActivitiesInTheBackground() {
   const active = () => shell('settings get global always_finish_activities').trim() === '1';
   shell('settings put global development_settings_enabled 1');
+  // The page is disabled until Settings has noticed that.
+  adb('root');
+  adb('wait-for-device');
+  adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
+  shell("pm enable 'com.android.settings/com.android.settings.Settings$DevelopmentSettingsDashboardActivity'");
+  shell('am start -W -a android.settings.SETTINGS');
+  await sleep(5000);
   shell("am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es ':settings:fragment_args_key' immediately_destroy_activities");
   await sleep(4000);
   for (let page = 0; page < 60 && !active(); page++) {

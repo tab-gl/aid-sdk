@@ -25,6 +25,11 @@ The coordinated v0.2.6 artifacts are built and validated by CI, a shared **98-ve
 | Rust (1.75+, async Tokio) | [`rust/`](rust/README.md) (crate `ace-id`) |
 | Android | `ace-id-sdk-android-0.2.6.aar`; Maven Central staging/publish workflow |
 | iOS (Swift Package) | `0.2.6` source tag and archive; no binary framework |
+| Dart / Flutter | Planned |
+| C# / .NET | Planned |
+| Java / JVM (Spring Boot) | Planned |
+| PHP | Planned |
+| Ruby | Planned |
 
 ## JavaScript / TypeScript
 
@@ -283,6 +288,16 @@ What the SDK does and does not do:
 - A successful step-up is not authorization. Your backend must authorize every sensitive operation (security settings, payments, privileged actions) itself; never rely on client state.
 
 For installation, API details, AIDC configuration, token refresh, logout, troubleshooting, and release status, use the [full SDK documentation](https://docs.ace-base.cc/projects/ace-id-sdk).
+
+## Planned SDKs
+
+Not released. No package exists yet for these; do not install them.
+
+- **Dart / Flutter**: no first-party option for Flutter apps today.
+- **C# / .NET**: server-side, confidential-client flow (ASP.NET).
+- **Java / JVM**: server-side (Spring Boot). Kotlin Multiplatform sharing with the Android SDK is under consideration.
+- **PHP**: server-side (Laravel, WordPress).
+- **Ruby**: server-side (Rails). Lowest priority.
 
 ## License
 

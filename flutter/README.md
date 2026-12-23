@@ -2,9 +2,16 @@
 
 Flutter 3.22+ SDK for signing users in with Ace ID on Android and iOS. It adds the system browser, secure storage and observable session state to the [`ace_id`](../dart) Dart SDK, which does the OpenID Connect work.
 
-The user signs in through `ASWebAuthenticationSession` on iOS, and an Auth Tab or Custom Tab on Android. The SDK never uses an embedded WebView: there the application could read the password, and the browser's existing sign-in would not be available (RFC 8252, section 8.12).
+The user signs in through `ASWebAuthenticationSession` on iOS, and a Custom Tab on Android. The SDK never uses an embedded WebView: there the application could read the password, and the browser's existing sign-in would not be available (RFC 8252, section 8.12).
 
 ## Install
+
+```yaml
+dependencies:
+  ace_id_flutter: ^0.3.0
+```
+
+Until the packages are on pub.dev, install both from the repository:
 
 ```yaml
 dependencies:
@@ -12,6 +19,12 @@ dependencies:
     git:
       url: https://github.com/tab-gl/aid-sdk
       path: flutter
+
+dependency_overrides:
+  ace_id:
+    git:
+      url: https://github.com/tab-gl/aid-sdk
+      path: dart
 ```
 
 Android needs `minSdk` 24. iOS needs version 12, or 17.4 for an `https` redirect. The web and desktop are not supported.
@@ -19,7 +32,7 @@ Android needs `minSdk` 24. iOS needs version 12, or 17.4 for an `https` redirect
 | Dependency | Purpose |
 | --- | --- |
 | `ace_id` | OpenID Connect client |
-| `flutter_web_auth_2` | system browser session |
+| `flutter_web_auth_2` | system browser session on iOS |
 | `app_links` | receives the callback on Android |
 | `flutter_secure_storage` | Keychain and Android Keystore |
 
@@ -104,7 +117,8 @@ Change `MainActivity` like this:
 ```
 
 - `singleTask` makes the callback return to the running activity. With `singleTop` it can start a second one. Remove `android:taskAffinity=""` if the template added it.
-- Do not add the `CallbackActivity` that `flutter_web_auth_2` documents. It loses the callback when Android ended the application in the meantime.
+- Do not add the `CallbackActivity` that `flutter_web_auth_2` documents. This package does not use it, and it would keep the callback from the SDK.
+- Because of `singleTask`, opening the application from its launcher icon during a sign-in closes the browser page, and `signIn()` reports a cancellation. A user who switches to another application for a code has to come back through the recent applications.
 - Set `android:allowBackup="false"` on `<application>`, because the key that encrypts the tokens is not part of a backup.
 
 ### iOS
@@ -117,7 +131,7 @@ Declare the host and path in an `android:autoVerify="true"` intent filter and pu
 
 ## When the application is ended during a sign-in
 
-The pending sign-in, with its PKCE verifier, is in the secure storage. When a callback link starts the application, `restoreSession()` completes the sign-in. An Auth Tab hands its result to the running application instead of opening a link, so if Android ended the application in the meantime the user has to sign in again. The same applies on iOS.
+The pending sign-in, with its PKCE verifier, is in the secure storage. On Android the callback is always a link: Android starts the application with it, and `restoreSession()` completes the sign-in. The SDK does not use an Auth Tab, because its result is lost when the application is gone. The page of an ended application on iOS closes with it, so the user has to sign in again there.
 
 `hasPendingAuthorization()` tells whether a sign-in is unfinished, and `cancelPendingAuthorization()` forgets it.
 
@@ -139,4 +153,6 @@ flutter test
 
 In tests, pass an `AidBrowser` and an `AidHttpTransport` to `AceIdFlutter`.
 
-`ace_id` is a path dependency, and pub refuses to publish a package that has one. Replace it with a version constraint once `ace_id` is on pub.dev.
+`pubspec_overrides.yaml` takes `ace_id` from this repository. Pub ignores that file in the published package.
+
+[`e2e/flutter-android`](../e2e/flutter-android) signs in with the example on an Android emulator through Chrome, and ends the process during the sign-in. CI runs it on the oldest supported and the newest Flutter.

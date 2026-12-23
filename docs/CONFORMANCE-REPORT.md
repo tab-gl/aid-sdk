@@ -83,7 +83,7 @@ See [`SUPPORT.md`](../SUPPORT.md) for full support windows and deprecation polic
 | Go (`go/`) | Go 1.22+ (zero external dependencies) | Go 1.22, 1.23 (`-race`) |
 | Rust (`rust/`) | Rust 1.75+ (MSRV, Tokio + `rustls`) | Rust stable (`clippy` + `test`) |
 | Dart (`dart/`) | Dart 3.4+ with `dart:io` | Dart 3.4, 3.5, stable |
-| Flutter (`flutter/`) | Flutter 3.22+, Android API 24+, iOS 12+ | Flutter 3.24, 3.50 |
+| Flutter (`flutter/`) | Flutter 3.22+, Android API 24+, iOS 12+ | Flutter 3.22.0, stable |
 | PHP (`php/`) | PHP 8.2+ (`curl`, `json`, `openssl`) | PHP 8.2, 8.3, 8.4 |
 | Android (`android/`) | Android API 23+ / Kotlin and Java / JDK 17 | Gradle build & AAR tests |
 | iOS (`Sources/AceID/`) | iOS 15+ / Swift 5.9+ (SPM) | SwiftPM macOS tests & archive |

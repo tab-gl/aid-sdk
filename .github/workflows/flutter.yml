@@ -75,6 +75,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: flutter/android/build.gradle
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
@@ -94,6 +96,16 @@ jobs:
           ../../.github/scripts/annotate.sh "flutter create changed a file" git diff --exit-code -- .
           sed -i 's/flutter\.minSdkVersion/24/' android/app/build.gradle*
           grep -n 'minSdk' android/app/build.gradle*
+      - name: Download the Gradle dependencies
+        working-directory: flutter/example
+        # Maven Central limits the rate of shared runners. Gradle keeps what it
+        # has, so a later attempt continues. The next step reports real errors.
+        run: |
+          for wait in 30 60 120 0; do
+            flutter build apk --debug --target tool/e2e_main.dart > "$RUNNER_TEMP/build.log" 2>&1 && break
+            grep -q 'status code 429\|status code 5' "$RUNNER_TEMP/build.log" || break
+            sleep "$wait"
+          done
       - name: Build the example
         working-directory: flutter/example
         run: |

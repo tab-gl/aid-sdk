@@ -8,10 +8,10 @@ PHP 8.2+ SDK for authenticating users with Ace ID through OpenID Connect (OIDC) 
 composer require tab-gl/ace-id
 ```
 
-Until the package is on Packagist, clone this repository and add its `php/` directory as a [path repository](https://getcomposer.org/doc/05-repositories.md#path) first:
+Until the package is on Packagist, clone this repository and add it as a [path repository](https://getcomposer.org/doc/05-repositories.md#path) first:
 
 ```bash
-composer config repositories.ace-id path ../aid-sdk/php
+composer config repositories.ace-id path ../aid-sdk
 composer require tab-gl/ace-id:@dev
 ```
 

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:ace_id_flutter/ace_id_flutter.dart';
+// Its successor, material_ui, needs a newer Flutter than this example supports.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 void main() {

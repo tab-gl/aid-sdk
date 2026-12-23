@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ace_id_flutter/ace_id_flutter.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_provider.dart';
@@ -221,11 +221,12 @@ void main() {
   });
 
   testWidgets('a screen follows the session', (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      home: ValueListenableBuilder(
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: ValueListenableBuilder(
         valueListenable: aceId.state,
         builder: (context, state, _) => state.session == null
-            ? TextButton(onPressed: aceId.signIn, child: const Text('Sign in'))
+            ? GestureDetector(onTap: aceId.signIn, child: const Text('Sign in'))
             : Text('Signed in as ${state.session!.user.email}'),
       ),
     ));

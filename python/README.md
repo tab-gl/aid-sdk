@@ -58,7 +58,7 @@ user = server.verify_id_token(tokens.id_token, nonce=expected_nonce)
 cookie = seal_payload(session_secret, {"sub": user.sub, "access_token": tokens.access_token})
 ```
 
-## Security parity with JavaScript/TypeScript v0.2.6
+## Security parity with JavaScript/TypeScript v0.2.7
 
 - PKCE `S256` only (43–128 char verifier, CSPRNG `secrets.token_bytes`)
 - Asymmetric-only ID token verification (`RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA`); `none` and `HS*` always rejected

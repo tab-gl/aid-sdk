@@ -6,8 +6,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * Coroutine-first convenience facade. All blocking OIDC work is dispatched to IO.
+ *
+ * Obtain it from [AceID.async]. Java callers use the callback and
+ * `CompletableFuture` methods on [AceID] instead.
  */
-class AidAsync internal constructor(private val client: AceID) {
+class AidAsync(private val client: AceID) {
     suspend fun login(context: Context): AidSession = client.login(context)
 
     suspend fun restoreSession(context: Context): AidSessionState =

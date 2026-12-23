@@ -1,0 +1,42 @@
+name: ace_id_flutter
+description: >-
+  Ace ID sign-in for Flutter: the system browser session, secure token storage
+  and session state on top of the ace_id Dart SDK.
+version: 0.2.7
+repository: https://github.com/tab-gl/aid-sdk/tree/main/flutter
+issue_tracker: https://github.com/tab-gl/aid-sdk/issues
+topics: [authentication, oidc, oauth2, pkce]
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+platforms:
+  android:
+  ios:
+
+# The lower bounds are the newest releases that still support Flutter 3.22.
+dependencies:
+  ace_id: ^0.2.7
+  # Receives the callback on Android, also when the app was not running.
+  app_links: '>=6.3.0 <8.0.0'
+  flutter:
+    sdk: flutter
+  # Keychain and Android Keystore.
+  flutter_secure_storage: '>=10.0.0 <12.0.0'
+  # ASWebAuthenticationSession on iOS. Android uses AceIdFlutterPlugin.java.
+  flutter_web_auth_2: '>=4.1.0 <7.0.0'
+
+dev_dependencies:
+  # Signs the ID tokens of the test provider.
+  cryptography: ^2.9.0
+  flutter_lints: ^4.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: cc.acebase.aceidflutter
+        pluginClass: AceIdFlutterPlugin

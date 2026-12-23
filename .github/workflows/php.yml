@@ -1,0 +1,113 @@
+name: PHP SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'php/**'
+      - 'scripts/check-mutations.mjs'
+      - 'examples/php-cli/**'
+      - 'composer.json'
+      - '.github/scripts/**'
+      - 'conformance/**'
+      - '.github/workflows/php.yml'
+  pull_request:
+    paths:
+      - 'php/**'
+      - 'scripts/check-mutations.mjs'
+      - 'examples/php-cli/**'
+      - 'composer.json'
+      - '.github/scripts/**'
+      - 'conformance/**'
+      - '.github/workflows/php.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (PHP ${{ matrix.php-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.3', '8.4', '8.5']
+    defaults:
+      run:
+        working-directory: php
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: curl, json, openssl
+          coverage: none
+          tools: composer:v2
+      - name: Validate composer.json
+        run: composer validate --strict
+      - name: Check syntax
+        run: |
+          set -euo pipefail
+          find src tests ../examples/php-cli -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress
+      - name: Check platform requirements
+        run: composer check-platform-reqs
+      - name: Static analysis
+        run: composer analyse
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: ../.github/scripts/annotate.sh "phpunit" composer test
+      - name: Prove that the tests detect a missing signature check
+        if: ${{ matrix.php-version == '8.4' }}
+        run: ../.github/scripts/annotate.sh "mutations" node ../scripts/check-mutations.mjs php
+      - name: Test with the oldest allowed dependencies
+        if: ${{ matrix.php-version == '8.2' }}
+        run: |
+          composer update --prefer-lowest --prefer-stable --no-interaction --no-progress
+          ../.github/scripts/annotate.sh "phpunit, oldest dependencies" composer test
+
+  package:
+    name: Install the package as Packagist serves it
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.2'
+          extensions: curl, json, openssl
+          coverage: none
+          tools: composer:v2
+      - name: Validate the published manifest
+        run: composer validate --strict
+      # Packagist reads composer.json at the root of each tag. Composer resolves
+      # the tag of this local clone in the same way.
+      - name: Install a tagged release into an empty project
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n "s/.*SDK = '\(.*\)'.*/\1/p" php/src/Version.php)
+          git tag --force "$VERSION"
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          composer init --no-interaction --name=example/consumer
+          composer config repositories.ace-id vcs "file://$GITHUB_WORKSPACE"
+          composer require --no-interaction --no-progress "tab-gl/ace-id:$VERSION"
+          composer check-platform-reqs --no-dev
+          VERSION="$VERSION" php "$GITHUB_WORKSPACE/.github/scripts/php-consumer.php"
+      - name: Refuse to install without ext-curl
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/consumer"
+          composer config platform.ext-curl false
+          if composer update --no-interaction --no-progress > "$RUNNER_TEMP/out.log" 2>&1; then
+            echo "::error::Composer installed the package without ext-curl"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/out.log"
+          grep -q 'ext-curl' "$RUNNER_TEMP/out.log"

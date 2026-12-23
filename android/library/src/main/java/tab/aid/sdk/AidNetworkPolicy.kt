@@ -70,6 +70,25 @@ data class AidNetworkPolicy(
         return (seconds * 1000L).coerceAtMost(maxDelayMs)
     }
 
+    /** Builder for callers without named arguments. Unset values keep the SDK defaults. */
+    class Builder {
+        private var connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS
+        private var readTimeoutMs = DEFAULT_READ_TIMEOUT_MS
+        private var maxRetries = DEFAULT_MAX_RETRIES
+        private var baseDelayMs = DEFAULT_BASE_DELAY_MS
+        private var maxDelayMs = DEFAULT_MAX_DELAY_MS
+
+        fun connectTimeoutMs(value: Int) = apply { connectTimeoutMs = value }
+        fun readTimeoutMs(value: Int) = apply { readTimeoutMs = value }
+        fun maxRetries(value: Int) = apply { maxRetries = value }
+        fun baseDelayMs(value: Long) = apply { baseDelayMs = value }
+        fun maxDelayMs(value: Long) = apply { maxDelayMs = value }
+
+        /** @throws IllegalArgumentException when a value is out of range. */
+        fun build(): AidNetworkPolicy =
+            AidNetworkPolicy(connectTimeoutMs, readTimeoutMs, maxRetries, baseDelayMs, maxDelayMs)
+    }
+
     companion object {
         const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
         const val DEFAULT_READ_TIMEOUT_MS = 10_000

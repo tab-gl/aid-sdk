@@ -1,6 +1,6 @@
-# Ace ID Cross-Language Error Specification (`v0.2.6`)
+# Ace ID Cross-Language Error Specification (`v0.2.7`)
 
-All Tier-1 Ace ID SDKs (**TypeScript/JS**, **Python**, **Go**, and **Rust**) enforce an identical **9-code / 9-category** error contract verified by `conformance/oidc-vectors.json`.
+All Tier-1 Ace ID SDKs (**TypeScript/JS**, **Python**, **Go**, **Rust**, **Dart**, and **PHP**) enforce an identical **9-code / 9-category** error contract verified by `conformance/oidc-vectors.json`.
 
 Every SDK error guarantees:
 1. **Machine-readable `code`** (one of 9 stable strings).
@@ -23,7 +23,7 @@ Every SDK error guarantees:
 | `NETWORK_ERROR` | `network` | Request timeout, caller `AbortSignal` cancellation, browser offline during `recoverSession()`, oversized response body, or TCP/TLS transport failure. | `true` on timeout/transport failure; `false` on explicit abort or size-limit violation | Preserve stored session while offline; retry once connectivity returns (`window.online` reconciles automatically in browsers). |
 | `STORAGE_ERROR` | `storage` | Browser `sessionStorage`/`localStorage` quota exceeded, private-mode `SecurityError`, or file-storage write failure. | `false` | Use `createSafeBrowserStorage()` / `FallbackStorage` in browsers or verify filesystem permissions on servers. |
 
-## 2. Retryable HTTP Status Rules (Identical Across All 4 SDKs)
+## 2. Retryable HTTP Status Rules (Identical Across All 6 SDKs)
 
 Retries are applied **only to idempotent reads** (`GET` discovery, `GET` JWKS, `GET` UserInfo) using bounded exponential backoff with **50%–100% jitter** and honoring HTTP `Retry-After`.
 Authorization-code exchanges and refresh-token `POST` requests are **never automatically retried** because authorization codes and rotating refresh tokens are single-use.

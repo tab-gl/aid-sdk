@@ -1,0 +1,28 @@
+name: ace_id
+description: >-
+  Ace ID SDK for Dart: OpenID Connect Authorization Code + PKCE (S256) sign-in
+  with cryptographic ID token verification.
+version: 0.2.7
+repository: https://github.com/tab-gl/aid-sdk/tree/main/dart
+issue_tracker: https://github.com/tab-gl/aid-sdk/issues
+topics: [authentication, oidc, oauth2, pkce, jwt]
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  windows:
+
+dependencies:
+  # Ed25519 and AES-256-GCM, which pointycastle lacks or implements less directly.
+  cryptography: ^2.9.0
+  # RSASSA-PSS, RSASSA-PKCS1-v1_5 and ECDSA, which cryptography has no pure Dart code for.
+  pointycastle: ^4.0.0
+
+dev_dependencies:
+  lints: ^4.0.0
+  test: ^1.25.0

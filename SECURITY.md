@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Security fixes are released for the latest stable minor line across all official Ace ID SDKs (TypeScript/JavaScript, Python, Go, Rust, Android/Kotlin, iOS/Swift).
+Security fixes are released for the latest stable minor line across all official Ace ID SDKs (TypeScript/JavaScript, Python, Go, Rust, Dart, Flutter, PHP, Android/Kotlin, iOS/Swift).
 
 | Version | Status | Security Fixes |
 | --- | --- | --- |
-| `0.2.x` (`0.2.6`+) | Active stable | Yes |
-| `< 0.2.6` | Superseded | Upgrade to `0.2.6` |
+| `0.2.x` (`0.2.7`+) | Active stable | Yes |
+| `< 0.2.7` | Superseded | Upgrade to `0.2.7` |
 
 ## Reporting a Vulnerability
 
@@ -29,7 +29,7 @@ Please report vulnerabilities privately via one of:
 
 ## Security Design Guarantees
 
-Every Tier-1 Ace ID SDK (TypeScript/JS, Python, Go, Rust) is independently tested against the shared conformance suite (`conformance/oidc-vectors.json`) and enforces:
+Every Tier-1 Ace ID SDK (TypeScript/JS, Python, Go, Rust, Dart, PHP) is independently tested against the shared conformance suite (`conformance/oidc-vectors.json`) and enforces:
 
 - **Authorization Code + PKCE (`S256`) only**: implicit and password grants are never used.
 - **Asymmetric JWS allowlist only**: `alg: "none"`, `HS*`, embedded key headers (`jwk`, `jku`, `x5u`, `x5c`), and `crit` extensions are unconditionally rejected.

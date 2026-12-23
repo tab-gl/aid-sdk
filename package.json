@@ -1,6 +1,6 @@
 {
   "name": "ace-id",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Official JavaScript/TypeScript SDK for Ace ID (OpenID Connect).",
   "type": "module",
   "sideEffects": false,
@@ -82,14 +82,15 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run typecheck && npm run test && npm run build && npm run check:bundle && npm run verify:package && npm run check:parity",
+    "prepublishOnly": "npm run typecheck && npm run test && npm run build && npm run check:bundle && npm run verify:package && npm run check:parity && npm run check:versions",
     "check:bundle": "node scripts/check-bundle-size.mjs",
     "check:parity": "node scripts/generate-api-parity-report.mjs --check",
+    "check:versions": "node scripts/check-versions.mjs",
     "diagnose": "node scripts/diagnose.mjs",
     "benchmark": "node scripts/benchmark.mjs",
     "verify:package": "node scripts/verify-package.mjs",
     "verify:tarball": "node scripts/verify-installed-tarball.mjs",
-    "verify": "npm run build && npm run check:bundle && npm run verify:package && npm run check:parity"
+    "verify": "npm run build && npm run check:bundle && npm run verify:package && npm run check:parity && npm run check:versions"
   },
   "dependencies": {
     "jose": "^5.9.6"
@@ -109,7 +110,8 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "esbuild": "$esbuild"
+    "esbuild": "$esbuild",
+    "domutils": "^4.1.2"
   },
   "engines": {
     "node": ">=20"

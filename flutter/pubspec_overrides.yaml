@@ -1,0 +1,4 @@
+# Development against this repository. Pub ignores this file in a published package.
+dependency_overrides:
+  ace_id:
+    path: ../dart

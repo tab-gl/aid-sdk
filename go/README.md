@@ -5,7 +5,7 @@ Official **zero-dependency** Go 1.22+ SDK for authenticating users with Ace ID t
 ## Install
 
 ```bash
-go get github.com/tab-gl/aid-sdk/go@v0.2.6
+go get github.com/tab-gl/aid-sdk/go@v0.2.7
 ```
 
 ## Public client (CLI / desktop / mobile backend)
@@ -64,7 +64,7 @@ user, err := server.VerifyIDToken(ctx, tokens.IDToken, expectedNonce, true, 60, 
 cookie, err := aceid.SealPayload(sessionSecret, user, 24*time.Hour)
 ```
 
-## Security parity with JavaScript/TypeScript v0.2.6
+## Security parity with JavaScript/TypeScript v0.2.7
 
 - **Zero external dependencies** — built exclusively on Go's `crypto/*` and `net/http` standard library
 - PKCE `S256` only, strict callback URL validation, constant-time `state` / `nonce` comparison

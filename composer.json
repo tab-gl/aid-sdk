@@ -1,0 +1,28 @@
+{
+    "name": "tab-gl/ace-id",
+    "description": "PHP SDK for Ace ID: OpenID Connect Authorization Code + PKCE for public and confidential clients.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["ace-id", "oidc", "openid-connect", "oauth2", "pkce"],
+    "homepage": "https://github.com/tab-gl/aid-sdk",
+    "support": {
+        "issues": "https://github.com/tab-gl/aid-sdk/issues",
+        "source": "https://github.com/tab-gl/aid-sdk/tree/main/php"
+    },
+    "require": {
+        "php": ">=8.2",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "phpseclib/phpseclib": "^3.0.60"
+    },
+    "suggest": {
+        "ext-gmp": "Faster signature verification in phpseclib",
+        "ext-sodium": "Native Ed25519 verification in phpseclib"
+    },
+    "autoload": {
+        "psr-4": {
+            "AceId\\": "php/src/"
+        }
+    }
+}

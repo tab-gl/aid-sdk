@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Generates (or verifies via `--check`) `docs/API-PARITY.md` strictly from
- * actual exported source symbols across TypeScript, Python, Go, and Rust, plus
- * the shared conformance vectors in `conformance/oidc-vectors.json`.
+ * actual exported source symbols across TypeScript, Python, Go, Rust, Dart, and
+ * PHP, plus the shared conformance vectors in `conformance/oidc-vectors.json`.
  *
  * Never trusts README claims: every capability cell cites real symbols parsed
  * directly from the SDK entry points and client implementations.
@@ -160,6 +160,94 @@ function extractRustSymbols() {
   };
 }
 
+function dartLibrarySymbols(relPath) {
+  const src = read(relPath);
+  const names = new Set();
+  const add = (pattern) => {
+    for (const m of src.matchAll(pattern)) {
+      // Dart treats a leading underscore as library-private.
+      if (!m[1].startsWith('_')) names.add(m[1]);
+    }
+  };
+  add(/^(?:(?:abstract|base|final|interface|sealed|mixin)\s+)*(?:class|enum|mixin|typedef|extension type)\s+(\w+)/gm);
+  add(/^(?:const|final)\s+(?:[A-Za-z][\w<>, ?]*\s+)?(\w+)\s*=/gm);
+  // Top-level functions: a return type at the start of a line, then a name.
+  add(/^(?!(?:class|const|enum|export|extension|final|import|library|mixin|typedef|var)\b)[A-Za-z][\w<>, ?]*\s+(\w+)(?:<[^>\n]+>)?\(/gm);
+  return names;
+}
+
+function dartClassMembers(relPath, className) {
+  const src = read(relPath);
+  const start = src.search(new RegExp(`^(?:final\\s+)?class\\s+${className}\\b`, 'm'));
+  if (start === -1) return new Set();
+  const rest = src.slice(start);
+  const end = rest.search(/\n\}/);
+  const body = end === -1 ? rest : rest.slice(0, end);
+  const names = new Set();
+  for (const m of body.matchAll(/^ {2}(?!(?:final|return|static|throw)\b)[A-Za-z][\w<>, ?]*(?:\(\))?\s+([a-z]\w*)(?:<[^>\n]+>)?\(/gm)) {
+    names.add(m[1]);
+  }
+  for (const m of body.matchAll(/^ {2}[A-Za-z][\w<>, ?]*\s+get\s+([a-z]\w*)/gm)) {
+    names.add(m[1]);
+  }
+  return names;
+}
+
+function extractDartExports() {
+  const barrel = read('dart/lib/ace_id.dart');
+  const names = new Set();
+  for (const m of barrel.matchAll(/^export\s+'([^']+)'([^;]*);/gm)) {
+    const [, target, combinators] = m;
+    const list = (keyword) => {
+      const found = combinators.match(new RegExp(`\\b${keyword}\\s+([\\w\\s,]+?)(?=\\s+(?:show|hide)\\b|\\s*$)`));
+      return found ? found[1].split(',').map((name) => name.trim()) : null;
+    };
+    const declared = dartLibrarySymbols(`dart/lib/${target}`);
+    const shown = list('show');
+    const hidden = list('hide') ?? [];
+    for (const name of [...(shown ?? []), ...hidden]) {
+      if (!declared.has(name)) {
+        throw new Error(`dart/lib/ace_id.dart names ${name}, which ${target} does not declare`);
+      }
+    }
+    for (const name of shown ?? declared) {
+      if (!hidden.includes(name)) names.add(name);
+    }
+  }
+  return names;
+}
+
+/**
+ * PSR-4 maps each file under `php/src` to one class, so the files are the
+ * public class list. `Internal` is not part of the public API.
+ */
+function extractPhpExports() {
+  const classes = new Set();
+  const members = new Map();
+  const visit = (dir) => {
+    for (const entry of readdirSync(resolve(ROOT, dir), { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (entry.name !== 'Internal') visit(`${dir}/${entry.name}`);
+        continue;
+      }
+      if (!entry.name.endsWith('.php')) continue;
+      const src = read(`${dir}/${entry.name}`);
+      const declaration = src.match(/^(?:(?:abstract|final|readonly)\s+)*(?:class|enum|interface|trait)\s+(\w+)/m);
+      if (!declaration || `${declaration[1]}.php` !== entry.name) {
+        throw new Error(`${dir}/${entry.name} does not declare the class that PSR-4 expects`);
+      }
+      const methods = new Set();
+      for (const m of src.matchAll(/^ {4}(?:final\s+)?public\s+(?:static\s+)?function\s+([a-z]\w*)\s*\(/gm)) {
+        methods.add(m[1]);
+      }
+      classes.add(declaration[1]);
+      members.set(declaration[1], methods);
+    }
+  };
+  visit('php/src');
+  return { classes, members };
+}
+
 const tsRoot = extractTsExports('src/index.ts');
 const tsReact = extractTsExports('src/react/index.ts');
 const tsServer = extractTsExports('src/server/index.ts');
@@ -195,6 +283,23 @@ const rsAll = new Set([
   ...[...rsSyms.serverMethods].map((m) => `AidServerClient.${m}`),
 ]);
 
+const dartExports = extractDartExports();
+const dartClientMethods = dartClassMembers('dart/lib/src/client.dart', 'AidClient');
+const dartServerMethods = dartClassMembers('dart/lib/src/server_client.dart', 'AidServerClient');
+const dartAll = new Set([
+  ...dartExports,
+  ...[...dartClientMethods].map((m) => `AidClient.${m}`),
+  ...[...dartServerMethods].map((m) => `AidServerClient.${m}`),
+]);
+
+const phpSyms = extractPhpExports();
+const phpClientMethods = phpSyms.members.get('AidClient') ?? new Set();
+const phpServerMethods = phpSyms.members.get('AidServerClient') ?? new Set();
+const phpAll = new Set([
+  ...phpSyms.classes,
+  ...[...phpSyms.members].flatMap(([name, methods]) => [...methods].map((m) => `${name}.${m}`)),
+]);
+
 const vectors = JSON.parse(read('conformance/oidc-vectors.json'));
 const vectorCounts = {
   pkce: vectors.pkce_s256.length,
@@ -224,6 +329,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['create_code_verifier', 'create_code_challenge']),
     go: verify(goSyms.exported, ['CreateCodeVerifier', 'CreateCodeChallenge']),
     rs: verify(rsAll, ['create_code_verifier', 'create_code_challenge']),
+    dart: verify(dartAll, ['createCodeVerifier', 'createCodeChallenge']),
+    php: verify(phpAll, ['Pkce.createCodeVerifier', 'Pkce.createCodeChallenge']),
   },
   {
     area: 'OIDC Discovery + SSRF + Bounded Cache',
@@ -231,6 +338,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['fetch_discovery', 'DiscoveryCache', 'AID.clear_discovery_cache']),
     go: verify(goSyms.exported, ['FetchDiscovery', 'DiscoveryCache', 'Client.ClearDiscoveryCache']),
     rs: verify(rsAll, ['fetch_discovery', 'DiscoveryCache', 'AidClient.clear_discovery_cache']),
+    dart: verify(dartAll, ['fetchDiscovery', 'DiscoveryCache', 'AidClient.clearDiscoveryCache']),
+    php: verify(phpAll, ['Discovery.fetchDiscovery', 'DiscoveryCache', 'AidClient.clearDiscoveryCache']),
   },
   {
     area: 'Asymmetric JWT / JWKS Verification',
@@ -238,6 +347,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['verify_id_token', 'resolve_signing_algorithms', 'JwksCache', 'AID.get_verified_id_token_claims']),
     go: verify(goSyms.exported, ['VerifyIDToken', 'ResolveSigningAlgorithms', 'JWKSCache', 'Client.GetVerifiedIDTokenClaims']),
     rs: verify(rsAll, ['verify_id_token', 'resolve_signing_algorithms', 'JwksCache', 'AidClient.get_verified_id_token_claims']),
+    dart: verify(dartAll, ['verifyIdToken', 'resolveSigningAlgorithms', 'JwksCache', 'AidClient.getVerifiedIdTokenClaims']),
+    php: verify(phpAll, ['IdToken.verifyIdToken', 'IdToken.resolveSigningAlgorithms', 'JwksCache', 'AidClient.getVerifiedIdTokenClaims']),
   },
   {
     area: 'Callback & Open-Redirect Hardening',
@@ -245,6 +356,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['assert_callback_url', 'normalize_return_to', 'validate_post_logout_redirect', 'AID.handle_callback']),
     go: verify(goSyms.exported, ['AssertCallbackURL', 'NormalizeReturnTo', 'ValidatePostLogoutRedirect', 'Client.HandleCallback']),
     rs: verify(rsAll, ['assert_callback_url', 'normalize_return_to', 'validate_post_logout_redirect', 'AidClient.handle_callback']),
+    dart: verify(dartAll, ['assertCallbackUrl', 'normalizeReturnTo', 'validatePostLogoutRedirect', 'AidClient.handleCallback']),
+    php: verify(phpAll, ['Redirect.assertCallbackUrl', 'Redirect.normalizeReturnTo', 'Redirect.validatePostLogoutRedirect', 'AidClient.handleCallback']),
   },
   {
     area: 'Single-Flight Refresh & Rotation Safety',
@@ -252,6 +365,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['AID.refresh', 'AID.get_valid_access_token', 'AID.recover_session']),
     go: verify(goSyms.exported, ['Client.Refresh', 'Client.GetValidAccessToken', 'Client.RecoverSession']),
     rs: verify(rsAll, ['AidClient.refresh', 'AidClient.get_valid_access_token', 'AidClient.recover_session']),
+    dart: verify(dartAll, ['AidClient.refresh', 'AidClient.getValidAccessToken', 'AidClient.recoverSession']),
+    php: verify(phpAll, ['AidClient.refresh', 'AidClient.getValidAccessToken', 'AidClient.recoverSession']),
   },
   {
     area: 'Session State & Health Introspection',
@@ -259,6 +374,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['derive_session_state', 'derive_session_health', 'introspect_session', 'AID.introspect_session']),
     go: verify(goSyms.exported, ['DeriveSessionState', 'DeriveSessionHealth', 'IntrospectSession', 'Client.IntrospectSession']),
     rs: verify(rsAll, ['derive_session_state', 'derive_session_health', 'introspect_session', 'AidClient.introspect_session']),
+    dart: verify(dartAll, ['deriveSessionState', 'deriveSessionHealth', 'introspectSession', 'AidClient.introspectSession']),
+    php: verify(phpAll, ['Session.deriveSessionState', 'Session.deriveSessionHealth', 'Session.introspectSession', 'AidClient.introspectSession']),
   },
   {
     area: 'Authorized HTTP Transport / Fetch',
@@ -266,6 +383,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['AID.authorized_request']),
     go: verify(goSyms.exported, ['Client.AuthorizedTransport']),
     rs: verify(rsAll, ['AidClient.authorized_request']),
+    dart: verify(dartAll, ['AidClient.authorizedRequest']),
+    php: verify(phpAll, ['AidClient.authorizedRequest']),
   },
   {
     area: 'Confidential Server Client + AES-GCM Sealing',
@@ -273,6 +392,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['AIDServer', 'seal_payload', 'open_payload']),
     go: verify(goSyms.exported, ['ServerClient', 'SealPayload', 'OpenPayload']),
     rs: verify(rsAll, ['AidServerClient', 'seal_payload', 'open_payload']),
+    dart: verify(dartAll, ['AidServerClient', 'sealPayload', 'openPayload']),
+    php: verify(phpAll, ['AidServerClient', 'Session.sealPayload', 'Session.openPayload']),
   },
   {
     area: 'Storage Adapters & Tenant Isolation',
@@ -280,6 +401,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
     go: verify(goSyms.exported, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
     rs: verify(rsAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
+    dart: verify(dartAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
+    php: verify(phpAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
   },
   {
     area: 'Canonical 9-Category Error Spec',
@@ -287,6 +410,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['AIDError', 'aid_error_code', 'aid_error_category', 'aid_error_recovery', 'is_retryable_error']),
     go: verify(goSyms.exported, ['Error', 'ErrorCodeOf', 'ErrorCategoryOf', 'ErrorRecoveryOf', 'IsRetryableError']),
     rs: verify(rsAll, ['AidError', 'AidErrorCode', 'AidErrorCategory']),
+    dart: verify(dartAll, ['AidError', 'AidErrorCode', 'AidErrorCategory', 'aidErrorRecovery', 'isRetryableError']),
+    php: verify(phpAll, ['AidError', 'AidErrorCode', 'AidErrorCategory', 'AidError.recovery', 'AidError.isRetryable']),
   },
   {
     area: 'Secret-Safe Logging & Redaction',
@@ -294,6 +419,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['create_logger', 'redact', 'redact_url']),
     go: verify(goSyms.exported, ['Redact', 'RedactURL', 'Logger']),
     rs: verify(rsAll, ['redact_json', 'redact_url', 'AidLogger']),
+    dart: verify(dartAll, ['redact', 'redactUrl', 'AidLogger']),
+    php: verify(phpAll, ['Redactor.redact', 'Redactor.redactUrl', 'AidLogger']),
   },
   {
     area: 'Configuration Diagnostics',
@@ -301,6 +428,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['validate_aid_config', 'AID.validate_configuration']),
     go: verify(goSyms.exported, ['ValidateConfig', 'Client.ValidateConfiguration']),
     rs: verify(rsAll, ['validate_aid_config', 'AidClient.validate_configuration']),
+    dart: verify(dartAll, ['validateAidConfig', 'AidClient.validateConfiguration']),
+    php: verify(phpAll, ['Oidc.validateConfig', 'AidClient.validateConfiguration']),
   },
   {
     area: 'Testing Fixtures',
@@ -308,6 +437,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['create_mock_session', 'create_mock_storage']),
     go: verify(goSyms.exported, ['NewMockSession', 'NewMockStorage']),
     rs: verify(rsAll, ['create_mock_session', 'create_mock_storage']),
+    dart: verify(dartAll, ['createMockSession', 'createMockStorage']),
+    php: verify(phpAll, ['Testing.createMockSession', 'Testing.createMockStorage']),
   },
   {
     area: 'Retryable HTTP Policy + Jitter',
@@ -315,6 +446,8 @@ const CAPABILITIES = [
     py: verify(pyAll, ['is_retryable_status', 'RetryPolicy']),
     go: verify(goSyms.exported, ['IsRetryableStatus', 'RetryPolicy']),
     rs: verify(rsAll, ['is_retryable_status', 'RetryPolicy']),
+    dart: verify(dartAll, ['isRetryableStatus', 'RetryPolicy']),
+    php: verify(phpAll, ['Http.isRetryableStatus', 'RetryPolicy']),
   },
 ];
 
@@ -323,6 +456,8 @@ const RUNNERS = [
   { sdk: 'Python', runner: 'python/tests/test_conformance.py', ci: '.github/workflows/python.yml' },
   { sdk: 'Go', runner: 'go/conformance_test.go', ci: '.github/workflows/go.yml' },
   { sdk: 'Rust', runner: 'rust/tests/conformance.rs', ci: '.github/workflows/rust.yml' },
+  { sdk: 'Dart', runner: 'dart/test/conformance_test.dart', ci: '.github/workflows/dart.yml' },
+  { sdk: 'PHP', runner: 'php/tests/ConformanceTest.php', ci: '.github/workflows/php.yml' },
 ];
 
 const missingFailures = [];
@@ -332,6 +467,8 @@ for (const cap of CAPABILITIES) {
     ['Python', cap.py],
     ['Go', cap.go],
     ['Rust', cap.rs],
+    ['Dart', cap.dart],
+    ['PHP', cap.php],
   ]) {
     if (!res.ok) {
       missingFailures.push(`${lang} missing for "${cap.area}": ${res.missing.join(', ')}`);
@@ -343,6 +480,9 @@ for (const r of RUNNERS) {
     missingFailures.push(`Missing conformance runner: ${r.runner}`);
   } else if (!read(r.runner).includes('oidc-vectors.json')) {
     missingFailures.push(`Conformance runner ${r.runner} does not load conformance/oidc-vectors.json`);
+  }
+  if (!existsSync(resolve(ROOT, r.ci))) {
+    missingFailures.push(`Missing CI workflow: ${r.ci}`);
   }
 }
 
@@ -365,8 +505,10 @@ const lines = [
   `| **Python** | \`python/src/ace_id/__init__.py\`, \`python/src/ace_id/client.py\` | ${pyExports.size} | ${pyClientMethods.size} | ${pyServerMethods.size} | \`python/tests/test_conformance.py\` |`,
   `| **Go** | \`go/*.go\` (excluding \`*_test.go\`) | ${goSyms.exported.size} | ${goSyms.clientMethods.size} | ${goSyms.serverMethods.size} | \`go/conformance_test.go\` |`,
   `| **Rust** | \`rust/src/lib.rs\`, \`rust/src/client.rs\` | ${rsSyms.exported.size} | ${rsSyms.clientMethods.size} | ${rsSyms.serverMethods.size} | \`rust/tests/conformance.rs\` |`,
+  `| **Dart** | \`dart/lib/ace_id.dart\` and the libraries it exports | ${dartExports.size} | ${dartClientMethods.size} | ${dartServerMethods.size} | \`dart/test/conformance_test.dart\` |`,
+  `| **PHP** | \`php/src/\` (PSR-4 classes, excluding \`Internal\`) | ${phpSyms.classes.size} | ${phpClientMethods.size} | ${phpServerMethods.size} | \`php/tests/ConformanceTest.php\` |`,
   '',
-  '_Note on mobile SDKs:_ Android/Kotlin (`android/`) and iOS/Swift (`Sources/AceID/`) are released on coordinated version `0.2.6` with native browser-session OIDC flows and dedicated CI workflows (`.github/workflows/android.yml`, `.github/workflows/ios.yml`), and are intentionally tracked separately from the server/web shared-vector suite above.',
+  `_Note on mobile SDKs:_ Android/Kotlin and Java (\`android/\`) and iOS/Swift (\`Sources/AceID/\`) are released on coordinated version \`${vectors.version}\` with native browser-session OIDC flows and dedicated CI workflows (\`.github/workflows/android.yml\`, \`.github/workflows/ios.yml\`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (\`flutter/\`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (\`.github/workflows/flutter.yml\`) cover the browser session, links and secure storage.`,
   '',
   '## 2. Shared OIDC Conformance Vector Coverage (`conformance/oidc-vectors.json`)',
   '',
@@ -389,10 +531,10 @@ const lines = [
   '',
   '## 3. Verified Capability Matrix (Symbol-Backed)',
   '',
-  '| Capability | TypeScript / JS | Python | Go | Rust |',
-  '| --- | --- | --- | --- | --- |',
+  '| Capability | TypeScript / JS | Python | Go | Rust | Dart | PHP |',
+  '| --- | --- | --- | --- | --- | --- | --- |',
   ...CAPABILITIES.map(
-    (c) => `| **${c.area}** | ${fmtCell(c.ts)} | ${fmtCell(c.py)} | ${fmtCell(c.go)} | ${fmtCell(c.rs)} |`,
+    (c) => `| **${c.area}** | ${fmtCell(c.ts)} | ${fmtCell(c.py)} | ${fmtCell(c.go)} | ${fmtCell(c.rs)} | ${fmtCell(c.dart)} | ${fmtCell(c.php)} |`,
   ),
   '',
   '## 4. Platform-Specific Capabilities (By Design)',
@@ -405,6 +547,10 @@ const lines = [
   '| React Adapter (`ace-id/react`) & Prebuilt UI (`ace-id/ui`) | TypeScript / JS | Framework hooks (`useAuth`, `useAccessToken`, `useUser`) and auth sheet |',
   '| Browser Multi-Provider Registry (`AIDMultiProvider`) | TypeScript / JS | Isolated storage namespaces per provider in multi-tenant SPAs |',
   '| Web Fetch Handlers (`createAuthHandlers`, `getServerSession`) | TypeScript / JS | Next.js / Astro / Cloudflare / Node HTTP request/response handlers |',
+  '| Browser Session Sign-In (`AceIdFlutter`, `SystemBrowser`) | Flutter | `ASWebAuthenticationSession` and Custom Tabs exist only in applications; the Dart core takes a callback URL instead, and the shared vectors do not cover it |',
+  '| Keychain / Keystore Session Storage (`SecureStorage`) | Flutter | Uses platform channels, which plain Dart does not have |',
+  '| Callback and `CompletableFuture` API (`AceID.Builder`, `AidSessionCallback`) | Android (Java) | Java cannot call Kotlin coroutines conveniently; both forms run the same Kotlin client |',
+  '| Cross-Process Refresh Lock (`LockingStorageInterface`) | PHP | PHP requests run in separate processes, so sharing one refresh needs a lock in the storage |',
   '',
 ];
 
@@ -426,7 +572,7 @@ if (CHECK_MODE) {
     console.error('docs/API-PARITY.md is out of date. Run: node scripts/generate-api-parity-report.mjs');
     process.exit(1);
   }
-  console.log(`API parity verified: ${CAPABILITIES.length} capabilities across 4 SDKs + ${totalVectors} shared conformance vectors.`);
+  console.log(`API parity verified: ${CAPABILITIES.length} capabilities across ${RUNNERS.length} SDKs + ${totalVectors} shared conformance vectors.`);
 } else {
   writeFileSync(OUTPUT_PATH, report, 'utf8');
   console.log(`Wrote docs/API-PARITY.md (${CAPABILITIES.length} capabilities, ${totalVectors} shared conformance vectors).`);

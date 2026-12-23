@@ -39,6 +39,29 @@ data class AidAuthorizationOptions(
             throw AidConfigurationException("$name must contain non-empty values without whitespace")
         }
     }
+
+    /** Builder for callers without named arguments. Unset hints are not sent. */
+    class Builder {
+        private var prompt: String? = null
+        private var loginHint: String? = null
+        private var maxAgeSeconds: Long? = null
+        private var acrValues: List<String> = emptyList()
+        private var uiLocales: List<String> = emptyList()
+        private val additionalParameters = linkedMapOf<String, String>()
+
+        fun prompt(value: String?) = apply { prompt = value }
+        fun loginHint(value: String?) = apply { loginHint = value }
+        fun maxAgeSeconds(value: Long) = apply { maxAgeSeconds = value }
+        fun acrValues(vararg values: String) = apply { acrValues = values.toList() }
+        fun uiLocales(vararg values: String) = apply { uiLocales = values.toList() }
+        fun additionalParameter(name: String, value: String) = apply { additionalParameters[name] = value }
+
+        /** @throws AidConfigurationException when a value is invalid or overrides a protocol parameter. */
+        @Throws(AidConfigurationException::class)
+        fun build(): AidAuthorizationOptions = AidAuthorizationOptions(
+            prompt, loginHint, maxAgeSeconds, acrValues, uiLocales, additionalParameters.toMap(),
+        )
+    }
 }
 
 data class AuthorizationRequest(

@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.7] - 2026-12-23
+
+### Compatibility
+
+This release adds three SDKs but keeps the `0.2` line, so that consumers of `0.2.6` can take it without changing their requirement. No public API of an existing SDK was removed or changed, and stored sessions stay valid. The TypeScript, Python, Go, Rust and Swift SDKs differ from `0.2.6` only in their version number. Consumers with an exact pin (Gradle, `=0.2.6` in Cargo) stay on their version until they change it.
+
+### Added
+
+- **PHP SDK (`php/`, `tab-gl/ace-id`)**: public client `AidClient` and confidential client `AidServerClient` for PHP 8.2+, with `RS*`/`PS*`/`ES*`/`EdDSA` ID token verification, sealed cookies that the other SDKs can read, a refresh lock shared between processes, all 139 conformance vectors, and a command-line example in `examples/php-cli/`.
+- **Dart and Flutter SDKs (`dart/`, `ace_id`; `flutter/`, `ace_id_flutter`)**: the same two clients for Dart 3.4+ with all 139 conformance vectors, and a Flutter package that adds the system browser session, Keychain/Keystore storage and observable session state. A sign-in can be completed after Android ended the application.
+- **Java API for the Android SDK**: callback and `CompletableFuture` forms of every suspend function, `AceID.Builder`, `AidAuthorizationOptions.Builder`, `String` overloads for callback URLs, `observeSession()`/`observeAccount()` and `AidSessionStatus`. Existing Kotlin and Java code compiles unchanged.
+- **Release gates**: one check for every place that carries the version, sign-in on an Android emulator including an ended process, and a mutation test of the signature checks in Dart and PHP.
+
+### Fixed
+
+- **Android Java interoperability**: Java code could not call the suspend functions, observe the session without coroutine types, or skip constructor parameters. The Java example created its views before the activity had a context and now uses the new API.
+
 ## [0.2.6] - 2026-12-15
 
 ### Added

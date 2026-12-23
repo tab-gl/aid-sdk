@@ -11,6 +11,9 @@ on:
       - 'python/**'
       - 'go/**'
       - 'rust/**'
+      - 'dart/**'
+      - 'php/**'
+      - 'flutter/**'
       - '.github/workflows/conformance.yml'
   push:
     branches: [main]
@@ -20,6 +23,9 @@ on:
       - 'python/**'
       - 'go/**'
       - 'rust/**'
+      - 'dart/**'
+      - 'php/**'
+      - 'flutter/**'
       - '.github/workflows/conformance.yml'
   workflow_dispatch:
 
@@ -31,8 +37,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  four-way-conformance:
-    name: 4-Language OIDC Conformance & SSRF Verification (TS, Python, Go, Rust)
+  six-way-conformance:
+    name: 6-Language OIDC Conformance & SSRF Verification (TS, Python, Go, Rust, Dart, PHP)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -55,6 +61,17 @@ jobs:
           cache: false
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
+      - name: Setup Dart stable
+        uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: stable
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          extensions: curl, json, openssl
+          coverage: none
+          tools: composer:v2
 
       - name: Verify API parity report (source-extracted)
         run: node scripts/generate-api-parity-report.mjs --check
@@ -88,3 +105,16 @@ jobs:
             tail -n 40 "$RUNNER_TEMP/rust-conf.log" | sed 's/^/::error::/'
             exit 1
           }
+
+      - name: Dart conformance + security & SSRF suite
+        working-directory: dart
+        run: |
+          dart pub get
+          dart test test/conformance_test.dart test/security_and_reliability_test.dart
+
+      - name: PHP conformance + security & SSRF suite
+        working-directory: php
+        run: |
+          composer install --no-interaction --no-progress
+          vendor/bin/phpunit tests/ConformanceTest.php
+          vendor/bin/phpunit tests/SecurityAndReliabilityTest.php

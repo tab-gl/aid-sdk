@@ -4,13 +4,16 @@ on:
   pull_request:
     paths:
       - "rust/**"
+      - "dart/**"
+      - "flutter/**"
+      - "php/**"
       - ".github/workflows/crates-io.yml"
   workflow_dispatch:
     inputs:
       version:
         description: "Crate version to publish (must match rust/Cargo.toml)"
         required: true
-        default: "0.2.6"
+        default: "0.2.7"
         type: string
       publish:
         description: "Publish to crates.io (main branch only)"

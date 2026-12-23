@@ -5,6 +5,7 @@ on:
     paths:
       - 'package.json'
       - 'package-lock.json'
+      - 'composer.json'
       - 'README.md'
       - 'CHANGELOG.md'
       - 'RELEASE-CHECKLIST.md'
@@ -243,6 +244,8 @@ jobs:
           extensions: curl, json, openssl
           coverage: none
           tools: composer:v2
+      - name: Verify that every version carrier is current
+        run: node scripts/check-versions.mjs
       - name: Verify package versions
         run: |
           set -euo pipefail
@@ -256,8 +259,9 @@ jobs:
           dart pub get
           dart pub publish --dry-run
       - name: Validate the PHP package
-        working-directory: php
-        run: composer validate --strict
+        run: |
+          composer validate --strict
+          composer validate --strict --working-dir=php
 
   publish-npm:
     name: Publish npm package

@@ -37,8 +37,8 @@ class AceIdFlutter {
 
   /// How long a cancellation waits for a callback link.
   ///
-  /// On Android the link brings the application to the front, and the browser
-  /// plugin reports that return as a cancellation.
+  /// On Android the link brings the application to the front, and
+  /// [SystemBrowser] reports every return as a cancellation.
   static const _linkGrace = Duration(milliseconds: 500);
 
   /// The Dart client underneath, for everything this class does not cover.
@@ -55,6 +55,9 @@ class AceIdFlutter {
   /// The last callback and its outcome. The browser and the link stream can
   /// both deliver it, and its code works only once.
   (String, Future<AidCallbackResult>)? _handled;
+
+  /// The links that are being handled.
+  Future<void>? _receiving;
 
   /// The session state, `unauthenticated` until [restoreSession] has finished.
   ValueListenable<AidSessionState> get state => _state;
@@ -142,7 +145,12 @@ class AceIdFlutter {
 
   void _listen() => _links ??=
       // An error means that the plugin could not read a link.
-      _browser.links.listen(_receive, onError: (Object _) {});
+      _browser.links.listen((link) {
+        final earlier = _receiving;
+        final receiving = _receive(link);
+        _receiving =
+            earlier == null ? receiving : Future.wait([earlier, receiving]);
+      }, onError: (Object _) {});
 
   Future<AidCallbackResult> _startSignIn(
       AidAuthorizationOptions options) async {
@@ -165,7 +173,8 @@ class AceIdFlutter {
     } catch (error, stackTrace) {
       if (error is AidSignInCancelledError) {
         await Future<void>.delayed(_linkGrace);
-        // The code of a link may still be in exchange.
+        // The storage may be slow, or the code of a link still in exchange.
+        await _receiving?.then<void>((_) {}, onError: (Object _) {});
         await _handled?.$2.then<void>((_) {}, onError: (Object _) {});
       }
       if (!waiting.isCompleted) {

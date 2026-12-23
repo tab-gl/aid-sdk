@@ -25,7 +25,7 @@ dependencies:
     sdk: flutter
   # Keychain and Android Keystore.
   flutter_secure_storage: '>=10.0.0 <12.0.0'
-  # ASWebAuthenticationSession and Custom Tabs.
+  # ASWebAuthenticationSession on iOS. Android uses AceIdFlutterPlugin.java.
   flutter_web_auth_2: '>=4.1.0 <7.0.0'
 
 dev_dependencies:
@@ -34,3 +34,10 @@ dev_dependencies:
   flutter_lints: ^4.0.0
   flutter_test:
     sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: cc.acebase.aceidflutter
+        pluginClass: AceIdFlutterPlugin

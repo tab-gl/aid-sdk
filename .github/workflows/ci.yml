@@ -47,6 +47,8 @@ jobs:
         run: npm run check:bundle
       - name: Verify package exports and payload
         run: npm run verify:package
+      - name: Verify that every version carrier is current
+        run: npm run check:versions
       - name: Verify cross-language API parity report
         run: npm run check:parity
       - name: Check publish contents

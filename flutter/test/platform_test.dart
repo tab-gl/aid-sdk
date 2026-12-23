@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:ace_id_flutter/ace_id_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +11,82 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  group('SystemBrowser', () {
+  void useTargetPlatform(TargetPlatform platform) {
+    setUp(() => debugDefaultTargetPlatformOverride = platform);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+  }
+
+  group('SystemBrowser on Android', () {
+    useTargetPlatform(TargetPlatform.android);
+
+    const channel = MethodChannel('ace_id_flutter');
+    late List<MethodCall> calls;
+
+    void answer(Object? Function() result) {
+      calls = [];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return result();
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+
+    void enter(List<AppLifecycleState> states) =>
+        states.forEach(TestWidgetsFlutterBinding
+            .instance.handleAppLifecycleStateChanged);
+
+    test('opens a Custom Tab and waits until the user is back', () async {
+      answer(() => null);
+      var ended = false;
+      final result = const SystemBrowser(preferEphemeral: true).authenticate(
+          'https://issuer.example/authorize', 'com.example.app:/callback');
+      unawaited(result
+          .then<void>((_) {}, onError: (Object _) {})
+          .whenComplete(() => ended = true));
+      final cancelled =
+          expectLater(result, throwsA(isA<AidSignInCancelledError>()));
+      await pumpEventQueue();
+
+      expect(calls.single.method, 'openCustomTab');
+      expect(calls.single.arguments, {
+        'url': 'https://issuer.example/authorize',
+        'preferEphemeral': true,
+      });
+
+      // A dialog above the application is not a return from the browser.
+      enter([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      await pumpEventQueue();
+      expect(ended, isFalse);
+
+      enter([
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await pumpEventQueue();
+      expect(ended, isFalse);
+
+      enter([
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      await cancelled;
+    });
+
+    test('reports a missing browser as a failure', () async {
+      answer(() => throw PlatformException(code: 'NO_BROWSER'));
+      await expectLater(
+          const SystemBrowser()
+              .authenticate('https://issuer.example/', 'com.example.app:/cb'),
+          throwsA(allOf(isA<AidAuthenticationError>(),
+              isNot(isA<AidSignInCancelledError>()))));
+    });
+  });
+
+  group('SystemBrowser on iOS', () {
+    useTargetPlatform(TargetPlatform.iOS);
+
     const channel = MethodChannel('flutter_web_auth_2');
     late List<Map<Object?, Object?>> calls;
 

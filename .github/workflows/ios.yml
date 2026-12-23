@@ -6,6 +6,9 @@ on:
       - 'Sources/**'
       - 'Tests/**'
       - 'Package.swift'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/ios.yml'
   push:
     branches: [main]
@@ -14,6 +17,9 @@ on:
       - 'Sources/**'
       - 'Tests/**'
       - 'Package.swift'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
     inputs:

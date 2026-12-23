@@ -6,11 +6,17 @@ on:
     paths:
       - 'rust/**'
       - 'conformance/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'rust/**'
       - 'conformance/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/rust.yml'
 
 permissions:

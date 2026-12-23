@@ -6,11 +6,17 @@ on:
     paths:
       - 'go/**'
       - 'conformance/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/go.yml'
   pull_request:
     paths:
       - 'go/**'
       - 'conformance/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/go.yml'
   workflow_dispatch:
     inputs:

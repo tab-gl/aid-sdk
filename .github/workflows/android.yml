@@ -4,11 +4,17 @@ on:
   pull_request:
     paths:
       - 'android/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/android.yml'
   push:
     branches: [main]
     paths:
       - 'android/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
     inputs:

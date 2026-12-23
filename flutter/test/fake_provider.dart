@@ -140,3 +140,24 @@ final class FakeBrowser implements AidBrowser {
   /// The system delivers a link to the running application, as on Android.
   void deliver(String link) => _links.add(link);
 }
+
+/// Reads as slowly as a Keystore under load.
+final class SlowStorage implements AidStorage {
+  SlowStorage(this._backing);
+
+  final AidStorage _backing;
+  Duration delay = Duration.zero;
+
+  @override
+  Future<String?> get(String key) async {
+    await Future<void>.delayed(delay);
+    return _backing.get(key);
+  }
+
+  @override
+  Future<void> set(String key, String value) async =>
+      _backing.set(key, value);
+
+  @override
+  Future<void> remove(String key) async => _backing.remove(key);
+}

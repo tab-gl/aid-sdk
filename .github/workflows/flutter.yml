@@ -6,16 +6,24 @@ on:
     paths:
       - 'flutter/**'
       - 'dart/**'
+      - 'e2e/flutter-android/**'
+      - '.github/scripts/**'
       - '.github/workflows/flutter.yml'
   pull_request:
     paths:
       - 'flutter/**'
       - 'dart/**'
+      - 'e2e/flutter-android/**'
+      - '.github/scripts/**'
       - '.github/workflows/flutter.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: flutter-sdk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -24,7 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flutter-version: ['3.24.x', '3.50.x']
+        # The exact minimum in pubspec.yaml, and the newest stable release.
+        flutter-version: ['3.22.0', 'any']
     defaults:
       run:
         working-directory: flutter
@@ -37,11 +46,102 @@ jobs:
           channel: stable
           flutter-version: ${{ matrix.flutter-version }}
       - name: Install dependencies
-        run: flutter pub get
+        run: |
+          flutter --version
+          ../.github/scripts/annotate.sh "flutter pub get" flutter pub get
       - name: Analyze
-        run: flutter analyze
+        run: ../.github/scripts/annotate.sh "flutter analyze" flutter analyze
       - name: Test
-        run: flutter test
+        if: ${{ !cancelled() }}
+        run: ../.github/scripts/annotate.sh "flutter test" flutter test
       - name: Test the example
+        if: ${{ !cancelled() }}
         working-directory: flutter/example
-        run: flutter test
+        run: ../../.github/scripts/annotate.sh "flutter test, example" flutter test
+
+  android-sign-in:
+    name: Android sign-in on an emulator (Flutter ${{ matrix.flutter-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        flutter-version: ['3.22.0', 'any']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+          cache: npm
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ matrix.flutter-version }}
+      - name: Install the test provider
+        run: npm ci --no-fund
+      - name: Generate the Android project as its README describes
+        working-directory: flutter/example
+        run: |
+          set -euo pipefail
+          flutter create --platforms=android --org com.example .
+          git diff --exit-code -- . # The committed manifest must survive.
+          sed -i 's/flutter\.minSdkVersion/24/' android/app/build.gradle*
+          grep -n 'minSdk' android/app/build.gradle*
+      - name: Build the example
+        working-directory: flutter/example
+        run: |
+          ../../.github/scripts/annotate.sh "flutter build apk" \
+            flutter build apk --debug --target tool/e2e_main.dart \
+            --dart-define=AID_ISSUER=http://localhost:8787 --dart-define=AID_CLIENT_ID=e2e
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/app.apk"
+      - name: Build the negative control
+        working-directory: flutter/example
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/e2e/flutter-android/use_callback_activity.py" android/app/src/main/AndroidManifest.xml
+          ../../.github/scripts/annotate.sh "flutter build apk, control" \
+            flutter build apk --debug --target tool/e2e_main.dart \
+            --dart-define=AID_ISSUER=http://localhost:8787 --dart-define=AID_CLIENT_ID=e2e
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/control.apk"
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Sign in through Chrome
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          script: |
+            .github/scripts/annotate.sh "Android sign-in" node e2e/flutter-android/run.mjs "$RUNNER_TEMP/app.apk"
+            .github/scripts/annotate.sh "Android sign-in, negative control" node e2e/flutter-android/run.mjs "$RUNNER_TEMP/control.apk" --expect-lost-callback
+
+  ios-build:
+    name: Build the example for iOS
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: any
+      - name: Build for the simulator
+        working-directory: flutter/example
+        run: |
+          set -euo pipefail
+          flutter create --platforms=ios --org com.example .
+          ../../.github/scripts/annotate.sh "flutter build ios" flutter build ios --simulator --debug

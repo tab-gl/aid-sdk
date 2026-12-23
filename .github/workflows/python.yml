@@ -7,11 +7,17 @@ on:
     paths:
       - 'python/**'
       - 'conformance/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/python.yml'
   pull_request:
     paths:
       - 'python/**'
       - 'conformance/**'
+      - 'dart/**'
+      - 'flutter/**'
+      - 'php/**'
       - '.github/workflows/python.yml'
   workflow_dispatch:
     inputs:

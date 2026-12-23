@@ -24,8 +24,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.4 is the minimum in pubspec.yaml.
-        sdk: ['3.4', '3.5', 'stable']
+        # The first entry is the exact minimum in pubspec.yaml, not its latest
+        # patch. scripts/check-versions.mjs keeps the two equal.
+        sdk: ['3.4.0', '3.5', 'stable']
     defaults:
       run:
         working-directory: dart
@@ -39,6 +40,11 @@ jobs:
       - name: Install dependencies
         run: dart pub get
       - name: Analyze
-        run: dart analyze
+        run: ../.github/scripts/annotate.sh "dart analyze" dart analyze --fatal-infos
       - name: Test
-        run: dart test
+        run: ../.github/scripts/annotate.sh "dart test" dart test
+      - name: Analyze and test with the oldest allowed dependencies
+        run: |
+          dart pub downgrade
+          ../.github/scripts/annotate.sh "dart analyze, oldest dependencies" dart analyze
+          ../.github/scripts/annotate.sh "dart test, oldest dependencies" dart test

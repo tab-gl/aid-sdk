@@ -64,6 +64,18 @@ void main() {
       expect((await result).user.sub, 'user-1');
     });
 
+    test('waits for a storage that is slower than the cancellation', () async {
+      final slow = SlowStorage(storage);
+      aceId = AceIdFlutter(config(slow),
+          browser: browser = FakeBrowser(), transport: provider);
+      final result = aceId.signIn();
+      await settle();
+      slow.delay = const Duration(milliseconds: 700);
+      browser.deliver(provider.approve(browser.opened.single));
+      browser.close();
+      expect((await result).user.sub, 'user-1');
+    });
+
     test('accepts one callback that is delivered twice', () async {
       final result = aceId.signIn();
       await settle();

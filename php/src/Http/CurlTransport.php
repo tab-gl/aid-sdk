@@ -37,8 +37,11 @@ final class CurlTransport implements TransportInterface
         float $timeoutSeconds,
         int $maxBytes,
     ): HttpResponse {
+        if ($method === '') {
+            throw new AidNetworkError('Request method is empty');
+        }
         $target = Url::parse($url);
-        if ($target === null || HostPolicy::isObfuscated($url) || !in_array($target->scheme, ['https', 'http'], true)) {
+        if ($url === '' || $target === null || HostPolicy::isObfuscated($url) || !in_array($target->scheme, ['https', 'http'], true)) {
             throw new AidNetworkError('Request URL is invalid or contains a non-canonical host');
         }
         $address = $this->resolve($target->host);

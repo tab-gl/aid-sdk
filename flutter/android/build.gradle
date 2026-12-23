@@ -1,0 +1,26 @@
+// Java, not Kotlin, so that the package works with every Kotlin plugin version
+// of the applications that use it. The Android Gradle Plugin comes from the
+// application too.
+group = 'cc.acebase.aceidflutter'
+version = '1.0'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace = 'cc.acebase.aceidflutter'
+    compileSdk = 34
+
+    defaultConfig {
+        minSdk = 24
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    // The newest version that compiles against API 34, for Flutter 3.22.
+    implementation 'androidx.browser:browser:1.8.0'
+}

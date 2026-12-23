@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "rust/**"
+      - "dart/**"
+      - "flutter/**"
+      - "php/**"
       - ".github/workflows/crates-io.yml"
   workflow_dispatch:
     inputs:

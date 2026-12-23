@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+/**
+ * Signs in with flutter/example on a running Android emulator, through the real
+ * browser, and checks that the callback comes back to the application.
+ *
+ *   node e2e/flutter-android/run.mjs app.apk
+ *   node e2e/flutter-android/run.mjs app.apk --expect-lost-callback
+ *
+ * The second form is the negative control. It takes an application that sends
+ * the callback to the CallbackActivity of flutter_web_auth_2, and passes only
+ * if the sign-in is then lost when Android ends the process.
+ */
+import { execFileSync } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { startProvider } from './provider.mjs';
+
+const [apk, mode] = process.argv.slice(2);
+const APP = 'com.example.ace_id_flutter_example';
+const BROWSER = 'com.android.chrome';
+const PORT = 8787;
+
+const adb = (...args) => {
+  try {
+    return execFileSync('adb', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
+  } catch (error) {
+    // `pidof` and a few others report "nothing found" as a failure.
+    return `${error.stdout ?? ''}${error.stderr ?? ''}`;
+  }
+};
+const shell = (command) => adb('shell', command);
+
+/** Poll until `probe` returns something truthy. */
+async function until(what, probe, seconds = 60) {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const value = await probe();
+    if (value) return value;
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting for ${what}; front: ${front()}; screen: ${JSON.stringify(screen().map((node) => node.text))}`);
+    }
+    await sleep(500);
+  }
+}
+
+/** The labels on the screen with their centres. */
+function screen() {
+  const xml = shell('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml');
+  const nodes = [];
+  for (const [node] of xml.matchAll(/<node [^>]*>/g)) {
+    const attribute = (name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? '';
+    const text = attribute('text') || attribute('content-desc');
+    const [x1, y1, x2, y2] = (attribute('bounds').match(/\d+/g) ?? []).map(Number);
+    if (text) nodes.push({ text, x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2) });
+  }
+  return nodes;
+}
+
+const find = (text) => screen().find((node) => node.text.includes(text));
+const tap = ({ x, y }) => shell(`input tap ${x} ${y}`);
+const pid = () => shell(`pidof ${APP}`).trim();
+const front = () => /(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:].*? ([\w.]+)\/[^ ]*/.exec(shell('dumpsys activity activities'))?.[1] ?? 'unknown';
+const launch = () => shell(`am start -W -n ${APP}/.MainActivity`);
+
+const SIGN_IN = 'Sign in with Ace ID';
+const SIGNED_IN = 'Signed in as ada@example.com';
+
+const provider = await startProvider(PORT);
+
+/** Start the sign-in and wait until the page is open. */
+async function openBrowser() {
+  const seen = provider.requests.length;
+  tap(await until('the sign-in button', () => find(SIGN_IN)));
+  await until('the browser to load the sign-in page', () => provider.requests.slice(seen).includes('/authorize'));
+  await until('the browser in front', () => front() === BROWSER);
+  await until('the page on the screen', () => find('Continue'));
+}
+
+/** Tap the link of the page; the first tap can come before it is ready. */
+async function approve() {
+  for (let attempt = 0; attempt < 10 && front() === BROWSER; attempt++) {
+    const link = find('Continue');
+    if (link) tap(link);
+    await sleep(2000);
+  }
+  await until('the application in front', () => front() === APP);
+}
+
+async function endProcess() {
+  await until('the process to have started', pid);
+  // `am kill` ends only what Android itself could end now.
+  await until('the process to end', () => {
+    shell(`am kill ${APP}`);
+    return !pid();
+  });
+  if (front() !== BROWSER) throw new Error('the browser closed with the application');
+}
+
+const signedIn = () => until('the signed-in user', () => find(SIGNED_IN));
+
+async function fresh() {
+  shell(`am force-stop ${APP}`);
+  shell(`am force-stop ${BROWSER}`);
+  shell(`pm clear ${APP}`);
+  launch();
+  await until('the sign-in button', () => find(SIGN_IN));
+}
+
+const scenarios = {
+  'completes a sign-in and restores it at the next start': async () => {
+    await openBrowser();
+    await approve();
+    await signedIn();
+    shell(`am force-stop ${APP}`);
+    launch();
+    await signedIn();
+  },
+
+  'completes a sign-in after Android ended the process': async () => {
+    await openBrowser();
+    const before = pid();
+    await endProcess();
+    await approve();
+    await signedIn();
+    if (pid() === before) throw new Error('the process was not replaced');
+  },
+
+  'completes a sign-in after Android destroyed the activity': async () => {
+    shell('settings put global always_finish_activities 1');
+    try {
+      await openBrowser();
+      await approve();
+      await signedIn();
+    } finally {
+      shell('settings put global always_finish_activities 0');
+    }
+  },
+
+  'cancels with the back button and can sign in again': async () => {
+    await openBrowser();
+    for (let attempt = 0; attempt < 5 && front() === BROWSER; attempt++) {
+      shell('input keyevent KEYCODE_BACK');
+      await sleep(1500);
+    }
+    await until('the sign-in button', () => find(SIGN_IN));
+    await openBrowser();
+    await approve();
+    await signedIn();
+  },
+
+  'returns to the browser from the recent applications': async () => {
+    await openBrowser();
+    shell('input keyevent KEYCODE_HOME');
+    await until('the launcher', () => front() !== BROWSER);
+    shell('input keyevent KEYCODE_APP_SWITCH');
+    await sleep(2000);
+    shell('input keyevent KEYCODE_APP_SWITCH');
+    await until('the browser in front', () => front() === BROWSER);
+    await approve();
+    await signedIn();
+  },
+};
+
+const control = {
+  'loses the sign-in when the callback goes to CallbackActivity': async () => {
+    await openBrowser();
+    await endProcess();
+    const seen = provider.requests.length;
+    const followed = () => /START .*CallbackActivity/.test(shell('logcat -d -s ActivityTaskManager'));
+    shell('logcat -c');
+    for (let attempt = 0; attempt < 5 && !followed(); attempt++) {
+      const link = find('Continue');
+      if (link) tap(link);
+      await sleep(2000);
+    }
+    await sleep(10_000);
+    if (provider.requests.slice(seen).includes('/token') || find(SIGNED_IN)) {
+      throw new Error('the sign-in completed, so this test cannot detect a lost callback');
+    }
+    if (!followed()) throw new Error('the link was never followed, so the control proves nothing');
+  },
+};
+
+let failed = 0;
+try {
+  adb('uninstall', APP);
+  const installed = adb('install', '-r', apk);
+  if (!installed.includes('Success')) throw new Error(`install failed: ${installed}`);
+  adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
+  // Skip the first-run screens of Chrome.
+  shell(`echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line`);
+  shell(`am set-debug-app --persistent ${BROWSER}`);
+  shell(`pm grant ${BROWSER} android.permission.POST_NOTIFICATIONS`);
+  console.log(`Android ${shell('getprop ro.build.version.release').trim()}, ${/versionName=\S+/.exec(shell(`dumpsys package ${BROWSER}`))?.[0] ?? 'no Chrome'}`);
+
+  for (const [name, run] of Object.entries(mode === '--expect-lost-callback' ? control : scenarios)) {
+    try {
+      await fresh();
+      await run();
+      console.log(`✓ ${name}`);
+    } catch (error) {
+      failed++;
+      console.log(`✗ ${name}: ${error.message}`);
+      console.log(adb('logcat', '-d', '-t', '400').split('\n').filter((line) => /flutter|AndroidRuntime|ActivityTaskManager/i.test(line)).slice(-15).join('\n'));
+    }
+  }
+} finally {
+  provider.stop();
+}
+process.exit(failed ? 1 : 0);

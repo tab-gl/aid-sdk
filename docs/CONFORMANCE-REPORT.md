@@ -1,35 +1,48 @@
-# Cross-Language Conformance & API Compatibility Report — Ace ID v0.2.6
+# Cross-Language Conformance & API Compatibility Report — Ace ID v0.3.0
 
-**Generated:** 2026-12-15  
+**Updated:** 2026-12-23  
 **Shared vector file:** [`conformance/oidc-vectors.json`](../conformance/oidc-vectors.json)  
 **Source-extracted API parity matrix:** [`docs/API-PARITY.md`](API-PARITY.md)  
 **CI workflow:** [`.github/workflows/conformance.yml`](../.github/workflows/conformance.yml)
 
 ---
 
-## 1. 4-Language Differential Conformance Summary
+## 1. 6-Language Differential Conformance Summary
 
-All **139 shared OIDC, SSRF, JWT, retry, and redaction vectors across 12 sections** are executed against the exact same JSON fixture by native test runners in TypeScript, Python, Go, and Rust in a single GitHub Actions workflow (`4-Language OIDC Conformance & SSRF Verification`):
+All **139 shared OIDC, SSRF, JWT, retry, and redaction vectors across 12 sections** come from one JSON file. A native test runner executes every vector in TypeScript, Python, Go, Rust, Dart, and PHP, and one GitHub Actions workflow runs them together (`6-Language OIDC Conformance & SSRF Verification`):
 
-| # | Conformance Section | Vector Count | TypeScript | Python | Go (`-race`) | Rust (`clippy`+`test`) |
-| ---: | --- | ---: | :---: | :---: | :---: | :---: |
-| 1 | `pkce_s256` (RFC 7636 verifier & S256 challenge) | 3 | PASS | PASS | PASS | PASS |
-| 2 | `issuer_normalization` (HTTPS, loopback, ports, obfuscated IPs, IPv6 mapped/NAT64, Unicode dots, zone IDs, trailing dots) | 34 | PASS | PASS | PASS | PASS |
-| 3 | `endpoint_validation` (discovery/JWKS/token endpoint SSRF, metadata, HTTP downgrade, embedded creds) | 12 | PASS | PASS | PASS | PASS |
-| 4 | `callback_url_validation` (origin/path normalization, duplicate params, control chars, scheme checks) | 9 | PASS | PASS | PASS | PASS |
-| 5 | `return_to_validation` (same-origin enforcement, open-redirect & `javascript:`/`data:`/protocol-relative blocking) | 10 | PASS | PASS | PASS | PASS |
-| 6 | `signing_algorithms` (asymmetric intersection, `none`/`HS256` rejection) | 7 | PASS | PASS | PASS | PASS |
-| 7 | `id_token_claims` (OIDC Core §3.1.3.7 `iss`/`sub`/`aud`/`azp`/`exp`/`iat`/`nbf`/`nonce`/`auth_time` + numeric claim type checks) | 22 | PASS | PASS | PASS | PASS |
-| 8 | `error_taxonomy` (canonical error codes, categories, retryability) | 9 | PASS | PASS | PASS | PASS |
-| 9 | `redaction` (standalone JWT, embedded JWT, Bearer/Basic, sensitive query params & keys) | 5 | PASS | PASS | PASS | PASS |
-| 10 | `dns_rebinding_validation` (private IPv4, metadata, loopback mismatch, IPv4-mapped IPv6, NAT64, ULA, public pass) | 11 | PASS | PASS | PASS | PASS |
-| 11 | `retry_after_parsing` (delta seconds, HTTP-date future/past clamping, negative/garbage/whitespace rejection) | 10 | PASS | PASS | PASS | PASS |
-| 12 | `http_redirect_blocking` (301/302/303/307/308 rejected on back-channel endpoints; 200/400/500 non-redirect) | 7 | PASS | PASS | PASS | PASS |
-| | **Total shared vectors** | **139** | **139/139** | **139/139** | **139/139** | **139/139** |
+| # | Conformance Section | Vector Count |
+| ---: | --- | ---: |
+| 1 | `pkce_s256` (RFC 7636 S256 challenge) | 2 |
+| 2 | `issuer_normalization` (HTTPS, loopback, ports, obfuscated IPs, IPv6 mapped/NAT64, Unicode dots, zone IDs, trailing dots) | 40 |
+| 3 | `signing_algorithms` (asymmetric intersection, `none`/`HS*` rejection) | 5 |
+| 4 | `return_to_validation` (same-origin enforcement, open-redirect, `javascript:`/`data:`/protocol-relative blocking) | 10 |
+| 5 | `callback_url_validation` (origin/path match, duplicate parameters, control characters, credentials) | 12 |
+| 6 | `id_token_claims` (`sub`/`aud`/`azp`/`exp`/`iat`/`nbf`/`nonce`/`auth_time` and claim types) | 20 |
+| 7 | `retryable_http_status` (retryable and final status codes) | 14 |
+| 8 | `error_categories` (canonical error codes and categories) | 9 |
+| 9 | `redaction` (JWT, Bearer, sensitive query parameters and keys, one combined case) | 1 |
+| 10 | `session_refresh_policy` (known-expiry leeway, unknown-expiry interval) | 5 |
+| 11 | `retry_after_parsing` (delta seconds, HTTP-date, malformed values) | 11 |
+| 12 | `dns_rebinding_validation` (private IPv4, metadata, loopback mismatch, IPv4-mapped IPv6, NAT64, link-local) | 10 |
+| | **Total shared vectors** | **139** |
+
+| SDK | Runner | Result | Where it ran |
+| --- | --- | :---: | --- |
+| TypeScript | `test/conformance.test.ts` | 139/139 | GitHub Actions, v0.2.6 candidate |
+| Python | `python/tests/test_conformance.py` | 139/139 | GitHub Actions, v0.2.6 candidate |
+| Go | `go/conformance_test.go` | 139/139 | GitHub Actions, v0.2.6 candidate |
+| Rust | `rust/tests/conformance.rs` | 139/139 | GitHub Actions, v0.2.6 candidate |
+| Dart | `dart/test/conformance_test.dart` | 139/139 | Development sandbox, Dart 3.14 compiled to JavaScript; CI run pending |
+| PHP | `php/tests/ConformanceTest.php` | 139/139 | Development sandbox, PHP 8.2 and 8.5 as WebAssembly; CI run pending |
+
+The vectors themselves did not change between v0.2.6 and v0.3.0.
 
 ---
 
-## 2. Native CI Execution Evidence (PR #21)
+## 2. Native CI Execution Evidence for v0.2.6 (PR #21)
+
+The evidence for v0.3.0 is collected in [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) once CI has run on its release commit.
 
 Every required platform and language workflow ran natively on GitHub Actions runners against the feature-frozen `v0.2.6` candidate on branch `arena/9156fd20-aid-sdk`:
 
@@ -51,14 +64,15 @@ Every required platform and language workflow ran natively on GitHub Actions run
 
 - **Backward compatibility:** Zero breaking changes to existing `v0.2.5` public exports across all 6 npm entry points (`ace-id`, `ace-id/server`, `ace-id/react`, `ace-id/ui`, `ace-id/diagnostics`, `ace-id/testing`).
 - **Storage key compatibility:** `storageKeyPrefix` continues to default to `'aid'`, preserving existing persisted browser sessions without forcing re-login on upgrade.
-- **Automated parity gate:** `npm run check:parity` (`scripts/generate-api-parity-report.mjs --check`) extracts 14 core capabilities directly from TypeScript, Python, Go, and Rust source files and fails CI if `docs/API-PARITY.md` drifts from actual exports or vector counts.
+- **Automated parity gate:** `npm run check:parity` (`scripts/generate-api-parity-report.mjs --check`) extracts 14 core capabilities directly from TypeScript, Python, Go, Rust, Dart, and PHP source files and fails CI if `docs/API-PARITY.md` drifts from actual exports or vector counts.
 - **Migration guide:** See [`docs/MIGRATION-0.2.5-TO-0.2.6.md`](MIGRATION-0.2.5-TO-0.2.6.md) for upgrade instructions, optional multi-tenant `storageKeyPrefix`, and new lifecycle/diagnostics APIs.
+- **`v0.2.6` -> `v0.3.0`:** Only additions. No public symbol of an existing SDK was removed or changed, so no migration guide is needed.
 
 ---
 
 ## 4. Supported Runtime & Platform Matrix
 
-See [`SUPPORT.md`](../SUPPORT.md) for full support windows and deprecation policies. Summary for `v0.2.6`:
+See [`SUPPORT.md`](../SUPPORT.md) for full support windows and deprecation policies. Summary for `v0.3.0`:
 
 | SDK | Minimum Runtime | Tested in CI |
 | --- | --- | --- |
@@ -68,5 +82,8 @@ See [`SUPPORT.md`](../SUPPORT.md) for full support windows and deprecation polic
 | Python (`python/`) | Python 3.10+ (`cryptography`) | Python 3.10, 3.11, 3.12, 3.13 |
 | Go (`go/`) | Go 1.22+ (zero external dependencies) | Go 1.22, 1.23 (`-race`) |
 | Rust (`rust/`) | Rust 1.75+ (MSRV, Tokio + `rustls`) | Rust stable (`clippy` + `test`) |
-| Android (`android/`) | Android API 24+ / Kotlin / JDK 17 | Gradle build & AAR tests |
+| Dart (`dart/`) | Dart 3.4+ with `dart:io` | Dart 3.4, 3.5, stable |
+| Flutter (`flutter/`) | Flutter 3.22+, Android API 24+, iOS 12+ | Flutter 3.24, 3.50 |
+| PHP (`php/`) | PHP 8.2+ (`curl`, `json`, `openssl`) | PHP 8.2, 8.3, 8.4 |
+| Android (`android/`) | Android API 23+ / Kotlin and Java / JDK 17 | Gradle build & AAR tests |
 | iOS (`Sources/AceID/`) | iOS 15+ / Swift 5.9+ (SPM) | SwiftPM macOS tests & archive |

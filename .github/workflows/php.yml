@@ -1,0 +1,54 @@
+name: PHP SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'php/**'
+      - 'examples/php-cli/**'
+      - 'conformance/**'
+      - '.github/workflows/php.yml'
+  pull_request:
+    paths:
+      - 'php/**'
+      - 'examples/php-cli/**'
+      - 'conformance/**'
+      - '.github/workflows/php.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (PHP ${{ matrix.php-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.3', '8.4']
+    defaults:
+      run:
+        working-directory: php
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: curl, json, openssl
+          coverage: none
+          tools: composer:v2
+      - name: Validate composer.json
+        run: composer validate --strict
+      - name: Check syntax
+        run: |
+          set -euo pipefail
+          find src tests ../examples/php-cli -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress
+      - name: Static analysis
+        run: composer analyse
+      - name: Test
+        run: composer test

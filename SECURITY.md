@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are released for the latest stable minor line across all official Ace ID SDKs (TypeScript/JavaScript, Python, Go, Rust, Android/Kotlin, iOS/Swift).
+Security fixes are released for the latest stable minor line across all official Ace ID SDKs (TypeScript/JavaScript, Python, Go, Rust, Dart, Flutter, PHP, Android/Kotlin, iOS/Swift).
 
 | Version | Status | Security Fixes |
 | --- | --- | --- |

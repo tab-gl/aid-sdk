@@ -1,19 +1,22 @@
 # SDK Support, Compatibility & Deprecation Policy
 
-## Supported SDKs & Minimum Runtime Matrix (`v0.2.6`)
+## Supported SDKs & Minimum Runtime Matrix (`v0.3.0`)
 
 | SDK | Package / Module | Minimum Runtime | Conformance Suite | CI Status |
 | --- | --- | --- | --- | --- |
-| **TypeScript / JavaScript** | `ace-id` (npm) | Node.js `>= 20`, modern ES2022 browsers | `test/conformance.test.ts` (98 shared vectors) | `.github/workflows/ci.yml` (Node 20, 22, 24) |
-| **Python** | `ace-id` (PyPI / `python/`) | Python `>= 3.10`, `cryptography >= 41.0.0` | `python/tests/test_conformance.py` (98 shared vectors) | `.github/workflows/python.yml` (Python 3.10–3.13) |
-| **Go** | `github.com/tab-gl/aid-sdk/go` | Go `>= 1.22` (zero third-party dependencies) | `go/conformance_test.go` (98 shared vectors) | `.github/workflows/go.yml` (Go 1.22, 1.23) |
-| **Rust** | `ace-id` (`rust/`) | Rust `>= 1.75` (edition 2021, Tokio async) | `rust/tests/conformance.rs` (98 shared vectors) | `.github/workflows/rust.yml` |
-| **Android (Kotlin/Java)** | `cc.acebase:ace-id` (`android/`) | Android API 24+ / JDK 17 | Native Android instrumentation & unit tests | `.github/workflows/android.yml` |
+| **TypeScript / JavaScript** | `ace-id` (npm) | Node.js `>= 20`, modern ES2022 browsers | `test/conformance.test.ts` (139 shared vectors) | `.github/workflows/ci.yml` (Node 20, 22, 24) |
+| **Python** | `ace-id` (PyPI / `python/`) | Python `>= 3.10`, `cryptography >= 41.0.0` | `python/tests/test_conformance.py` (139 shared vectors) | `.github/workflows/python.yml` (Python 3.10–3.13) |
+| **Go** | `github.com/tab-gl/aid-sdk/go` | Go `>= 1.22` (zero third-party dependencies) | `go/conformance_test.go` (139 shared vectors) | `.github/workflows/go.yml` (Go 1.22, 1.23) |
+| **Rust** | `ace-id` (`rust/`) | Rust `>= 1.75` (edition 2021, Tokio async) | `rust/tests/conformance.rs` (139 shared vectors) | `.github/workflows/rust.yml` |
+| **Dart** | `ace_id` (`dart/`) | Dart `>= 3.4` with `dart:io` (no web) | `dart/test/conformance_test.dart` (139 shared vectors) | `.github/workflows/dart.yml` (Dart 3.4, 3.5, stable) |
+| **Flutter** | `ace_id_flutter` (`flutter/`) | Flutter `>= 3.22`, Android API 24+, iOS 12+ | Uses the Dart SDK; own unit and widget tests | `.github/workflows/flutter.yml` (Flutter 3.24, 3.50) |
+| **PHP** | `tab-gl/ace-id` (`php/`) | PHP `>= 8.2` with `curl`, `json`, `openssl` | `php/tests/ConformanceTest.php` (139 shared vectors) | `.github/workflows/php.yml` (PHP 8.2, 8.3, 8.4) |
+| **Android (Kotlin/Java)** | `cc.ace-base:ace-id-android` (`android/`) | Android API 23+ (`CompletableFuture` methods: API 24+) / JDK 17 | Native Android unit tests in Kotlin and Java | `.github/workflows/android.yml` |
 | **iOS / macOS (Swift)** | `AceID` (`Package.swift`) | iOS 15+ / macOS 12+ / Swift 5.9+ | Native XCTest suite | `.github/workflows/ios.yml` |
 
 ## Versioning & Deprecation Policy
 
-- **Coordinated versioning**: All official SDKs in this repository ship on the same version tag (e.g., `0.2.6`).
+- **Coordinated versioning**: All official SDKs in this repository ship on the same version tag (e.g., `0.3.0`).
 - **Pre-1.0 semantics (`0.x.y`)**:
   - Patch releases (`0.2.x`) deliver security fixes, bug fixes, and backwards-compatible hardening without breaking existing public APIs.
   - Minor releases (`0.x.0`) may introduce new capabilities or deprecate legacy APIs with at least one minor release of deprecation notice and a written migration guide (`docs/MIGRATION-*.md`).

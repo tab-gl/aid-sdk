@@ -1,3 +1,32 @@
+# v0.3.0 release checklist
+
+**Release state:** Not released. v0.3.0 adds the PHP, Dart and Flutter SDKs and the Java API of the Android SDK. The gates below are open until CI has run on the release commit; the record of v0.2.6 follows further down.
+
+## v0.3.0 CI gates
+
+- [ ] **Dart SDK CI** (`.github/workflows/dart.yml`): analyze and test on Dart 3.4, 3.5 and stable.
+- [ ] **Flutter SDK CI** (`.github/workflows/flutter.yml`): analyze and test on Flutter 3.24 and 3.50.
+- [ ] **PHP SDK CI** (`.github/workflows/php.yml`): validate, syntax check, PHPStan and PHPUnit on PHP 8.2, 8.3 and 8.4.
+- [ ] **6-Language Conformance & SSRF Matrix** (`.github/workflows/conformance.yml`).
+- [ ] **Android SDK CI** (`.github/workflows/android.yml`), including the Java tests.
+- [ ] All other workflows: `ci.yml`, `python.yml`, `go.yml`, `rust.yml`, `ios.yml`, `browser-e2e.yml`, and a dry run of `release.yml`.
+
+## v0.3.0 manual gates
+
+- [ ] Sign in with `flutter/example` on a physical Android device and an iPhone: complete, cancel, and restart the application. On Android, also end the process while the browser is open (`adb shell am kill`).
+- [ ] Sign in with `examples/android-java` and `examples/php-cli` against a non-production issuer.
+- [ ] Set the release date in `CHANGELOG.md` and update the supported versions in `SECURITY.md`.
+
+## Publishing the new packages
+
+No workflow publishes them. Each step needs a maintainer account:
+
+- [ ] `ace_id`: `dart pub publish` in `dart/`.
+- [ ] `ace_id_flutter`: publish after `ace_id`. Replace the path dependency with `ace_id: ^0.3.0` first, because pub refuses a package with a path dependency.
+- [ ] `tab-gl/ace-id`: Packagist reads `composer.json` from the root of a repository only, so mirror `php/` to a repository of its own (for example with `git subtree split --prefix=php`) and tag it there.
+
+---
+
 # v0.2.6 release checklist
 
 **Release state:** Feature-frozen `v0.2.6-rc.1` candidate verified across all automated CI gates on PR #21 (branch `arena/9156fd20-aid-sdk`). Ready to cut `v0.2.6-rc.1` after review; promote to stable `v0.2.6` only after the exact-release-commit and manual live-provider gates below are completed on `main`.

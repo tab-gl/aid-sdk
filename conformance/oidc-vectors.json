@@ -1,6 +1,6 @@
 {
-  "version": "0.2.6",
-  "description": "Shared cross-language OIDC protocol, security, and error-specification conformance vectors executed by TypeScript, Python, Go, and Rust SDK test suites.",
+  "version": "0.3.0",
+  "description": "Shared cross-language OIDC protocol, security, and error-specification conformance vectors executed by the TypeScript, Python, Go, Rust, Dart, and PHP SDK test suites.",
   "pkce_s256": [
     {
       "id": "rfc7636-appendix-b",

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ace-id"
-version = "0.2.6"
+version = "0.3.0"
 description = "Official Python SDK for Ace ID (OpenID Connect Authorization Code + PKCE)."
 readme = "README.md"
 license = "MIT"

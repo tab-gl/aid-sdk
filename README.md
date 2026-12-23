@@ -1,15 +1,15 @@
 # Ace ID SDK
 
-JavaScript/TypeScript, Python, Go, Rust, Android, and iOS SDKs for authenticating users with Ace ID through OpenID Connect (OIDC) Authorization Code + PKCE.
+JavaScript/TypeScript, Python, Go, Rust, Dart, Flutter, PHP, Android, and iOS SDKs for authenticating users with Ace ID through OpenID Connect (OIDC) Authorization Code + PKCE.
 
 **Documentation:** [docs.ace-base.cc/projects/ace-id-sdk](https://docs.ace-base.cc/projects/ace-id-sdk)  
 **Source:** [tab-gl/aid-sdk](https://github.com/tab-gl/aid-sdk)
 
-## Release target: v0.2.6
+## Release target: v0.3.0
 
-The coordinated v0.2.6 artifacts are built and validated by CI, a shared **98-vector cross-language OIDC conformance suite** (`conformance/oidc-vectors.json`), an automated source-verified [API Parity Report](docs/API-PARITY.md), and the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). Python, Go, and Rust SDKs live in `python/`, `go/`, and `rust/` with dedicated CI workflows.
+The coordinated v0.3.0 artifacts are built and validated by CI, a shared **139-vector cross-language OIDC conformance suite** (`conformance/oidc-vectors.json`), an automated source-verified [API Parity Report](docs/API-PARITY.md), and the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). Python, Go, Rust, Dart, Flutter, and PHP SDKs live in `python/`, `go/`, `rust/`, `dart/`, `flutter/`, and `php/` with dedicated CI workflows.
 
-**Key v0.2.6 documentation:**
+**Key documentation:**
 - [Security Architecture & Production Guide](docs/SECURITY-ARCHITECTURE.md) (Mermaid sequence diagrams, threat model, framework presets, provider compatibility matrix, deployment checklist)
 - [Cross-Language Error Specification](docs/ERROR-SPECIFICATION.md)
 - [API-Surface & Conformance Parity Report](docs/API-PARITY.md)
@@ -17,19 +17,22 @@ The coordinated v0.2.6 artifacts are built and validated by CI, a shared **98-ve
 - [Browser Storage Security](docs/STORAGE-SECURITY.md)
 - [Security Policy](SECURITY.md) · [SDK Support Policy](SUPPORT.md) · [Release Checklist](RELEASE-CHECKLIST.md)
 
-| Platform | v0.2.6 artifact / path |
+| Platform | v0.3.0 artifact / path |
 | --- | --- |
-| JavaScript / TypeScript | `ace-id@0.2.6` on [npm](https://www.npmjs.com/package/ace-id) |
+| JavaScript / TypeScript | `ace-id@0.3.0` on [npm](https://www.npmjs.com/package/ace-id) |
 | Python (3.10+) | [`python/`](python/README.md) (`pip install ace-id`) |
 | Go (1.22+, zero external deps) | [`go/`](go/README.md) (`github.com/tab-gl/aid-sdk/go`) |
 | Rust (1.75+, async Tokio) | [`rust/`](rust/README.md) (crate `ace-id`) |
-| Android | `ace-id-sdk-android-0.2.6.aar`; Maven Central staging/publish workflow |
-| iOS (Swift Package) | [Swift Package Index](https://swiftpackageindex.com/tab-gl/aid-sdk) · `0.2.6` source tag and archive; no binary framework |
+| Dart (3.4+) | [`dart/`](dart/README.md) (package `ace_id`) |
+| Flutter (3.22+, Android and iOS) | [`flutter/`](flutter/README.md) (package `ace_id_flutter`) |
+| PHP (8.2+) | [`php/`](php/README.md) (package `tab-gl/ace-id`) |
+| Android (Kotlin and Java) | `ace-id-sdk-android-0.3.0.aar`; Maven Central staging/publish workflow |
+| iOS (Swift Package) | [Swift Package Index](https://swiftpackageindex.com/tab-gl/aid-sdk) · `0.3.0` source tag and archive; no binary framework |
 
 ## JavaScript / TypeScript
 
 ```bash
-npm install ace-id@0.2.6
+npm install ace-id@0.3.0
 ```
 
 Node.js runtimes require Node 20 or newer for the global Web Crypto API. Browser use requires Web Crypto in a secure context (HTTPS or localhost).
@@ -174,8 +177,41 @@ See also: [Storage Security Guide](docs/STORAGE-SECURITY.md) · [Security Audit 
 All three server/CLI SDKs implement the same OIDC Authorization Code + PKCE (`S256`) public client (`AID` / `Client` / `AidClient`), confidential HTTP Basic server client (`AIDServer` / `ServerClient` / `AidServerClient`), asymmetric-only JWKS verification, single-flight refresh and profile deduplication, AES-256-GCM sealed session payloads, and redacted logging:
 
 - **Python (`python/`)**: `pip install ace-id` — see [`python/README.md`](python/README.md)
-- **Go (`go/`)**: `go get github.com/tab-gl/aid-sdk/go@v0.2.6` (zero external dependencies) — see [`go/README.md`](go/README.md)
-- **Rust (`rust/`)**: `ace-id = "0.2.6"` (async Tokio + `rustls`) — see [`rust/README.md`](rust/README.md)
+- **Go (`go/`)**: `go get github.com/tab-gl/aid-sdk/go@v0.3.0` (zero external dependencies) — see [`go/README.md`](go/README.md)
+- **Rust (`rust/`)**: `ace-id = "0.3.0"` (async Tokio + `rustls`) — see [`rust/README.md`](rust/README.md)
+
+## Dart, Flutter and PHP
+
+The Dart and PHP SDKs have the same public client (`AidClient`) and confidential server client (`AidServerClient`) as the SDKs above, and run the same conformance vectors. The three packages are not on pub.dev or Packagist yet; use them from this repository until then.
+
+- **Dart (`dart/`)**: servers, command-line tools and desktop applications — see [`dart/README.md`](dart/README.md)
+- **Flutter (`flutter/`)**: adds the system browser session, Keychain/Keystore storage and an observable session state to the Dart SDK — see [`flutter/README.md`](flutter/README.md)
+- **PHP (`php/`)**: command-line tools and web backends — see [`php/README.md`](php/README.md)
+
+```dart
+final aceId = AceIdFlutter(const AidConfig(
+  issuer: 'https://identity.ace-base.cc',
+  clientId: 'your-public-client-id',
+  redirectUri: 'com.example.app:/callback',
+));
+
+await aceId.restoreSession();
+final result = await aceId.signIn();
+```
+
+```php
+$client = new AidClient(new AidConfig(
+    issuer: 'https://identity.ace-base.cc',
+    clientId: 'your-public-client-id',
+    redirectUri: 'http://127.0.0.1:8080/callback',
+));
+
+$request = $client->createAuthorizationRequest();
+// Open $request->authorizationUrl, then pass on the URL that the browser returns to:
+$result = $client->handleCallback($callbackUrl);
+```
+
+## JavaScript entry points
 
 Entry points: `ace-id` (browser/Node), `ace-id/ui` (framework-agnostic browser sheet), `ace-id/react`,
 `ace-id/server`, `ace-id/diagnostics`, `ace-id/testing`. Each is
@@ -220,11 +256,11 @@ sink. Without a `logger` or `debug: true`, the SDK logs nothing.
 
 ## Android (Maven Central)
 
-Use after the v0.2.6 Maven Central publication has completed:
+Use after the v0.3.0 Maven Central publication has completed:
 
 ```kotlin
 dependencies {
-    implementation("cc.ace-base:ace-id-android:0.2.6")
+    implementation("cc.ace-base:ace-id-android:0.3.0")
 }
 ```
 
@@ -252,6 +288,35 @@ death (`hasPendingAuthorization()`), refreshes are single-flight, and
 `AidNetworkPolicy` bounds timeouts and retries. Optional biometric session unlock
 is available through `androidx.biometric`. Full guide:
 [Android guide](https://docs.ace-base.cc/projects/ace-id-sdk-android).
+
+### Java
+
+Every suspend function has a form that takes a callback, delivered on the main
+thread, and a `...Future` form that returns a `CompletableFuture` (API 24+).
+`AceID.Builder` replaces named arguments, and `observeSession()` replaces
+`StateFlow`:
+
+```java
+AceID aceID = new AceID.Builder(
+        "https://identity.ace-base.cc",
+        "your-public-client-id",
+        "com.example.app:/oauth/callback")
+        .build();
+
+aceID.handleCallback(this, callbackUrl, new AidResultCallback<AidSession>() {
+    @Override
+    public void onSuccess(@NonNull AidSession session) {
+        showDashboard(session.getUser());
+    }
+
+    @Override
+    public void onError(@NonNull Throwable error) {
+        showRetry(error);
+    }
+});
+```
+
+Complete activity: [`examples/android-java/LoginActivity.java`](examples/android-java/LoginActivity.java).
 
 ## Native SDKs
 

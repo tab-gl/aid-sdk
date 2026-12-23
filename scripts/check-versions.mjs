@@ -36,6 +36,7 @@ export const CARRIERS = [
   ['flutter/pubspec.yaml', new RegExp(`^version: ${V}$`, 'm')],
   // The published Flutter package has to find the Dart package on pub.dev.
   ['flutter/pubspec.yaml', new RegExp(`^  ace_id: \\^${V}$`, 'm')],
+  ['SECURITY.md', new RegExp(`Superseded \\| Upgrade to \`${V}\``)],
   ['flutter/CHANGELOG.md', new RegExp(`^## ${V}`, 'm')],
   ['php/src/Version.php', new RegExp(`SDK = '${V}'`)],
   ['android/library/build.gradle.kts', new RegExp(`\\?: "${V}"`)],
@@ -59,8 +60,6 @@ export const CARRIERS = [
 export const HISTORICAL = [
   'CHANGELOG.md',
   'RELEASE-CHECKLIST.md',
-  // The supported-versions table names the release it asks users to upgrade to.
-  'SECURITY.md',
   'SUPPORT.md',
   'docs/BENCHMARK-REPORT.md',
   'docs/CONFORMANCE-REPORT.md',

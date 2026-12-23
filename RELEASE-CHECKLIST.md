@@ -4,9 +4,9 @@
 
 ## v0.3.0 CI gates
 
-- [ ] **Dart SDK CI** (`.github/workflows/dart.yml`): analyze and test on Dart 3.4, 3.5 and stable.
-- [ ] **Flutter SDK CI** (`.github/workflows/flutter.yml`): analyze and test on Flutter 3.24 and 3.50.
-- [ ] **PHP SDK CI** (`.github/workflows/php.yml`): validate, syntax check, PHPStan and PHPUnit on PHP 8.2, 8.3 and 8.4.
+- [ ] **Dart SDK CI** (`.github/workflows/dart.yml`): analyze and test on Dart 3.4.0 (the declared minimum), 3.5 and stable, with the oldest and the newest dependencies; mutation test of the signature checks.
+- [ ] **Flutter SDK CI** (`.github/workflows/flutter.yml`): analyze and test on Flutter 3.22.0 (the declared minimum) and stable; sign-in through Chrome on an Android emulator with its negative control; iOS simulator build.
+- [ ] **PHP SDK CI** (`.github/workflows/php.yml`): validate, syntax check, PHPStan and PHPUnit on PHP 8.2 to 8.5; mutation test of the signature checks; installation of the package as Packagist serves it.
 - [ ] **6-Language Conformance & SSRF Matrix** (`.github/workflows/conformance.yml`).
 - [ ] **Android SDK CI** (`.github/workflows/android.yml`), including the Java tests.
 - [ ] All other workflows: `ci.yml`, `python.yml`, `go.yml`, `rust.yml`, `ios.yml`, `browser-e2e.yml`, and a dry run of `release.yml`.
@@ -15,15 +15,21 @@
 
 - [ ] Sign in with `flutter/example` on a physical Android device and an iPhone: complete, cancel, and restart the application. On Android, also end the process while the browser is open (`adb shell am kill`).
 - [ ] Sign in with `examples/android-java` and `examples/php-cli` against a non-production issuer.
-- [ ] Set the release date in `CHANGELOG.md` and update the supported versions in `SECURITY.md`.
+- [ ] Review of the ID token verification in Dart and PHP by a second maintainer: `dart/lib/src/jwt.dart`, `dart/lib/src/internal/signature.dart`, `php/src/Jwt/`.
+- [ ] Set the release date in `CHANGELOG.md`.
+
+## Consumers with exact pins
+
+- [ ] `tab-gl/AceID`: `gradle/libs.versions.toml` pins `cc.ace-base:ace-id-sdk-android` at `0.2.5`. Change it together with `ACE_ID_SDK_VERSION` in `tools/fetch-ace-id-sdk.sh` and the checksum file in `gradle/`, after the GitHub release exists.
+- [ ] AIDC backend: pins the Rust crate at `0.2.6`. A caret requirement on `0.2` does not accept `0.3.0`.
 
 ## Publishing the new packages
 
 No workflow publishes them. Each step needs a maintainer account:
 
 - [ ] `ace_id`: `dart pub publish` in `dart/`.
-- [ ] `ace_id_flutter`: publish after `ace_id`. Replace the path dependency with `ace_id: ^0.3.0` first, because pub refuses a package with a path dependency.
-- [ ] `tab-gl/ace-id`: Packagist reads `composer.json` from the root of a repository only, so mirror `php/` to a repository of its own (for example with `git subtree split --prefix=php`) and tag it there.
+- [ ] `ace_id_flutter`: `flutter pub publish` in `flutter/`, after `ace_id`, which it depends on.
+- [ ] `tab-gl/ace-id`: submit `https://github.com/tab-gl/aid-sdk` on Packagist once. It reads the `composer.json` at the root of this repository, which maps to `php/src/`, and takes the versions from the release tags. No mirror repository is needed.
 
 ---
 

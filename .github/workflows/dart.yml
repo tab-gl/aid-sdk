@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'dart/**'
+      - 'scripts/check-mutations.mjs'
       - 'conformance/**'
       - '.github/workflows/dart.yml'
   pull_request:
     paths:
       - 'dart/**'
+      - 'scripts/check-mutations.mjs'
       - 'conformance/**'
       - '.github/workflows/dart.yml'
   workflow_dispatch:
@@ -43,6 +45,9 @@ jobs:
         run: ../.github/scripts/annotate.sh "dart analyze" dart analyze --fatal-infos
       - name: Test
         run: ../.github/scripts/annotate.sh "dart test" dart test
+      - name: Prove that the tests detect a missing signature check
+        if: ${{ matrix.sdk == 'stable' }}
+        run: ../.github/scripts/annotate.sh "mutations" node ../scripts/check-mutations.mjs dart
       - name: Analyze and test with the oldest allowed dependencies
         run: |
           # Only what users get: the oldest test runner does not build on Dart 3.4.

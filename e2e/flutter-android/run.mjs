@@ -123,12 +123,15 @@ async function destroyActivitiesInTheBackground() {
   await sleep(4000);
   for (let page = 0; page < 60 && !active(); page++) {
     const option = screen().find((node) => /^Don.*t keep activities$/.test(node.text));
-    if (option) {
-      tap(option);
-      await sleep(1500);
+    // The gesture area at the bottom edge would swallow the tap.
+    if (option && option.y < 1900) {
+      await sleep(1000);
+      tap(find(option.text) ?? option);
+      // A second tap would turn it off again, so give the first one time.
+      for (let wait = 0; wait < 10 && !active(); wait++) await sleep(500);
     } else {
-      shell('input swipe 540 1700 540 700 200');
-      await sleep(500);
+      shell('input swipe 540 1700 540 900 400');
+      await sleep(1000);
     }
   }
   await until("the switch 'Don't keep activities'", active, 5);

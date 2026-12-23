@@ -7,5 +7,8 @@ import 'package:flutter/widgets.dart';
 /// otherwise builds only while an accessibility service is active.
 void main() {
   WidgetsFlutterBinding.ensureInitialized().ensureSemantics();
+  // For the log that the test prints when it fails.
+  AppLifecycleListener(
+      onStateChange: (state) => debugPrint('lifecycle: ${state.name}'));
   example.main();
 }

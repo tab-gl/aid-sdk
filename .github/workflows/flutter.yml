@@ -144,8 +144,8 @@ jobs:
           cores: 4
           ram-size: 4096M
           script: |
-            .github/scripts/annotate.sh "Android sign-in" node e2e/flutter-android/run.mjs "$RUNNER_TEMP/app.apk"
             .github/scripts/annotate.sh "Android sign-in, negative control" node e2e/flutter-android/run.mjs "$RUNNER_TEMP/control.apk" --expect-lost-callback
+            .github/scripts/annotate.sh "Android sign-in" node e2e/flutter-android/run.mjs "$RUNNER_TEMP/app.apk"
 
   ios-build:
     name: Build the example for iOS

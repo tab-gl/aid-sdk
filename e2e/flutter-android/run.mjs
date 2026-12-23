@@ -36,15 +36,19 @@ async function until(what, probe, seconds = 60) {
     const value = await probe();
     if (value) return value;
     if (Date.now() > deadline) {
-      throw new Error(`timed out waiting for ${what}; front: ${front()}; screen: ${JSON.stringify(screen().map((node) => node.text))}`);
+      throw new Error(`timed out waiting for ${what}; front: ${front()}; screen: ${JSON.stringify(screen().map((node) => node.text))}; ${dump}`);
     }
     await sleep(500);
   }
 }
 
+/** The start of the last answer of uiautomator, to explain an empty screen. */
+let dump = '';
+
 /** The labels on the screen with their centres. */
 function screen() {
-  const xml = shell('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml');
+  const xml = shell('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml 2>&1; cat /sdcard/ui.xml');
+  dump = xml.slice(0, 300);
   const nodes = [];
   for (const [node] of xml.matchAll(/<node [^>]*>/g)) {
     const attribute = (name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? '';
@@ -95,6 +99,25 @@ async function endProcess() {
   if (front() !== BROWSER) throw new Error('the browser closed with the application');
 }
 
+/** The state of the application's activity, or `none` without a record. */
+function activityState() {
+  const record = shell('dumpsys activity activities').split(/\* Hist +#\d+: /).find((part) => part.startsWith('ActivityRecord{') && part.split('\n')[0].includes(`${APP}/`));
+  return record ? /\bstate=(\w+)/.exec(record)?.[1] ?? 'unknown' : 'none';
+}
+
+/** Android reads some developer settings only when its framework starts. */
+async function restartAndroid(command) {
+  adb('root');
+  adb('wait-for-device');
+  shell(command);
+  shell('setprop sys.boot_completed 0; stop; start');
+  await until('Android to restart', () => shell('getprop sys.boot_completed').trim() === '1', 180);
+  await until('the package manager', () => shell(`pm path ${APP}`).includes('package:'), 60);
+  shell('wm dismiss-keyguard');
+  adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
+  await until('the launcher', () => front() !== 'unknown', 60);
+}
+
 const signedIn = () => until('the signed-in user', () => find(SIGNED_IN));
 
 async function fresh() {
@@ -124,17 +147,6 @@ const scenarios = {
     if (pid() === before) throw new Error('the process was not replaced');
   },
 
-  'completes a sign-in after Android destroyed the activity': async () => {
-    shell('settings put global always_finish_activities 1');
-    try {
-      await openBrowser();
-      await approve();
-      await signedIn();
-    } finally {
-      shell('settings put global always_finish_activities 0');
-    }
-  },
-
   'cancels with the back button and can sign in again': async () => {
     await openBrowser();
     for (let attempt = 0; attempt < 5 && front() === BROWSER; attempt++) {
@@ -155,6 +167,18 @@ const scenarios = {
     await sleep(2000);
     shell('input keyevent KEYCODE_APP_SWITCH');
     await until('the browser in front', () => front() === BROWSER);
+    await approve();
+    await signedIn();
+  },
+
+  // The last one, because it restarts Android with another setting.
+  'completes a sign-in after Android destroyed the activity': async () => {
+    await restartAndroid('settings put global always_finish_activities 1');
+    await fresh();
+    await openBrowser();
+    const before = pid();
+    await until('Android to destroy the activity', () => activityState() !== 'STOPPED' && activityState() !== 'RESUMED', 20);
+    console.log(`  activity: ${activityState()}, process: ${pid() === before ? 'the same' : 'another'}`);
     await approve();
     await signedIn();
   },
@@ -194,13 +218,15 @@ try {
 
   for (const [name, run] of Object.entries(mode === '--expect-lost-callback' ? control : scenarios)) {
     try {
+      shell('logcat -b all -c');
       await fresh();
       await run();
       console.log(`✓ ${name}`);
     } catch (error) {
       failed++;
       console.log(`✗ ${name}: ${error.message}`);
-      console.log(adb('logcat', '-d', '-t', '400').split('\n').filter((line) => /flutter|AndroidRuntime|ActivityTaskManager/i.test(line)).slice(-15).join('\n'));
+      console.log(adb('logcat', '-d', '-b', 'crash', '-t', '25'));
+      console.log(shell('logcat -d -s flutter ActivityTaskManager').split('\n').slice(-20).join('\n'));
     }
   }
 } finally {

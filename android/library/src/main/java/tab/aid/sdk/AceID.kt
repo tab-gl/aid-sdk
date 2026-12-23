@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.CoroutineScope
@@ -17,8 +19,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
+import java.io.Closeable
 import java.net.URI
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -27,6 +32,17 @@ import kotlin.coroutines.resumeWithException
  *
  * Synchronous methods are retained for compatibility. New application code should
  * prefer the suspend APIs so all blocking network and crypto work runs on IO.
+ *
+ * Every suspend function has two counterparts for Java:
+ *
+ * - An overload taking an [AidResultCallback]. It returns at once and calls the
+ *   callback exactly once on the callback executor (the main thread by default,
+ *   see [Builder.callbackExecutor]). It cannot be cancelled.
+ * - A `...Future` method returning a `CompletableFuture` (API 24+). It completes
+ *   on a background thread, exceptionally with the same [AidException] subclass
+ *   the suspend function throws. Cancelling it stops waiting for the result, but
+ *   a token request already on the wire is allowed to finish and is stored,
+ *   because abandoning a rotated refresh token would end the session.
  */
 class AceID @JvmOverloads constructor(
     val issuer: String,
@@ -47,6 +63,13 @@ class AceID @JvmOverloads constructor(
     private val sessionStateFlow = MutableStateFlow<AidSessionState>(AidSessionState.Unauthenticated)
     private val callbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var memoryDiscovery: Pair<OidcConfiguration, Long>? = null
+    @Volatile private var callbackExecutor: Executor =
+        Executor { command -> Handler(Looper.getMainLooper()).post(command) }
+    @Volatile private var eventLogger: AidEventLogger? = null
+    private val bridge = AidJavaBridge(callbackScope, { callbackExecutor }, { eventLogger })
+
+    /** Coroutine-first facade over this client. */
+    val async: AidAsync = AidAsync(this)
 
     companion object {
         const val DEFAULT_TRANSACTION_TTL_MS = 10 * 60 * 1000L
@@ -54,6 +77,53 @@ class AceID @JvmOverloads constructor(
         const val DEFAULT_DISCOVERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
         const val DEFAULT_ACCOUNT_CACHE_TTL_MS = 30 * 1000L
         const val DEFAULT_TOKEN_LEEWAY_SECONDS = 60L
+        const val DEFAULT_SCOPE = "openid profile email"
+    }
+
+    /**
+     * Builder for callers without named arguments.
+     *
+     * Unset values keep the constructor defaults. [build] applies the same
+     * validation as the constructor.
+     */
+    class Builder(
+        private val issuer: String,
+        private val clientId: String,
+        private val redirectUri: String,
+    ) {
+        private var scope = DEFAULT_SCOPE
+        private var discoveryCacheTtlMs = DEFAULT_DISCOVERY_CACHE_TTL_MS
+        private var accountCacheTtlMs = DEFAULT_ACCOUNT_CACHE_TTL_MS
+        private var tokenLeewaySeconds = DEFAULT_TOKEN_LEEWAY_SECONDS
+        private var networkPolicy = AidNetworkPolicy.standard()
+        private var callbackExecutor: Executor? = null
+        private var logger: AidEventLogger? = null
+
+        fun scope(value: String) = apply { scope = value }
+        fun discoveryCacheTtlMs(value: Long) = apply { discoveryCacheTtlMs = value }
+        fun accountCacheTtlMs(value: Long) = apply { accountCacheTtlMs = value }
+        fun tokenLeewaySeconds(value: Long) = apply { tokenLeewaySeconds = value }
+        fun networkPolicy(value: AidNetworkPolicy) = apply { networkPolicy = value }
+
+        /**
+         * Where callbacks and observers run. Defaults to the main thread.
+         *
+         * Use a serial executor: a pool may deliver observer updates out of order.
+         */
+        fun callbackExecutor(value: Executor) = apply { callbackExecutor = value }
+
+        /** Receives secret-free diagnostics. Off by default. */
+        fun logger(value: AidEventLogger) = apply { logger = value }
+
+        /** @throws AidException when the configuration is invalid. */
+        @Throws(AidException::class)
+        fun build(): AceID = AceID(
+            issuer, clientId, redirectUri, scope, discoveryCacheTtlMs,
+            accountCacheTtlMs, tokenLeewaySeconds, networkPolicy,
+        ).also { client ->
+            callbackExecutor?.let { client.callbackExecutor = it }
+            client.eventLogger = logger
+        }
     }
 
     init {
@@ -74,6 +144,7 @@ class AceID @JvmOverloads constructor(
         return configuration
     }
 
+    @JvmOverloads
     fun discover(context: Context, forceRefresh: Boolean = false): OidcConfiguration =
         AidDiscoveryCache(context, normalizedIssuer, clientId, discoveryCacheTtlMs, networkPolicy)
             .get(forceRefresh)
@@ -602,8 +673,208 @@ class AceID @JvmOverloads constructor(
     }
 
     private fun dispatchCallback(callback: AidSessionCallback, block: AidSessionCallback.() -> Unit) {
-        Handler(Looper.getMainLooper()).post { callback.block() }
+        bridge.dispatch("login") { callback.block() }
     }
+
+    /** Replaces the published state. Used by the module's own tests. */
+    internal fun publishState(state: AidSessionState, account: AidUser?) {
+        accountState.value = account
+        sessionStateFlow.value = state
+    }
+
+    // Java-shaped counterparts of the suspend API. See the class documentation
+    // for threading, cancellation and error semantics.
+
+    /**
+     * Start sign-in: discover, persist the transaction, open the browser.
+     *
+     * Completes when the browser opens, not when the user signs in. Pass the
+     * callback URL to [handleCallback] to finish.
+     */
+    fun startAuthorization(
+        context: Context,
+        options: AidAuthorizationOptions,
+        callback: AidResultCallback<AuthorizationRequest>,
+    ) = bridge.callback("startAuthorization", callback) { startAuthorizationAsync(context, options) }
+
+    /** Future form of the callback-based [startAuthorization]. */
+    @RequiresApi(24)
+    @JvmOverloads
+    fun startAuthorizationFuture(
+        context: Context,
+        options: AidAuthorizationOptions = AidAuthorizationOptions(),
+    ): CompletableFuture<AuthorizationRequest> =
+        bridge.future("startAuthorization") { startAuthorizationAsync(context, options) }
+
+    /** Future form of [login]. Completes when the callback has been handled. */
+    @RequiresApi(24)
+    @JvmOverloads
+    fun loginFuture(
+        context: Context,
+        options: AidAuthorizationOptions = AidAuthorizationOptions(),
+    ): CompletableFuture<AidSession> = bridge.future("login") { login(context, options) }
+
+    /**
+     * Complete sign-in from a callback URL held as text. Blocks on network I/O.
+     *
+     * Unlike the `Uri` overload, which trusts the intent filter, this one also
+     * requires the URL to match the registered redirect URI and rejects repeated
+     * protocol parameters.
+     */
+    @Throws(AidException::class)
+    fun handleCallback(context: Context, callbackUrl: String): AidSession {
+        AidCallbackUrl.requireMatches(callbackUrl, redirectUri)
+        return handleCallback(context, Uri.parse(callbackUrl))
+    }
+
+    /** Suspending form of the text-based [handleCallback]. */
+    suspend fun handleCallbackAsync(context: Context, callbackUrl: String): AidSession =
+        withContext(Dispatchers.IO) { handleCallback(context, callbackUrl) }
+
+    /** Non-blocking form of [handleCallback]. */
+    fun handleCallback(context: Context, callbackUri: Uri, callback: AidResultCallback<AidSession>) =
+        bridge.callback("handleCallback", callback) { handleCallbackAsync(context, callbackUri) }
+
+    /** Non-blocking form of the text-based [handleCallback]. */
+    fun handleCallback(context: Context, callbackUrl: String, callback: AidResultCallback<AidSession>) =
+        bridge.callback("handleCallback", callback) { handleCallbackAsync(context, callbackUrl) }
+
+    @RequiresApi(24)
+    fun handleCallbackFuture(context: Context, callbackUri: Uri): CompletableFuture<AidSession> =
+        bridge.future("handleCallback") { handleCallbackAsync(context, callbackUri) }
+
+    @RequiresApi(24)
+    fun handleCallbackFuture(context: Context, callbackUrl: String): CompletableFuture<AidSession> =
+        bridge.future("handleCallback") { handleCallbackAsync(context, callbackUrl) }
+
+    fun refreshSession(context: Context, callback: AidResultCallback<AidSession>) =
+        bridge.callback("refreshSession", callback) { refreshSession(context) }
+
+    @RequiresApi(24)
+    fun refreshSessionFuture(context: Context): CompletableFuture<AidSession> =
+        bridge.future("refreshSession") { refreshSession(context) }
+
+    fun restoreSession(context: Context, callback: AidResultCallback<AidSessionState>) =
+        bridge.callback("restoreSession", callback) { restoreSession(context) }
+
+    @RequiresApi(24)
+    fun restoreSessionFuture(context: Context): CompletableFuture<AidSessionState> =
+        bridge.future("restoreSession") { restoreSession(context) }
+
+    /** The result is null when no usable session is stored. */
+    @JvmOverloads
+    fun getValidAccessTokenAsync(
+        context: Context,
+        leewaySeconds: Long = tokenLeewaySeconds,
+        callback: AidResultCallback<String?>,
+    ) = bridge.callback("getValidAccessToken", callback) { getValidAccessTokenAsync(context, leewaySeconds) }
+
+    /** The result is null when no usable session is stored. */
+    @RequiresApi(24)
+    @JvmOverloads
+    fun getValidAccessTokenFuture(
+        context: Context,
+        leewaySeconds: Long = tokenLeewaySeconds,
+    ): CompletableFuture<String?> =
+        bridge.future("getValidAccessToken") { getValidAccessTokenAsync(context, leewaySeconds) }
+
+    /** The result is null when no usable session is stored. */
+    fun getAccount(context: Context, cache: Boolean, callback: AidResultCallback<AidUser?>) =
+        bridge.callback("getAccount", callback) { getAccount(context, cache) }
+
+    /** The result is null when no usable session is stored. */
+    @RequiresApi(24)
+    fun getAccountFuture(context: Context, cache: Boolean): CompletableFuture<AidUser?> =
+        bridge.future("getAccount") { getAccount(context, cache) }
+
+    /** Alias of [getAccount]. */
+    fun getProfile(context: Context, cache: Boolean, callback: AidResultCallback<AidUser?>) =
+        bridge.callback("getProfile", callback) { getProfile(context, cache) }
+
+    /** Alias of [getAccountFuture]. */
+    @RequiresApi(24)
+    fun getProfileFuture(context: Context, cache: Boolean): CompletableFuture<AidUser?> =
+        bridge.future("getProfile") { getProfile(context, cache) }
+
+    /**
+     * Run [function] with a valid access token, refreshing it first if needed.
+     *
+     * [function] runs on a background thread. Its exceptions reach `onError`.
+     */
+    fun <T> withAccessToken(
+        context: Context,
+        function: AidTokenFunction<T>,
+        callback: AidResultCallback<T>,
+    ) = bridge.callback("withAccessToken", callback) { applyWithAccessToken(context, function) }
+
+    /** Future form of the callback-based [withAccessToken]. */
+    @RequiresApi(24)
+    fun <T> withAccessTokenFuture(context: Context, function: AidTokenFunction<T>): CompletableFuture<T> =
+        bridge.future("withAccessToken") { applyWithAccessToken(context, function) }
+
+    private suspend fun <T> applyWithAccessToken(context: Context, function: AidTokenFunction<T>): T =
+        withAccessToken(context) { token -> withContext(Dispatchers.IO) { function.apply(token) } }
+
+    /** The result is null when the prompt is cancelled, unavailable, or no session is stored. */
+    @JvmOverloads
+    fun unlockSession(
+        activity: FragmentActivity,
+        options: AidBiometricOptions = AidBiometricOptions(),
+        callback: AidResultCallback<AidSession?>,
+    ) = bridge.callback("unlockSession", callback) { unlockSession(activity, options) }
+
+    /** The result is null when the prompt is cancelled, unavailable, or no session is stored. */
+    @RequiresApi(24)
+    @JvmOverloads
+    fun unlockSessionFuture(
+        activity: FragmentActivity,
+        options: AidBiometricOptions = AidBiometricOptions(),
+    ): CompletableFuture<AidSession?> =
+        bridge.future("unlockSession") { unlockSession(activity, options) }
+
+    fun validateConfiguration(callback: AidResultCallback<AidConfigurationReport>) =
+        bridge.callback("validateConfiguration", callback) { validateConfiguration() }
+
+    @RequiresApi(24)
+    fun validateConfigurationFuture(): CompletableFuture<AidConfigurationReport> =
+        bridge.future("validateConfiguration") { validateConfiguration() }
+
+    /**
+     * Observe state and account until the returned handle is closed.
+     *
+     * No method of [observer] starts after `close()` returns when `close()` is
+     * called on the callback executor's thread. Close it in `onStop` or
+     * `onDestroy`; an open observation keeps [observer] reachable.
+     */
+    fun observeSession(observer: AidSessionObserver): Closeable = bridge.observe(
+        AidJavaBridge.Source(sessionStateFlow, observer::onState),
+        AidJavaBridge.Source(accountState, observer::onAccount),
+    )
+
+    /**
+     * As [observeSession], and also restores the stored session in the background.
+     *
+     * A new process starts as `Unauthenticated` until the stored session is read.
+     * Restoring may refresh an expired token over the network. If the stored
+     * session cannot be read, the observer receives `RefreshFailed`.
+     */
+    fun observeSession(context: Context, observer: AidSessionObserver): Closeable {
+        val observation = observeSession(observer)
+        val applicationContext = context.applicationContext ?: context
+        callbackScope.launch {
+            try {
+                restoreSession(applicationContext)
+            } catch (error: AidException) {
+                bridge.log("restoreSession.failed", error)
+                sessionStateFlow.value = AidSessionState.RefreshFailed(error)
+            }
+        }
+        return observation
+    }
+
+    /** Observe the signed-in account until the returned handle is closed. */
+    fun observeAccount(observer: AidAccountObserver): Closeable =
+        bridge.observe(AidJavaBridge.Source(accountState, observer::onAccount))
 
     private fun readAccountCache(storage: AidSecureStorage, expectedSubject: String): AidUser? {
         val raw = storage.get("account") ?: return null
@@ -645,7 +916,17 @@ class AceID @JvmOverloads constructor(
 
 }
 
-interface AidSessionCallback {
+/**
+ * Receives the outcome of [AceID.login] on the client's callback executor.
+ *
+ * Java can pass a lambda for [onSuccess]. The default [onError] only writes the
+ * exception type to logcat, so override it wherever the user should see a
+ * failed or cancelled sign-in.
+ */
+fun interface AidSessionCallback {
     fun onSuccess(session: AidSession)
-    fun onError(error: Throwable)
+
+    fun onError(error: Throwable) {
+        Log.w("AceID", "Sign-in failed: " + error.javaClass.simpleName)
+    }
 }

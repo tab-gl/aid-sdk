@@ -6,7 +6,7 @@ plugins {
 
 val sdkGroup = "cc.ace-base"
 val sdkArtifact = "ace-id-android"
-val sdkVersion = (findProperty("aceIdVersion") as String?) ?: "0.2.6"
+val sdkVersion = (findProperty("aceIdVersion") as String?) ?: "0.3.0"
 
 group = sdkGroup
 version = sdkVersion
@@ -34,6 +34,8 @@ android {
 }
 
 dependencies {
+    // Compile-time only: lets lint warn Java callers below API 24 about CompletableFuture.
+    compileOnly("androidx.annotation:annotation:1.9.1")
     implementation("androidx.browser:browser:1.10.0")
     // BiometricPrompt for the optional local session unlock. The platform class
     // is not usable from an SDK: its constructor is package-private and its

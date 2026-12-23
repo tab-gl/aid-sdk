@@ -17,8 +17,7 @@ platforms:
 
 # The lower bounds are the newest releases that still support Flutter 3.22.
 dependencies:
-  ace_id:
-    path: ../dart
+  ace_id: ^0.3.0
   # Receives the callback on Android, also when the app was not running.
   app_links: '>=6.3.0 <8.0.0'
   flutter:

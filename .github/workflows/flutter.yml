@@ -90,7 +90,8 @@ jobs:
         run: |
           set -euo pipefail
           flutter create --platforms=android --org com.example .
-          git diff --exit-code -- . # The committed manifest must survive.
+          # The committed files must survive.
+          ../../.github/scripts/annotate.sh "flutter create changed a file" git diff --exit-code -- .
           sed -i 's/flutter\.minSdkVersion/24/' android/app/build.gradle*
           grep -n 'minSdk' android/app/build.gradle*
       - name: Build the example

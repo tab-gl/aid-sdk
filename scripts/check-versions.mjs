@@ -34,6 +34,8 @@ export const CARRIERS = [
   ['dart/lib/src/version.dart', new RegExp(`aceIdVersion = '${V}'`)],
   ['dart/CHANGELOG.md', new RegExp(`^## ${V}`, 'm')],
   ['flutter/pubspec.yaml', new RegExp(`^version: ${V}$`, 'm')],
+  // The published Flutter package has to find the Dart package on pub.dev.
+  ['flutter/pubspec.yaml', new RegExp(`^  ace_id: \\^${V}$`, 'm')],
   ['flutter/CHANGELOG.md', new RegExp(`^## ${V}`, 'm')],
   ['php/src/Version.php', new RegExp(`SDK = '${V}'`)],
   ['android/library/build.gradle.kts', new RegExp(`\\?: "${V}"`)],

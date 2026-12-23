@@ -45,6 +45,7 @@ jobs:
         run: ../.github/scripts/annotate.sh "dart test" dart test
       - name: Analyze and test with the oldest allowed dependencies
         run: |
-          dart pub downgrade
+          # Only what users get: the oldest test runner does not build on Dart 3.4.
+          dart pub downgrade cryptography pointycastle
           ../.github/scripts/annotate.sh "dart analyze, oldest dependencies" dart analyze
           ../.github/scripts/annotate.sh "dart test, oldest dependencies" dart test

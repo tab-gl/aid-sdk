@@ -75,8 +75,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
-          cache-dependency-path: flutter/android/build.gradle
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
@@ -91,7 +89,7 @@ jobs:
         working-directory: flutter/example
         run: |
           set -euo pipefail
-          flutter create --platforms=android --org com.example .
+          flutter create --platforms=android --org com.example --project-name ace_id_flutter_example .
           # The committed files must survive.
           ../../.github/scripts/annotate.sh "flutter create changed a file" git diff --exit-code -- .
           sed -i 's/flutter\.minSdkVersion/24/' android/app/build.gradle*
@@ -103,12 +101,20 @@ jobs:
             sed -i 's/gradle-[0-9.]*-all/gradle-8.11.1-all/' android/gradle/wrapper/gradle-wrapper.properties
             cat android/settings.gradle android/app/build.gradle
           fi
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: flutter-gradle-${{ matrix.flutter-version }}-${{ hashFiles('.github/workflows/flutter.yml', 'flutter/android/build.gradle') }}
+          restore-keys: flutter-gradle-${{ matrix.flutter-version }}-
       - name: Download the Gradle dependencies
         working-directory: flutter/example
         # Maven Central limits the rate of shared runners. Gradle keeps what it
         # has, so a later attempt continues. The next step reports real errors.
         run: |
-          for wait in 30 60 120 0; do
+          for wait in 30 60 60 120 120 180 0; do
             flutter build apk --debug --target tool/e2e_main.dart > "$RUNNER_TEMP/build.log" 2>&1 && break
             grep -q 'status code 429\|status code 5' "$RUNNER_TEMP/build.log" || break
             sleep "$wait"
@@ -120,6 +126,14 @@ jobs:
             flutter build apk --debug --target tool/e2e_main.dart \
             --dart-define=AID_ISSUER=http://localhost:8787 --dart-define=AID_CLIENT_ID=e2e
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/app.apk"
+      # Also after a failure, so that the next run needs fewer downloads.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cache-primary-key }}${{ job.status != 'success' && format('-{0}-{1}', github.run_id, github.run_attempt) || '' }}
       - name: Build the negative control
         working-directory: flutter/example
         run: |
@@ -163,5 +177,5 @@ jobs:
         working-directory: flutter/example
         run: |
           set -euo pipefail
-          flutter create --platforms=ios --org com.example .
+          flutter create --platforms=ios --org com.example --project-name ace_id_flutter_example .
           ../../.github/scripts/annotate.sh "flutter build ios" flutter build ios --simulator --debug

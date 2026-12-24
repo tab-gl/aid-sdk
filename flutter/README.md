@@ -11,22 +11,6 @@ dependencies:
   ace_id_flutter: ^0.2.7
 ```
 
-Until the packages are on pub.dev, install both from the repository:
-
-```yaml
-dependencies:
-  ace_id_flutter:
-    git:
-      url: https://github.com/tab-gl/aid-sdk
-      path: flutter
-
-dependency_overrides:
-  ace_id:
-    git:
-      url: https://github.com/tab-gl/aid-sdk
-      path: dart
-```
-
 Android needs `minSdk` 24 and `compileSdk` 36, which requires the Android Gradle Plugin 8.9.1 and Gradle 8.11.1 or newer. A project created with an older Flutter has to raise them. iOS needs version 12, or 17.4 for an `https` redirect. The web and desktop are not supported.
 
 | Dependency | Purpose |

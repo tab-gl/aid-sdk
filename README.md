@@ -13,7 +13,7 @@ The coordinated v0.2.7 artifacts are built and validated by CI, a shared **139-v
 - [Security Architecture & Production Guide](docs/SECURITY-ARCHITECTURE.md) (Mermaid sequence diagrams, threat model, framework presets, provider compatibility matrix, deployment checklist)
 - [Cross-Language Error Specification](docs/ERROR-SPECIFICATION.md)
 - [API-Surface & Conformance Parity Report](docs/API-PARITY.md)
-- [Migration Guide: v0.2.5 → v0.2.6](docs/MIGRATION-0.2.5-TO-0.2.6.md)
+- [Migration Guide: v0.2.5 → v0.2.6](docs/MIGRATION-0.2.5-TO-0.2.6.md) (v0.2.7 is a patch release with no breaking changes)
 - [Browser Storage Security](docs/STORAGE-SECURITY.md)
 - [Security Policy](SECURITY.md) · [SDK Support Policy](SUPPORT.md) · [Release Checklist](RELEASE-CHECKLIST.md)
 
@@ -182,11 +182,11 @@ All three server/CLI SDKs implement the same OIDC Authorization Code + PKCE (`S2
 
 ## Dart, Flutter and PHP
 
-The Dart and PHP SDKs have the same public client (`AidClient`) and confidential server client (`AidServerClient`) as the SDKs above, and run the same conformance vectors. The three packages are not on pub.dev or Packagist yet; use them from this repository until then.
+The Dart and PHP SDKs have the same public client (`AidClient`) and confidential server client (`AidServerClient`) as the SDKs above, and run the same conformance vectors. Each is published under its own registry:
 
-- **Dart (`dart/`)**: servers, command-line tools and desktop applications — see [`dart/README.md`](dart/README.md)
-- **Flutter (`flutter/`)**: adds the system browser session, Keychain/Keystore storage and an observable session state to the Dart SDK — see [`flutter/README.md`](flutter/README.md)
-- **PHP (`php/`)**: command-line tools and web backends — see [`php/README.md`](php/README.md)
+- **PHP (`php/`)** — command-line tools and web backends: `composer require tab-gl/ace-id` ([Packagist](https://packagist.org/packages/tab-gl/ace-id)) · see [`php/README.md`](php/README.md)
+- **Dart (`dart/`)** — servers, command-line tools and desktop applications: `dart pub add ace_id` (pub.dev) · see [`dart/README.md`](dart/README.md)
+- **Flutter (`flutter/`)** — adds the system browser session, Keychain/Keystore storage and an observable session state to the Dart SDK: `flutter pub add ace_id_flutter` (pub.dev) · see [`flutter/README.md`](flutter/README.md)
 
 ```dart
 final aceId = AceIdFlutter(const AidConfig(

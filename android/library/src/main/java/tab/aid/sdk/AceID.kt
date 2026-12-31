@@ -452,10 +452,11 @@ class AceID @JvmOverloads constructor(
         }
         val epoch = devicePollEpoch.incrementAndGet()
         activeDevicePollEpoch.set(epoch)
+        var approvedSession: AidSession? = null
         try {
             val configuration = discover(context)
             var interval = intervalSeconds ?: authorization.intervalSeconds.toDouble()
-            while (true) {
+            while (approvedSession == null) {
                 currentCoroutineContext().ensureActive()
                 if (devicePollEpoch.get() != epoch) {
                     throw AidException("Device sign-in polling was cancelled")
@@ -494,7 +495,7 @@ class AceID @JvmOverloads constructor(
                             ),
                             onPoll,
                         )
-                        return@withContext session
+                        approvedSession = session
                     }
                     AidDevicePollAttempt.Pending -> {
                         notifyDeviceUpdate(
@@ -524,6 +525,7 @@ class AceID @JvmOverloads constructor(
         } finally {
             if (activeDevicePollEpoch.get() == epoch) activeDevicePollEpoch.set(-1L)
         }
+        approvedSession ?: throw AidException("Device sign-in polling was cancelled")
     }
 
     /**

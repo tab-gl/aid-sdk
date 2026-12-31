@@ -9,6 +9,7 @@ use AceId\Errors\AidCallbackError;
 use AceId\Errors\AidConfigurationError;
 use AceId\Errors\AidDiscoveryError;
 use AceId\Errors\AidError;
+use AceId\Errors\AidErrorCode;
 use AceId\Errors\AidProfileError;
 use AceId\Errors\AidStorageError;
 use AceId\Errors\AidTokenError;
@@ -32,6 +33,9 @@ use AceId\Types\AidCheckStatus;
 use AceId\Types\AidConfig;
 use AceId\Types\AidConfigCheck;
 use AceId\Types\AidConfigReport;
+use AceId\Types\AidDeviceAuthorization;
+use AceId\Types\AidDevicePollStatus;
+use AceId\Types\AidDevicePollUpdate;
 use AceId\Types\AidSession;
 use AceId\Types\AidSessionInfo;
 use AceId\Types\AidSessionState;
@@ -63,6 +67,16 @@ final class AidClient
     /** @var array<string, array<int, \Closure(array<string, mixed>): void>> */
     private array $eventListeners = [];
     private int $nextListenerId = 0;
+    private ?DpopKeyPair $dpopKey = null;
+    private ?\Throwable $dpopError = null;
+    /** At most one device poll runs at a time; the epoch lets
+     * {@see cancelDeviceAuthorization()} interrupt it cooperatively. */
+    private bool $devicePolling = false;
+    private int $deviceEpoch = 0;
+    private bool $lastSignOutRevoked = false;
+    private bool $destroyed = false;
+    private bool $proactiveInProgress = false;
+    private int|float|null $lastProactiveAttemptMs = null;
 
     /**
      * @param (\Closure(): (int|float))|null $nowMs epoch milliseconds; the system clock by default
@@ -122,7 +136,8 @@ final class AidClient
             $this->config->redirectUri,
             $this->config->additionalRedirectOrigins,
         );
-        $endpoint = self::endpoint($this->discovery->get($this->issuer), 'authorization_endpoint');
+        $discovery = $this->discovery->get($this->issuer);
+        $endpoint = self::endpoint($discovery, 'authorization_endpoint');
         $state = Pkce::randomString();
         $nonce = Pkce::randomString();
         $verifier = Pkce::createCodeVerifier();
@@ -143,23 +158,75 @@ final class AidClient
         }
         $this->store($this->transactionKey, $transaction, 'Failed to persist authorization transaction');
 
+        $params = [
+            'response_type' => 'code',
+            'client_id' => $this->config->clientId,
+            'redirect_uri' => $this->config->redirectUri,
+            'scope' => $this->config->scope,
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_challenge' => $challenge,
+            'code_challenge_method' => 'S256',
+        ] + $extra;
+        // RFC 9126: when the provider advertises PAR, the parameters travel in
+        // a POST and the browser URL carries only the returned request reference.
+        $pushed = $discovery['pushed_authorization_request_endpoint'] ?? null;
+        $url = is_string($pushed) && $pushed !== ''
+            ? $endpoint->withQuery([
+                'client_id' => $this->config->clientId,
+                'request_uri' => $this->pushAuthorizationRequest($pushed, $params),
+            ])
+            : $endpoint->withQuery($params);
+
         $this->logger->info('signin.start', 'Starting authorization code flow with PKCE', ['issuer' => $this->issuer]);
         return new AidAuthorizationRequest(
-            $endpoint->withQuery([
-                'response_type' => 'code',
-                'client_id' => $this->config->clientId,
-                'redirect_uri' => $this->config->redirectUri,
-                'scope' => $this->config->scope,
-                'state' => $state,
-                'nonce' => $nonce,
-                'code_challenge' => $challenge,
-                'code_challenge_method' => 'S256',
-            ] + $extra),
+            $url,
             $state,
             $nonce,
             $verifier,
             $challenge,
         );
+    }
+
+    /**
+     * Push the authorization parameters (RFC 9126) and return the request URI.
+     *
+     * A PAR POST is never retried: the pushed request is single-purpose state,
+     * and a lost response cannot be told apart from a consumed one.
+     *
+     * @param array<string, string> $params
+     * @throws AidTokenError
+     */
+    private function pushAuthorizationRequest(string $parEndpoint, array $params): string
+    {
+        try {
+            $response = Oidc::postForm(
+                $this->transport,
+                $parEndpoint,
+                $params,
+                $this->config->requestTimeoutSeconds,
+            );
+        } catch (\Throwable $error) {
+            throw new AidTokenError('Pushed authorization request failed', $error, retryable: true);
+        }
+        try {
+            $payload = $response->jsonObject();
+        } catch (\JsonException $error) {
+            throw new AidTokenError("Pushed authorization endpoint returned invalid JSON (HTTP {$response->status})", $error);
+        }
+        if (!$response->isSuccess()) {
+            $code = is_string($payload['error'] ?? null) ? $payload['error'] : null;
+            $description = is_string($payload['error_description'] ?? null) ? " - {$payload['error_description']}" : '';
+            throw new AidTokenError(
+                'Pushed authorization endpoint error: ' . ($code ?? "HTTP {$response->status}") . $description,
+                oauthError: $code,
+            );
+        }
+        $requestUri = $payload['request_uri'] ?? null;
+        if (!is_string($requestUri) || $requestUri === '') {
+            throw new AidTokenError('Pushed authorization response is missing "request_uri"');
+        }
+        return $requestUri;
     }
 
     /** Whether a sign-in was started and its callback has not been handled. */
@@ -294,6 +361,7 @@ final class AidClient
 
     public function getAuthState(): AidSessionState
     {
+        $this->maybeRefreshProactively();
         if ($this->state->status === AidSessionStatus::Refreshing) {
             return $this->state;
         }
@@ -496,12 +564,16 @@ final class AidClient
         $accessToken = $this->getValidAccessToken()
             ?? throw new AidAuthenticationError('No usable access token for the profile request');
         $epoch = $this->sessionEpoch;
+        $scheme = strtolower($session->tokens->tokenType) === 'dpop' ? 'DPoP' : 'Bearer';
+        $headers = $this->dpopHeaders('GET', $endpoint, $accessToken);
+        $headers['Authorization'] = "{$scheme} {$accessToken}";
+        $headers['Accept'] = 'application/json';
         try {
             $response = Http::request(
                 $this->transport,
                 'GET',
                 $endpoint,
-                ['Authorization' => "Bearer {$accessToken}", 'Accept' => 'application/json'],
+                $headers,
                 timeoutSeconds: $this->config->requestTimeoutSeconds,
                 retry: new RetryPolicy($this->config->maxRetries),
             );
@@ -544,11 +616,13 @@ final class AidClient
      *
      * @throws AidError
      */
-    public function signOut(?string $redirectTo = null): ?string
+    public function signOut(?string $redirectTo = null, bool $revoke = true): ?string
     {
+        $this->lastSignOutRevoked = false;
         $session = $this->getSession();
         $this->clearSession('local');
         $this->storage->remove($this->transactionKey);
+        $this->cancelDevicePoll();
         $redirect = $redirectTo === null ? null : Redirect::validatePostLogoutRedirect(
             $redirectTo,
             $this->config->redirectUri,
@@ -560,8 +634,8 @@ final class AidClient
             return $redirect;
         }
         $revocation = $discovery['revocation_endpoint'] ?? null;
-        if (is_string($revocation) && $session?->tokens->refreshToken !== null) {
-            $this->revoke($revocation, $session->tokens->refreshToken);
+        if ($revoke && is_string($revocation) && $session?->tokens->refreshToken !== null) {
+            $this->lastSignOutRevoked = $this->revoke($revocation, $session->tokens->refreshToken);
         }
         $logout = $discovery['end_session_endpoint'] ?? null;
         $logoutUrl = is_string($logout) ? Url::parse($logout) : null;
@@ -573,9 +647,379 @@ final class AidClient
     }
 
     /** @throws AidError */
-    public function logout(?string $redirectTo = null): ?string
+    public function logout(?string $redirectTo = null, bool $revoke = true): ?string
     {
-        return $this->signOut($redirectTo);
+        return $this->signOut($redirectTo, $revoke);
+    }
+
+    /** Whether the last sign-out actually revoked the refresh token. */
+    public function lastSignOutRevoked(): bool
+    {
+        return $this->lastSignOutRevoked;
+    }
+
+    /**
+     * Start a device sign-in (RFC 8628).
+     *
+     * Show the person `$auth->formattedUserCode` at `$auth->verificationUri`
+     * (or open `$auth->verificationUriComplete`, which already carries the
+     * code), then wait with {@see pollDeviceToken()}.
+     *
+     * @throws AidError
+     */
+    public function requestDeviceAuthorization(): AidDeviceAuthorization
+    {
+        $this->ensureOpen();
+        $discovery = $this->discovery->get($this->issuer);
+        $endpoint = self::endpoint($discovery, 'device_authorization_endpoint')->toString();
+        try {
+            $response = Oidc::postForm($this->transport, $endpoint, [
+                'client_id' => $this->config->clientId,
+                'scope' => $this->config->scope,
+            ], $this->config->requestTimeoutSeconds);
+        } catch (\Throwable $error) {
+            throw new AidTokenError('Device authorization request failed', $error, retryable: true);
+        }
+        try {
+            $payload = $response->jsonObject();
+        } catch (\JsonException $error) {
+            throw new AidTokenError(
+                "Device authorization endpoint returned invalid JSON (HTTP {$response->status})",
+                $error,
+            );
+        }
+        if (!$response->isSuccess()) {
+            $code = is_string($payload['error'] ?? null) ? $payload['error'] : null;
+            $description = is_string($payload['error_description'] ?? null) ? " - {$payload['error_description']}" : '';
+            throw new AidTokenError(
+                'Device authorization endpoint error: ' . ($code ?? "HTTP {$response->status}") . $description,
+                oauthError: $code,
+                retryable: Http::isRetryableStatus($response->status),
+            );
+        }
+        return Device::parseDeviceAuthorization($payload, ($this->nowMs)());
+    }
+
+    /**
+     * Poll tokens for a device authorization until approval, denial, expiry or
+     * {@see cancelDeviceAuthorization()}.
+     *
+     * `authorization_pending` keeps waiting, `slow_down` adds five seconds to
+     * the interval (RFC 8628 section 3.5), and `access_denied` /
+     * `expired_token` are terminal typed token errors carrying the OAuth code.
+     * $onPoll reports every transition. Cancellation is cooperative in this
+     * synchronous client: call {@see cancelDeviceAuthorization()} from $onPoll
+     * (or from a signal handler), and the poll stops within a tenth of a
+     * second. $intervalSeconds overrides the provider's interval, mainly for
+     * tests.
+     *
+     * @param \Closure(AidDevicePollUpdate): void|null $onPoll
+     * @throws AidError
+     */
+    public function pollDeviceToken(
+        AidDeviceAuthorization $authorization,
+        ?\Closure $onPoll = null,
+        int|float|null $intervalSeconds = null,
+    ): AidSession {
+        $this->ensureOpen();
+        if ($this->devicePolling) {
+            throw new AidAuthenticationError('Device authorization polling is already in progress');
+        }
+        $interval = (float) ($intervalSeconds ?? $authorization->intervalSeconds);
+        if (!is_finite($interval) || $interval <= 0) {
+            throw new AidConfigurationError('intervalSeconds must be positive');
+        }
+        $this->devicePolling = true;
+        $epoch = ++$this->deviceEpoch;
+        $sessionEpoch = $this->sessionEpoch;
+        try {
+            $discovery = $this->discovery->get($this->issuer);
+            $tokenUrl = self::endpoint($discovery, 'token_endpoint')->toString();
+            while (true) {
+                $this->throwIfDeviceCancelled($epoch);
+                if (($this->nowMs)() >= $authorization->expiresAt) {
+                    throw new AidTokenError('Device authorization expired', oauthError: 'expired_token');
+                }
+                try {
+                    $response = Oidc::postForm($this->transport, $tokenUrl, [
+                        'grant_type' => 'urn:ietf:params:oauth:grant-type:device_code',
+                        'device_code' => $authorization->deviceCode,
+                        'client_id' => $this->config->clientId,
+                    ], $this->config->requestTimeoutSeconds, $this->dpopHeaders('POST', $tokenUrl));
+                } catch (\Throwable $error) {
+                    throw new AidTokenError('Device token polling request failed', $error, retryable: true);
+                }
+                $this->throwIfDeviceCancelled($epoch);
+                try {
+                    $payload = $response->jsonObject();
+                } catch (\JsonException $error) {
+                    if (!$response->isSuccess()) {
+                        throw new AidTokenError(
+                            "Token endpoint error: HTTP {$response->status}",
+                            $error,
+                            retryable: Http::isRetryableStatus($response->status),
+                        );
+                    }
+                    throw new AidTokenError("Token endpoint returned invalid JSON (HTTP {$response->status})", $error);
+                }
+                if (!$response->isSuccess()) {
+                    $code = Device::deviceErrorFromPayload($payload);
+                    if ($code === 'authorization_pending' || $code === 'slow_down') {
+                        if ($code === 'slow_down') {
+                            $interval += 5.0;
+                        }
+                        self::notifyDevicePoll($onPoll, new AidDevicePollUpdate(
+                            $code === 'slow_down' ? AidDevicePollStatus::SlowDown : AidDevicePollStatus::Pending,
+                            $interval,
+                            $authorization->expiresAt,
+                        ));
+                        $this->throwIfDeviceCancelled($epoch);
+                        if (($this->nowMs)() >= $authorization->expiresAt) {
+                            throw new AidTokenError('Device authorization expired', oauthError: 'expired_token');
+                        }
+                        if ($this->deviceWait($interval, $epoch)) {
+                            throw self::deviceCancelledError();
+                        }
+                        continue;
+                    }
+                    $errorField = is_string($payload['error'] ?? null) ? $payload['error'] : null;
+                    $description = is_string($payload['error_description'] ?? null) ? " - {$payload['error_description']}" : '';
+                    throw new AidTokenError(
+                        'Token endpoint error: ' . ($errorField ?? "HTTP {$response->status}") . $description,
+                        oauthError: $errorField,
+                        retryable: Http::isRetryableStatus($response->status),
+                    );
+                }
+                $tokens = Oidc::normalizeTokenResponse($payload, nowMs: ($this->nowMs)());
+                $idToken = $tokens->idToken ?? throw new AidTokenError('Token response is missing "id_token"');
+                $claims = $this->verifyClaims($discovery, $idToken, null, false, null);
+                $this->throwIfDeviceCancelled($epoch);
+                if ($this->sessionEpoch !== $sessionEpoch) {
+                    throw self::deviceCancelledError();
+                }
+                $session = new AidSession(
+                    Oidc::userFromClaims($claims),
+                    $tokens,
+                    authTime: self::authTime($claims),
+                    issuer: $this->issuer,
+                    clientId: $this->config->clientId,
+                );
+                $this->sessionEpoch++;
+                $this->verifiedClaims = [$idToken, $claims];
+                $this->saveSession($session, force: true);
+                if ($this->deviceEpoch !== $epoch || $this->sessionEpoch !== $sessionEpoch + 1) {
+                    throw self::deviceCancelledError();
+                }
+                self::notifyDevicePoll($onPoll, new AidDevicePollUpdate(
+                    AidDevicePollStatus::ApprovedOnPhone,
+                    $interval,
+                    $authorization->expiresAt,
+                ));
+                $this->emit('login', ['session' => $session, 'method' => 'device']);
+                $this->logger->info(
+                    'device.completed',
+                    'Device authorization approved and ID token verified',
+                    ['subject' => $session->user->sub],
+                );
+                return $session;
+            }
+        } finally {
+            if ($this->deviceEpoch === $epoch) {
+                $this->devicePolling = false;
+            }
+        }
+    }
+
+    /** Stop an in-flight device poll. Returns whether one was running. */
+    public function cancelDeviceAuthorization(): bool
+    {
+        return $this->cancelDevicePoll();
+    }
+
+    private function cancelDevicePoll(): bool
+    {
+        if (!$this->devicePolling) {
+            return false;
+        }
+        $this->deviceEpoch++;
+        $this->devicePolling = false;
+        return true;
+    }
+
+    private static function deviceCancelledError(): AidError
+    {
+        return new AidError(AidErrorCode::Network, 'Device authorization polling was cancelled', retryable: false);
+    }
+
+    private function throwIfDeviceCancelled(int $epoch): void
+    {
+        if ($epoch !== $this->deviceEpoch) {
+            throw self::deviceCancelledError();
+        }
+    }
+
+    /** Wait $intervalSeconds in slices so a cooperative cancel lands promptly. Returns true when cancelled. */
+    private function deviceWait(float $intervalSeconds, int $epoch): bool
+    {
+        $deadline = microtime(true) + $intervalSeconds;
+        while (true) {
+            if ($epoch !== $this->deviceEpoch) {
+                return true;
+            }
+            $remaining = $deadline - microtime(true);
+            if ($remaining <= 0) {
+                return $epoch !== $this->deviceEpoch;
+            }
+            usleep((int) (min(0.1, $remaining) * 1_000_000));
+        }
+    }
+
+    /** @param \Closure(AidDevicePollUpdate): void|null $onPoll */
+    private static function notifyDevicePoll(?\Closure $onPoll, AidDevicePollUpdate $update): void
+    {
+        if ($onPoll === null) {
+            return;
+        }
+        try {
+            $onPoll($update);
+        } catch (\Throwable) {
+            // An application callback must not break the authentication flow.
+        }
+    }
+
+    private function ensureOpen(): void
+    {
+        if ($this->destroyed) {
+            throw new AidAuthenticationError('AidClient has been destroyed');
+        }
+    }
+
+    /**
+     * Adopt tokens obtained elsewhere (a native browser, a backend).
+     *
+     * The ID token is verified against this client's issuer, audience and
+     * keys before anything is stored, so a token minted for another client
+     * is rejected. When $expectedUser is given, its sub must match the token.
+     *
+     * @throws AidError
+     */
+    public function importSession(#[\\SensitiveParameter] AidTokens $tokens, ?AidUser $expectedUser = null): AidSession
+    {
+        $this->ensureOpen();
+        if ($tokens->accessToken === '') {
+            throw new AidTokenError('Imported tokens do not contain an access_token');
+        }
+        $idToken = $tokens->idToken;
+        if ($idToken === null || $idToken === '') {
+            throw new AidTokenError('Imported tokens do not contain an id_token');
+        }
+        $epoch = $this->sessionEpoch;
+        $discovery = $this->discovery->get($this->issuer);
+        $claims = $this->verifyClaims($discovery, $idToken, null, false, null);
+        if ($expectedUser !== null && ($claims['sub'] ?? null) !== $expectedUser->sub) {
+            throw new AidTokenError('Imported ID token subject does not match the expected user');
+        }
+        $stored = $tokens;
+        if ($tokens->expiresAt === null && $tokens->expiresIn !== null) {
+            $stored = new AidTokens(
+                $tokens->accessToken,
+                $tokens->tokenType,
+                $tokens->idToken,
+                $tokens->refreshToken,
+                $tokens->expiresIn,
+                ($this->nowMs)() + $tokens->expiresIn * 1000,
+                $tokens->obtainedAt ?? ($this->nowMs)(),
+                $tokens->scope,
+            );
+        }
+        if ($this->sessionEpoch !== $epoch) {
+            throw new AidAuthenticationError('Session ended or was replaced while the request was in progress');
+        }
+        $session = new AidSession(
+            Oidc::userFromClaims($claims),
+            $stored,
+            authTime: self::authTime($claims),
+            issuer: $this->issuer,
+            clientId: $this->config->clientId,
+        );
+        $this->sessionEpoch++;
+        $this->verifiedClaims = [$idToken, $claims];
+        $this->saveSession($session, force: true);
+        if ($this->sessionEpoch !== $epoch + 1) {
+            throw new AidAuthenticationError('Session ended or was replaced while the request was in progress');
+        }
+        $this->emit('login', ['session' => $session, 'method' => 'import']);
+        return $session;
+    }
+
+    /**
+     * DPoP proof headers for one request, or none when DPoP is disabled.
+     *
+     * Keys are created lazily and kept only in memory; a creation failure is
+     * remembered and rethrown as a token error on every use.
+     *
+     * @return array<string, string>
+     * @throws AidTokenError
+     */
+    private function dpopHeaders(string $method, string $url, #[\\SensitiveParameter] ?string $accessToken = null): array
+    {
+        if (!$this->config->dpop) {
+            return [];
+        }
+        if ($this->dpopError !== null) {
+            throw new AidTokenError('Failed to create a DPoP proof', $this->dpopError);
+        }
+        try {
+            $key = $this->dpopKey ??= DpopKeyPair::create();
+            return ['DPoP' => $key->createProof($method, $url, $accessToken, ($this->nowMs)())];
+        } catch (AidTokenError) {
+            throw;
+        } catch (\Throwable $error) {
+            $this->dpopError = $error;
+            throw new AidTokenError('Failed to create a DPoP proof', $error);
+        }
+    }
+
+    /**
+     * Refresh an expiring session while a state listener is attached.
+     *
+     * PHP is synchronous and usually short-lived, so there is no background
+     * timer to arm: the check runs whenever the state is read, which is also
+     * when an observer would look. A failed attempt is not retried for
+     * thirty seconds, and the single-flight {@see refresh()} does the work.
+     */
+    private function maybeRefreshProactively(): void
+    {
+        if ($this->proactiveInProgress || $this->destroyed || $this->stateListeners === []) {
+            return;
+        }
+        $session = $this->getSession();
+        if ($session === null) {
+            return;
+        }
+        $expiresAt = $session->tokens->expiresAt;
+        if ($expiresAt === null || !is_finite($expiresAt) || $expiresAt <= 0) {
+            return;
+        }
+        if (($session->tokens->refreshToken ?? '') === '') {
+            return;
+        }
+        $now = ($this->nowMs)();
+        if ($now < $expiresAt - $this->config->refreshAheadSeconds * 1000) {
+            return;
+        }
+        if ($this->lastProactiveAttemptMs !== null && $now - $this->lastProactiveAttemptMs < 30_000) {
+            return;
+        }
+        $this->lastProactiveAttemptMs = $now;
+        $this->proactiveInProgress = true;
+        try {
+            $this->refresh();
+        } catch (AidError) {
+            // The failure is already reported through the state and events.
+        } finally {
+            $this->proactiveInProgress = false;
+        }
     }
 
     /**
@@ -597,15 +1041,25 @@ final class AidClient
         ?float $timeoutSeconds = null,
         int $maxBytes = Http::DEFAULT_MAX_RESPONSE_BYTES,
     ): HttpResponse {
-        $send = fn (?string $token): HttpResponse => Http::request(
-            $this->transport,
-            $method,
-            $url,
-            $token === null ? $headers : ['Authorization' => "Bearer {$token}"] + $headers,
-            $body,
-            $timeoutSeconds ?? $this->config->requestTimeoutSeconds,
-            $maxBytes,
-        );
+        $send = function (?string $token, string $tokenType) use ($headers, $body, $method, $url, $timeoutSeconds, $maxBytes): HttpResponse {
+            if ($token === null) {
+                $requestHeaders = $headers;
+            } else {
+                $scheme = strtolower($tokenType) === 'dpop' ? 'DPoP' : 'Bearer';
+                $requestHeaders = $this->dpopHeaders(strtoupper($method), $url, $token);
+                $requestHeaders['Authorization'] = "{$scheme} {$token}";
+                $requestHeaders += $headers;
+            }
+            return Http::request(
+                $this->transport,
+                $method,
+                $url,
+                $requestHeaders,
+                $body,
+                $timeoutSeconds ?? $this->config->requestTimeoutSeconds,
+                $maxBytes,
+            );
+        };
         $origins = array_map(
             static fn (string $origin): ?string => Url::parse($origin)?->origin(),
             $allowedOrigins ?? [$this->config->redirectUri],
@@ -613,16 +1067,18 @@ final class AidClient
         $target = Url::parse($url);
         $permitted = $target !== null && $target->isSecure() && in_array($target->origin(), $origins, true);
         $token = $permitted ? $this->getValidAccessToken() : null;
-        $response = $send($token);
+        $tokenType = $token === null ? 'Bearer' : ($this->getSession()?->tokens->tokenType ?? 'Bearer');
+        $response = $send($token, $tokenType);
         if ($token === null || $response->status !== 401 || !$retryOnUnauthorized) {
             return $response;
         }
         try {
-            $refreshed = $this->refresh()->tokens->accessToken;
+            $refreshedSession = $this->refresh();
         } catch (AidError) {
             return $response;
         }
-        return $refreshed === $token ? $response : $send($refreshed);
+        $refreshed = $refreshedSession->tokens->accessToken;
+        return $refreshed === $token ? $response : $send($refreshed, $refreshedSession->tokens->tokenType);
     }
 
     /** Check the configuration against the live provider. */
@@ -656,9 +1112,11 @@ final class AidClient
         return new AidConfigReport($checks);
     }
 
-    /** Remove every listener and cached claim. The stored session is kept. */
+    /** Remove every listener and cached claim, and stop any device poll. The stored session is kept. */
     public function destroy(): void
     {
+        $this->destroyed = true;
+        $this->cancelDevicePoll();
         $this->stateListeners = [];
         $this->eventListeners = [];
         $this->verifiedClaims = null;
@@ -668,9 +1126,10 @@ final class AidClient
     private function exchangeCode(#[\SensitiveParameter] string $code, #[\SensitiveParameter] array $transaction): AidSession
     {
         $discovery = $this->discovery->get($this->issuer);
+        $tokenUrl = self::endpoint($discovery, 'token_endpoint')->toString();
         $tokens = Oidc::requestTokens(
             $this->transport,
-            self::endpoint($discovery, 'token_endpoint')->toString(),
+            $tokenUrl,
             [
                 'grant_type' => 'authorization_code',
                 'code' => $code,
@@ -680,6 +1139,7 @@ final class AidClient
             ],
             $this->config->requestTimeoutSeconds,
             'Token endpoint request failed',
+            headers: $this->dpopHeaders('POST', $tokenUrl),
             nowMs: ($this->nowMs)(),
         );
         $idToken = $tokens->idToken ?? throw new AidTokenError('Token response is missing "id_token"');
@@ -723,6 +1183,7 @@ final class AidClient
                 $this->config->requestTimeoutSeconds,
                 'Token refresh request failed',
                 $refreshToken,
+                headers: $this->dpopHeaders('POST', $endpoint),
                 nowMs: ($this->nowMs)(),
             );
             $user = $session->user;
@@ -873,16 +1334,27 @@ final class AidClient
         );
     }
 
-    private function revoke(string $endpoint, #[\SensitiveParameter] string $refreshToken): void
+    /**
+     * Revoke one refresh token. Returns whether the provider accepted it;
+     * failures are logged, never thrown, because the local session is already
+     * cleared by the time this runs.
+     */
+    private function revoke(string $endpoint, #[\SensitiveParameter] string $refreshToken): bool
     {
         try {
-            Oidc::postForm($this->transport, $endpoint, [
+            $response = Oidc::postForm($this->transport, $endpoint, [
                 'token' => $refreshToken,
                 'client_id' => $this->config->clientId,
                 'token_type_hint' => 'refresh_token',
-            ], $this->config->requestTimeoutSeconds);
+            ], $this->config->requestTimeoutSeconds, $this->dpopHeaders('POST', $endpoint));
+            if (!$response->isSuccess()) {
+                $this->logger->warn('logout.revoke_failed', 'Token revocation failed; local session cleared');
+                return false;
+            }
+            return true;
         } catch (\Throwable) {
             $this->logger->warn('logout.revoke_failed', 'Token revocation failed; local session cleared');
+            return false;
         }
     }
 

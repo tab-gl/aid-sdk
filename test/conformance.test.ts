@@ -11,6 +11,12 @@ import {
 import { redact, redactUrl } from '../src/core/logging.js';
 import { assertCallbackUrl, normalizeReturnTo } from '../src/core/redirect.js';
 import { shouldRefreshToken } from '../src/core/tokens.js';
+import {
+  deviceErrorFromPayload,
+  formatUserCode,
+  parseDeviceAuthorization,
+} from '../src/core/device.js';
+import { createDpopKeyPair, createDpopProof } from '../src/core/dpop.js';
 
 interface ConformanceVectors {
   version: string;
@@ -77,6 +83,44 @@ interface ConformanceVectors {
     addresses: string[];
     valid: boolean;
   }>;
+  device_flow: {
+    request_parse: Array<{
+      id: string;
+      payload: Record<string, unknown>;
+      expected?: {
+        userCode: string;
+        formattedUserCode: string;
+        verificationUri?: string;
+        verificationUriComplete?: string;
+        expiresIn: number;
+        intervalSeconds: number;
+      };
+      expectedValid?: boolean;
+    }>;
+    user_code_formatting: Array<{ id: string; input: string; expected: string }>;
+    poll_sequence: Array<{
+      id: string;
+      steps: Array<{
+        httpStatus: number;
+        body: Record<string, unknown>;
+        expectedState: string;
+        delaySeconds?: number;
+      }>;
+    }>;
+    terminal_errors: Array<{ id: string; error: string; httpStatus: number; retryable: boolean }>;
+    id_token_audience: Array<{ id: string; aud: string; clientId: string; expectedValid: boolean }>;
+    dpop_proof_shape: {
+      typ: string;
+      alg: string;
+      htm: string;
+      htu: string;
+      headerFields: string[];
+      jwkFields: string[];
+      jwkCrv: string;
+      payloadFields: string[];
+      forbiddenHeaderFields: string[];
+    };
+  };
 }
 
 const vectors: ConformanceVectors = JSON.parse(
@@ -262,6 +306,118 @@ describe(`cross-language OIDC conformance vectors (v${vectors.version})`, () => 
         expect(parsed ?? null).toBe(tc.expectedMs);
       });
     }
+  });
+
+  describe('device authorization grant (RFC 8628)', () => {
+    const df = vectors.device_flow;
+
+    for (const tc of df.request_parse) {
+      it(`request_parse: ${tc.id}`, () => {
+        if (tc.expectedValid === false) {
+          expect(() => parseDeviceAuthorization(tc.payload, 1_000_000)).toThrow();
+          return;
+        }
+        const parsed = parseDeviceAuthorization(tc.payload, 1_000_000);
+        expect(parsed.userCode).toBe(tc.expected?.userCode);
+        expect(parsed.formattedUserCode).toBe(tc.expected?.formattedUserCode);
+        if (tc.expected?.verificationUri) expect(parsed.verificationUri).toBe(tc.expected.verificationUri);
+        if (tc.expected?.verificationUriComplete) {
+          expect(parsed.verificationUriComplete).toBe(tc.expected.verificationUriComplete);
+        }
+        expect(parsed.expiresIn).toBe(tc.expected?.expiresIn);
+        expect(parsed.expiresAt).toBe(1_000_000 + (tc.expected?.expiresIn ?? 0) * 1000);
+        expect(parsed.intervalSeconds).toBe(tc.expected?.intervalSeconds);
+      });
+    }
+
+    for (const tc of df.user_code_formatting) {
+      it(`user_code_formatting: ${tc.id}`, () => {
+        expect(formatUserCode(tc.input)).toBe(tc.expected);
+      });
+    }
+
+    for (const seq of df.poll_sequence) {
+      it(`poll_sequence: ${seq.id}`, () => {
+        // Drive the same state mapping the poller uses: pending keeps the
+        // interval, slow_down adds five seconds, success approves.
+        let interval = 5;
+        for (const step of seq.steps) {
+          const code = deviceErrorFromPayload(step.body);
+          if (step.httpStatus === 200) {
+            expect(step.expectedState).toBe('ApprovedOnPhone');
+            expect(typeof step.body['access_token']).toBe('string');
+            continue;
+          }
+          if (code === 'authorization_pending') {
+            expect(step.expectedState).toBe('Pending');
+            expect(step.delaySeconds).toBe(interval);
+          } else if (code === 'slow_down') {
+            interval += 5;
+            expect(step.expectedState).toBe('SlowDown');
+            expect(step.delaySeconds).toBe(interval);
+          } else {
+            throw new Error(`unexpected poll error ${String(code)}`);
+          }
+        }
+      });
+    }
+
+    for (const tc of df.terminal_errors) {
+      it(`terminal_error: ${tc.id} (${tc.error})`, () => {
+        expect(deviceErrorFromPayload({ error: tc.error })).toBe(tc.error);
+        expect(tc.retryable).toBe(false);
+      });
+    }
+
+    for (const tc of df.id_token_audience) {
+      it(`id_token_audience: ${tc.id}`, () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const payload = {
+          iss: 'https://identity.example.test',
+          sub: 'user-1',
+          aud: tc.aud,
+          exp: nowSec + 600,
+          iat: nowSec - 10,
+        };
+        const run = () =>
+          validateVerifiedIdTokenClaims(payload, {
+            issuer: 'https://identity.example.test',
+            audience: tc.clientId,
+            clockToleranceSeconds: 60,
+          });
+        if (tc.expectedValid) expect(run).not.toThrow();
+        else expect(run).toThrow();
+      });
+    }
+
+    it('dpop_proof_shape: ES256 proof carries typ/alg/jwk and htm/htu/iat/jti, never kid', async () => {
+      const shape = df.dpop_proof_shape;
+      const keyPair = await createDpopKeyPair();
+      const proof = await createDpopProof(keyPair, {
+        httpMethod: shape.htm,
+        httpUrl: shape.htu,
+        nowSeconds: 1_700_000_000,
+      });
+      const [headerB64, payloadB64, signatureB64] = proof.split('.');
+      expect(signatureB64).toBeTruthy();
+      const decode = (part: string): Record<string, unknown> =>
+        JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>;
+      const header = decode(headerB64 as string);
+      const payload = decode(payloadB64 as string);
+      expect(header['typ']).toBe(shape.typ);
+      expect(header['alg']).toBe(shape.alg);
+      for (const field of shape.headerFields) expect(header).toHaveProperty(field);
+      for (const field of shape.forbiddenHeaderFields) expect(header).not.toHaveProperty(field);
+      const jwk = header['jwk'] as Record<string, unknown>;
+      for (const field of shape.jwkFields) expect(jwk).toHaveProperty(field);
+      expect(jwk['crv']).toBe(shape.jwkCrv);
+      expect(jwk['kty']).toBe('EC');
+      for (const field of shape.payloadFields) expect(payload).toHaveProperty(field);
+      expect(payload['htm']).toBe(shape.htm);
+      expect(payload['htu']).toBe(shape.htu);
+      expect(payload['iat']).toBe(1_700_000_000);
+      expect(typeof payload['jti']).toBe('string');
+    });
   });
 
   describe('DNS-rebinding / resolved-IP SSRF validation', () => {

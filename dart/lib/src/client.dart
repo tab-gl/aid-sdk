@@ -4,7 +4,9 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'device.dart';
 import 'discovery.dart';
+import 'dpop.dart';
 import 'errors.dart';
 import 'http.dart';
 import 'internal/encoding.dart';
@@ -153,6 +155,21 @@ final class AidClient {
   Future<AidSession>? _refreshing;
   Future<AidUser>? _fetchingProfile;
 
+  AidDpopKeyPair? _dpopKey;
+  Object? _dpopError;
+
+  /// At most one device poll runs at a time; the epoch and completer let
+  /// [cancelDeviceAuthorization] interrupt the wait between polls.
+  bool _devicePolling = false;
+  int _deviceEpoch = 0;
+  Completer<void>? _deviceCancelCompleter;
+
+  Timer? _proactiveTimer;
+  int _proactiveGeneration = 0;
+
+  bool _lastSignOutRevoked = false;
+  bool _destroyed = false;
+
   static int _systemClock() => DateTime.now().millisecondsSinceEpoch;
 
   void clearDiscoveryCache() => _discovery.clear();
@@ -164,8 +181,9 @@ final class AidClient {
     final extra = _normalizeOptions(options);
     final returnTo = normalizeReturnTo(
         options.returnTo, config.redirectUri, config.additionalRedirectOrigins);
-    final endpoint = AidUrl.parse(requireEndpoint(
-        await _discovery.get(_issuer), 'authorization_endpoint'))!;
+    final document = await _discovery.get(_issuer);
+    final endpoint = AidUrl.parse(
+        requireEndpoint(document, 'authorization_endpoint'))!;
     final verifier = createCodeVerifier();
     final challenge = createCodeChallenge(verifier);
     final transaction = _Transaction(
@@ -180,25 +198,81 @@ final class AidClient {
     await _writes.run(() => _store(_transactionKey, transaction.toJson(),
         'Failed to persist authorization transaction'));
 
+    final params = {
+      ...extra,
+      'response_type': 'code',
+      'client_id': config.clientId,
+      'redirect_uri': config.redirectUri,
+      'scope': config.scope,
+      'state': transaction.state,
+      'nonce': transaction.nonce,
+      'code_challenge': challenge,
+      'code_challenge_method': 'S256',
+    };
+    // RFC 9126: when the provider advertises PAR, the parameters travel in a
+    // POST and the browser URL carries only the returned request reference.
+    final pushedEndpoint = document['pushed_authorization_request_endpoint'];
+    final authorizationUrl = pushedEndpoint is String &&
+            pushedEndpoint.isNotEmpty
+        ? endpoint.withQuery({
+            'client_id': config.clientId,
+            'request_uri': await _pushAuthorizationRequest(pushedEndpoint, params),
+          })
+        : endpoint.withQuery(params);
+
     _logger.info('signin.start', 'Starting authorization code flow with PKCE',
         {'issuer': _issuer});
     return AidAuthorizationRequest(
-      authorizationUrl: endpoint.withQuery({
-        ...extra,
-        'response_type': 'code',
-        'client_id': config.clientId,
-        'redirect_uri': config.redirectUri,
-        'scope': config.scope,
-        'state': transaction.state,
-        'nonce': transaction.nonce,
-        'code_challenge': challenge,
-        'code_challenge_method': 'S256',
-      }),
+      authorizationUrl: authorizationUrl,
       state: transaction.state,
       nonce: transaction.nonce,
       codeVerifier: verifier,
       codeChallenge: challenge,
     );
+  }
+
+  /// Push the authorization parameters (RFC 9126) and return the request URI.
+  ///
+  /// A PAR POST is never retried: the pushed request is single-purpose state,
+  /// and a lost response cannot be told apart from a consumed one.
+  Future<String> _pushAuthorizationRequest(
+      String parEndpoint, Map<String, String> params) async {
+    final HttpResponse response;
+    try {
+      response = await postForm(
+          _transport, parEndpoint, params, config.requestTimeoutSeconds);
+    } on Exception catch (error) {
+      throw AidTokenError('Pushed authorization request failed',
+          cause: error, retryable: true);
+    }
+    final Map<String, Object?> payload;
+    try {
+      payload = response.jsonObject();
+    } on FormatException catch (error) {
+      throw AidTokenError(
+          'Pushed authorization endpoint returned invalid JSON (HTTP ${response.status})',
+          cause: error);
+    }
+    if (!response.isSuccess) {
+      final code = switch (payload['error']) {
+        final String value => value,
+        _ => null,
+      };
+      final description = switch (payload['error_description']) {
+        final String value when value.isNotEmpty => ' - $value',
+        _ => '',
+      };
+      throw AidTokenError(
+        'Pushed authorization endpoint error: ${code ?? 'HTTP ${response.status}'}$description',
+        oauthError: code,
+      );
+    }
+    final requestUri = payload['request_uri'];
+    if (requestUri is! String || requestUri.isEmpty) {
+      throw AidTokenError(
+          'Pushed authorization response is missing "request_uri"');
+    }
+    return requestUri;
   }
 
   /// Whether a sign-in was started and its callback has not been handled.
@@ -338,7 +412,18 @@ final class AidClient {
     void entry(AidSessionState state) => listener(state);
     _stateListeners.add(entry);
     _notify([entry], _state);
-    return () => _stateListeners.remove(entry);
+    // An attached observer arms proactive refresh; with no session loaded
+    // yet, the load arms it once the stored state is known.
+    _armProactiveRefresh();
+    if (_state.session == null) {
+      unawaited(getAuthState());
+    }
+    return () {
+      _stateListeners.remove(entry);
+      if (_stateListeners.isEmpty) {
+        _cancelProactiveRefresh();
+      }
+    };
   }
 
   /// Subscribe to `login`, `logout`, `refresh` or `error`.
@@ -478,10 +563,12 @@ final class AidClient {
   /// where to send the browser: the provider's logout page, or [redirectTo].
   ///
   /// The local session is cleared even when the provider cannot be reached.
-  Future<String?> signOut({String? redirectTo}) async {
+  Future<String?> signOut({String? redirectTo, bool revoke = true}) async {
+    _lastSignOutRevoked = false;
     final session = await getSession();
     await _clearSession('local');
     await cancelPendingAuthorization();
+    _cancelDevicePoll();
     final redirect = redirectTo == null
         ? null
         : validatePostLogoutRedirect(
@@ -493,9 +580,10 @@ final class AidClient {
       return redirect;
     }
     final refreshToken = session?.tokens.refreshToken;
-    if (discovery['revocation_endpoint'] case final String endpoint
+    if (revoke &&
+        discovery['revocation_endpoint'] case final String endpoint
         when refreshToken != null) {
-      await _revoke(endpoint, refreshToken);
+      _lastSignOutRevoked = await _revoke(endpoint, refreshToken);
     }
     final logoutUrl = switch (discovery['end_session_endpoint']) {
       final String endpoint => AidUrl.parse(endpoint),
@@ -512,8 +600,411 @@ final class AidClient {
           });
   }
 
-  Future<String?> logout({String? redirectTo}) =>
-      signOut(redirectTo: redirectTo);
+  Future<String?> logout({String? redirectTo, bool revoke = true}) =>
+      signOut(redirectTo: redirectTo, revoke: revoke);
+
+  /// Whether the last sign-out actually revoked the refresh token.
+  bool get lastSignOutRevoked => _lastSignOutRevoked;
+
+  /// Start a device sign-in (RFC 8628).
+  ///
+  /// Show the person [AidDeviceAuthorization.formattedUserCode] at
+  /// [AidDeviceAuthorization.verificationUri] (or the complete URI, which
+  /// already carries the code), then wait with [pollDeviceToken].
+  Future<AidDeviceAuthorization> requestDeviceAuthorization() async {
+    _ensureOpen();
+    final discovery = await _discovery.get(_issuer);
+    final endpoint =
+        requireEndpoint(discovery, 'device_authorization_endpoint');
+    final HttpResponse response;
+    try {
+      response = await postForm(
+        _transport,
+        endpoint,
+        {'client_id': config.clientId, 'scope': config.scope},
+        config.requestTimeoutSeconds,
+      );
+    } on Exception catch (error) {
+      throw AidTokenError('Device authorization request failed',
+          cause: error, retryable: true);
+    }
+    final Map<String, Object?> payload;
+    try {
+      payload = response.jsonObject();
+    } on FormatException catch (error) {
+      throw AidTokenError(
+          'Device authorization endpoint returned invalid JSON (HTTP ${response.status})',
+          cause: error);
+    }
+    if (!response.isSuccess) {
+      final code = switch (payload['error']) {
+        final String value => value,
+        _ => null,
+      };
+      final description = switch (payload['error_description']) {
+        final String value when value.isNotEmpty => ' - $value',
+        _ => '',
+      };
+      throw AidTokenError(
+        'Device authorization endpoint error: ${code ?? 'HTTP ${response.status}'}$description',
+        oauthError: code,
+        retryable: isRetryableStatus(response.status),
+      );
+    }
+    return parseDeviceAuthorization(payload, nowMs: _nowMs());
+  }
+
+  /// Poll tokens for a device authorization until approval, denial, expiry or
+  /// [cancelDeviceAuthorization].
+  ///
+  /// `authorization_pending` keeps waiting, `slow_down` adds five seconds to
+  /// the interval (RFC 8628 section 3.5), and `access_denied` /
+  /// `expired_token` are terminal typed token errors carrying the OAuth code.
+  /// [onPoll] reports every transition. [intervalSeconds] overrides the
+  /// provider's interval, mainly for tests.
+  Future<AidSession> pollDeviceToken(
+    AidDeviceAuthorization authorization, {
+    void Function(AidDevicePollUpdate update)? onPoll,
+    num? intervalSeconds,
+  }) async {
+    _ensureOpen();
+    if (_devicePolling) {
+      throw AidAuthenticationError(
+          'Device authorization polling is already in progress');
+    }
+    var interval =
+        (intervalSeconds ?? authorization.intervalSeconds).toDouble();
+    if (!interval.isFinite || interval <= 0) {
+      throw AidConfigurationError('intervalSeconds must be positive');
+    }
+    _devicePolling = true;
+    final epoch = ++_deviceEpoch;
+    final completer = Completer<void>();
+    _deviceCancelCompleter = completer;
+    final sessionEpoch = _sessionEpoch;
+    try {
+      final discovery = await _discovery.get(_issuer);
+      final tokenUrl = requireEndpoint(discovery, 'token_endpoint');
+      while (true) {
+        _throwIfDeviceCancelled(epoch);
+        if (_nowMs() >= authorization.expiresAt) {
+          throw AidTokenError('Device authorization expired',
+              oauthError: 'expired_token');
+        }
+        final HttpResponse response;
+        try {
+          response = await postForm(
+            _transport,
+            tokenUrl,
+            {
+              'grant_type':
+                  'urn:ietf:params:oauth:grant-type:device_code',
+              'device_code': authorization.deviceCode,
+              'client_id': config.clientId,
+            },
+            config.requestTimeoutSeconds,
+            headers: _dpopHeaders('POST', tokenUrl),
+          );
+        } on Exception catch (error) {
+          throw AidTokenError('Device token polling request failed',
+              cause: error, retryable: true);
+        }
+        _throwIfDeviceCancelled(epoch);
+        final Map<String, Object?> payload;
+        try {
+          payload = response.jsonObject();
+        } on FormatException catch (error) {
+          if (!response.isSuccess) {
+            throw AidTokenError(
+                'Token endpoint error: HTTP ${response.status}',
+                retryable: isRetryableStatus(response.status));
+          }
+          throw AidTokenError(
+              'Token endpoint returned invalid JSON (HTTP ${response.status})',
+              cause: error);
+        }
+        if (!response.isSuccess) {
+          final code = deviceErrorFromPayload(payload);
+          if (code == 'authorization_pending' || code == 'slow_down') {
+            if (code == 'slow_down') {
+              interval += 5;
+            }
+            _notifyDevicePoll(
+                onPoll,
+                AidDevicePollUpdate(
+                  status: code == 'slow_down'
+                      ? AidDevicePollStatus.slowDown
+                      : AidDevicePollStatus.pending,
+                  intervalSeconds: interval,
+                  expiresAt: authorization.expiresAt,
+                ));
+            _throwIfDeviceCancelled(epoch);
+            if (_nowMs() >= authorization.expiresAt) {
+              throw AidTokenError('Device authorization expired',
+                  oauthError: 'expired_token');
+            }
+            if (await _deviceWait(
+                Duration(milliseconds: (interval * 1000).round()), epoch)) {
+              throw _deviceCancelledError();
+            }
+            continue;
+          }
+          final errorField = switch (payload['error']) {
+            final String value => value,
+            _ => null,
+          };
+          final description = switch (payload['error_description']) {
+            final String value when value.isNotEmpty => ' - $value',
+            _ => '',
+          };
+          throw AidTokenError(
+            'Token endpoint error: ${errorField ?? 'HTTP ${response.status}'}$description',
+            oauthError: errorField,
+            retryable: isRetryableStatus(response.status),
+          );
+        }
+        final tokens = normalizeTokenResponse(payload, nowMs: _nowMs());
+        final idToken = tokens.idToken;
+        if (idToken == null) {
+          throw AidTokenError('Token response is missing "id_token"');
+        }
+        final claims = await _verifyClaims(discovery, idToken,
+            nonce: null, nonceRequired: false);
+        _throwIfDeviceCancelled(epoch);
+        final session = await _writes.run(() async {
+          if (_deviceEpoch != epoch || _sessionEpoch != sessionEpoch) {
+            throw _deviceCancelledError();
+          }
+          final saved = await _write(AidSession(
+            user: userFromClaims(claims),
+            tokens: tokens,
+            authTime: _authTime(claims),
+          ));
+          // A sign-out during the write removes the session next, so it wins.
+          if (_deviceEpoch != epoch || _sessionEpoch != sessionEpoch) {
+            throw _deviceCancelledError();
+          }
+          _startNewEpoch();
+          _verifiedClaims = (idToken, claims);
+          return saved;
+        });
+        _notifyDevicePoll(
+            onPoll,
+            AidDevicePollUpdate(
+              status: AidDevicePollStatus.approvedOnPhone,
+              intervalSeconds: interval,
+              expiresAt: authorization.expiresAt,
+            ));
+        _updateState(session);
+        _emit('login', {'session': session, 'method': 'device'});
+        _logger.info(
+            'device.completed',
+            'Device authorization approved and ID token verified',
+            {'subject': session.user.sub});
+        return session;
+      }
+    } finally {
+      if (_deviceEpoch == epoch) {
+        _devicePolling = false;
+        if (identical(_deviceCancelCompleter, completer)) {
+          _deviceCancelCompleter = null;
+        }
+      }
+    }
+  }
+
+  /// Stop an in-flight device poll. Returns whether one was running.
+  bool cancelDeviceAuthorization() => _cancelDevicePoll();
+
+  bool _cancelDevicePoll() {
+    if (!_devicePolling) {
+      return false;
+    }
+    _deviceEpoch++;
+    _devicePolling = false;
+    final completer = _deviceCancelCompleter;
+    _deviceCancelCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+    return true;
+  }
+
+  static AidNetworkError _deviceCancelledError() => AidNetworkError(
+      'Device authorization polling was cancelled',
+      retryable: false);
+
+  void _throwIfDeviceCancelled(int epoch) {
+    if (epoch != _deviceEpoch) {
+      throw _deviceCancelledError();
+    }
+  }
+
+  /// Wait [delay] unless cancelled. Returns true when cancelled.
+  Future<bool> _deviceWait(Duration delay, int epoch) async {
+    final completer = _deviceCancelCompleter;
+    if (completer == null) {
+      await Future.delayed(delay);
+      return epoch != _deviceEpoch;
+    }
+    await Future.any([Future.delayed(delay), completer.future]);
+    return epoch != _deviceEpoch || completer.isCompleted;
+  }
+
+  static void _notifyDevicePoll(
+      void Function(AidDevicePollUpdate)? onPoll,
+      AidDevicePollUpdate update) {
+    if (onPoll == null) {
+      return;
+    }
+    try {
+      onPoll(update);
+    } catch (_) {
+      // An application callback must not break the authentication flow.
+    }
+  }
+
+  void _ensureOpen() {
+    if (_destroyed) {
+      throw AidAuthenticationError('AidClient has been destroyed');
+    }
+  }
+
+  /// Adopt tokens obtained elsewhere (a native browser, a backend).
+  ///
+  /// The ID token is verified against this client's issuer, audience and
+  /// keys before anything is stored, so a token minted for another client is
+  /// rejected. When [expectedUser] is given, its `sub` must match the token.
+  Future<AidSession> importSession(AidTokens tokens,
+      {AidUser? expectedUser}) async {
+    _ensureOpen();
+    if (tokens.accessToken.isEmpty) {
+      throw AidTokenError('Imported tokens do not contain an access_token');
+    }
+    final idToken = tokens.idToken;
+    if (idToken == null || idToken.isEmpty) {
+      throw AidTokenError('Imported tokens do not contain an id_token');
+    }
+    final epoch = _sessionEpoch;
+    final discovery = await _discovery.get(_issuer);
+    final claims = await _verifyClaims(discovery, idToken,
+        nonce: null, nonceRequired: false);
+    if (expectedUser != null && claims['sub'] != expectedUser.sub) {
+      throw AidTokenError(
+          'Imported ID token subject does not match the expected user');
+    }
+    final stored = tokens.expiresAt == null && tokens.expiresIn != null
+        ? AidTokens(
+            accessToken: tokens.accessToken,
+            tokenType: tokens.tokenType,
+            idToken: tokens.idToken,
+            refreshToken: tokens.refreshToken,
+            expiresIn: tokens.expiresIn,
+            expiresAt: _nowMs() + tokens.expiresIn! * 1000,
+            obtainedAt: tokens.obtainedAt ?? _nowMs(),
+            scope: tokens.scope,
+          )
+        : tokens;
+    final session = await _writes.run(() async {
+      if (_sessionEpoch != epoch) {
+        throw _sessionEnded();
+      }
+      final saved = await _write(AidSession(
+        user: userFromClaims(claims),
+        tokens: stored,
+        authTime: _authTime(claims),
+      ));
+      // A sign-out during the write removes the session next, so it wins.
+      if (_sessionEpoch != epoch) {
+        throw _sessionEnded();
+      }
+      _startNewEpoch();
+      _verifiedClaims = (idToken, claims);
+      return saved;
+    });
+    _updateState(session);
+    _emit('login', {'session': session, 'method': 'import'});
+    return session;
+  }
+
+  /// DPoP proof headers for one request, or none when DPoP is disabled.
+  ///
+  /// Keys are created lazily and kept only in memory; a creation failure is
+  /// remembered and rethrown as a token error on every use.
+  Map<String, String> _dpopHeaders(String method, String url,
+      {String? accessToken}) {
+    if (!config.dpop) {
+      return const {};
+    }
+    final error = _dpopError;
+    if (error != null) {
+      throw AidTokenError('Failed to create a DPoP proof', cause: error);
+    }
+    try {
+      final key = _dpopKey ??= createDpopKeyPair();
+      return {
+        'DPoP': key.createDpopProof(method, url,
+            accessToken: accessToken, nowMs: _nowMs()),
+      };
+    } on AidError {
+      rethrow;
+    } catch (error) {
+      _dpopError = error;
+      throw AidTokenError('Failed to create a DPoP proof', cause: error);
+    }
+  }
+
+  /// Arm the proactive refresh timer for the current session.
+  ///
+  /// Fires only while a state listener is attached, so a headless client
+  /// never keeps timers (or refresh loops) alive unobserved. The timer calls
+  /// the single-flight [refresh]; a failure is already reported through the
+  /// state, and the tick retries after a backoff instead of spinning.
+  void _armProactiveRefresh() {
+    _proactiveGeneration++;
+    _proactiveTimer?.cancel();
+    _proactiveTimer = null;
+    if (_destroyed || _stateListeners.isEmpty) {
+      return;
+    }
+    final session = _state.session;
+    if (session == null || _state.status != AidSessionStatus.authenticated) {
+      return;
+    }
+    final expiresAt = session.tokens.expiresAt;
+    if (expiresAt == null || expiresAt <= 0) {
+      return;
+    }
+    final delayMs = expiresAt - config.refreshAheadSeconds * 1000 - _nowMs();
+    final generation = _proactiveGeneration;
+    _proactiveTimer = Timer(
+      Duration(milliseconds: delayMs <= 0 ? 1000 : delayMs),
+      () => unawaited(_proactiveTick(generation)),
+    );
+  }
+
+  void _cancelProactiveRefresh() {
+    _proactiveGeneration++;
+    _proactiveTimer?.cancel();
+    _proactiveTimer = null;
+  }
+
+  Future<void> _proactiveTick(int generation) async {
+    if (generation != _proactiveGeneration || _stateListeners.isEmpty) {
+      return;
+    }
+    try {
+      await refresh();
+    } catch (_) {
+      if (generation != _proactiveGeneration || _stateListeners.isEmpty) {
+        return;
+      }
+      _proactiveTimer = Timer(
+        const Duration(seconds: 30),
+        () => unawaited(_proactiveTick(generation)),
+      );
+    }
+  }
 
   /// Send a request, attaching the access token only to an allowed origin.
   ///
@@ -530,7 +1021,8 @@ final class AidClient {
     num? timeoutSeconds,
     int maxBytes = defaultMaxResponseBytes,
   }) async {
-    Future<HttpResponse> send(String? token) => requestWithRetry(
+    Future<HttpResponse> send(String? token, String tokenType) =>
+        requestWithRetry(
           _transport,
           AidHttpRequest(
             method,
@@ -541,7 +1033,10 @@ final class AidClient {
                     for (final e in headers.entries)
                       if (e.key.toLowerCase() != 'authorization')
                         e.key: e.value,
-                    'Authorization': 'Bearer $token',
+                    ..._dpopHeaders(method.toUpperCase(), url,
+                        accessToken: token),
+                    'Authorization':
+                        '${tokenType.toLowerCase() == 'dpop' ? 'DPoP' : 'Bearer'} $token',
                   },
             body: body,
             timeout: secondsToDuration(
@@ -558,7 +1053,10 @@ final class AidClient {
     final permitted =
         target != null && target.isSecure && origins.contains(target.origin);
     final token = permitted ? await getValidAccessToken() : null;
-    final response = await send(token);
+    final tokenType = token == null
+        ? 'Bearer'
+        : (await getSession())?.tokens.tokenType ?? 'Bearer';
+    final response = await send(token, tokenType);
     if (token == null || response.status != 401 || !retryOnUnauthorized) {
       return response;
     }
@@ -572,7 +1070,12 @@ final class AidClient {
     } on AidError {
       return response;
     }
-    return refreshed == token ? response : send(refreshed);
+    if (refreshed == token) {
+      return response;
+    }
+    final refreshedType =
+        (await getSession())?.tokens.tokenType ?? tokenType;
+    return send(refreshed, refreshedType);
   }
 
   /// Check the configuration against the live provider.
@@ -608,8 +1111,12 @@ final class AidClient {
     return AidConfigReport(checks);
   }
 
-  /// Remove every listener and cached claim. The stored session is kept.
+  /// Remove every listener and cached claim, stop timers and any device
+  /// poll. The stored session is kept.
   void destroy() {
+    _destroyed = true;
+    _cancelProactiveRefresh();
+    _cancelDevicePoll();
     _stateListeners.clear();
     _eventListeners.clear();
     _verifiedClaims = null;
@@ -622,9 +1129,10 @@ final class AidClient {
   Future<AidSession> _exchangeCode(
       String code, _Transaction transaction, int epoch) async {
     final discovery = await _discovery.get(_issuer);
+    final tokenUrl = requireEndpoint(discovery, 'token_endpoint');
     final tokens = await requestTokens(
       _transport,
-      requireEndpoint(discovery, 'token_endpoint'),
+      tokenUrl,
       {
         'grant_type': 'authorization_code',
         'code': code,
@@ -635,6 +1143,7 @@ final class AidClient {
       timeoutSeconds: config.requestTimeoutSeconds,
       failureMessage: 'Token endpoint request failed',
       nowMs: _nowMs(),
+      headers: _dpopHeaders('POST', tokenUrl),
     );
     final idToken = tokens.idToken;
     if (idToken == null) {
@@ -704,9 +1213,10 @@ final class AidClient {
     final discovery = await _discovery.get(_issuer);
     assertRefreshSupported(discovery);
     final scope = session.tokens.scope;
+    final tokenUrl = requireEndpoint(discovery, 'token_endpoint');
     final tokens = await requestTokens(
       _transport,
-      requireEndpoint(discovery, 'token_endpoint'),
+      tokenUrl,
       {
         'grant_type': 'refresh_token',
         'refresh_token': refreshToken,
@@ -717,6 +1227,7 @@ final class AidClient {
       failureMessage: 'Token refresh request failed',
       previousRefreshToken: refreshToken,
       nowMs: _nowMs(),
+      headers: _dpopHeaders('POST', tokenUrl),
     );
     final idToken = tokens.idToken;
     if (idToken == null) {
@@ -789,7 +1300,9 @@ final class AidClient {
           'GET',
           endpoint,
           headers: {
-            'Authorization': 'Bearer $accessToken',
+            ..._dpopHeaders('GET', endpoint, accessToken: accessToken),
+            'Authorization':
+                '${session.tokens.tokenType.toLowerCase() == 'dpop' ? 'DPoP' : 'Bearer'} $accessToken',
             'Accept': 'application/json',
           },
           timeout: secondsToDuration(config.requestTimeoutSeconds),
@@ -900,9 +1413,12 @@ final class AidClient {
     );
   }
 
-  Future<void> _revoke(String endpoint, String refreshToken) async {
+  /// Revoke one refresh token. Returns whether the provider accepted it;
+  /// failures are logged, never thrown, because the local session is already
+  /// cleared by the time this runs.
+  Future<bool> _revoke(String endpoint, String refreshToken) async {
     try {
-      await postForm(
+      final response = await postForm(
         _transport,
         endpoint,
         {
@@ -911,10 +1427,18 @@ final class AidClient {
           'token_type_hint': 'refresh_token',
         },
         config.requestTimeoutSeconds,
+        headers: _dpopHeaders('POST', endpoint),
       );
+      if (!response.isSuccess) {
+        _logger.warn('logout.revoke_failed',
+            'Token revocation failed; local session cleared');
+        return false;
+      }
+      return true;
     } on Exception {
       _logger.warn('logout.revoke_failed',
           'Token revocation failed; local session cleared');
+      return false;
     }
   }
 
@@ -1032,6 +1556,7 @@ final class AidClient {
     }
     _state = next;
     _notify([..._stateListeners], next);
+    _armProactiveRefresh();
     return next;
   }
 

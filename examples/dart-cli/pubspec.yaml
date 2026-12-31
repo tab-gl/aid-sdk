@@ -1,0 +1,11 @@
+name: ace_id_dart_cli_example
+description: Device sign-in CLI example for the Ace ID Dart SDK.
+publish_to: none
+version: 0.0.0
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  ace_id:
+    path: ../../dart

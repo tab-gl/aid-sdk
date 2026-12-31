@@ -59,6 +59,8 @@ export const CARRIERS = [
 /** Records of past releases: they keep the number of their release. */
 export const HISTORICAL = [
   'CHANGELOG.md',
+  'dart/CHANGELOG.md',
+  'flutter/CHANGELOG.md',
   'RELEASE-CHECKLIST.md',
   'SUPPORT.md',
   'docs/BENCHMARK-REPORT.md',

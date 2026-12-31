@@ -135,6 +135,15 @@ class LocalOidcServer:
         self.api_calls = 0
         self.api_auth_headers: list[str | None] = []
         self.refresh_delay_s = 0.0
+        self.device_poll_errors: list[str] = []
+        self.device_token_type = "Bearer"
+        self.device_interval = 1
+        self.advertise_par = False
+        self.par_requests: dict[str, dict[str, str]] = {}
+        self.device_polls: dict[str, int] = {}
+        self.post_log: list[tuple[str, dict[str, str]]] = []
+        self.token_dpop_proofs: list[str | None] = []
+        self.revoked_tokens: list[str] = []
         self.userinfo_delay_s = 0.0
         self.userinfo_sub = "user-py-1"
         self.fail_refresh_invalid_grant = False
@@ -200,8 +209,18 @@ class LocalOidcServer:
                             "jwks_uri": f"{parent.issuer}/jwks",
                             "revocation_endpoint": f"{parent.issuer}/revoke",
                             "end_session_endpoint": f"{parent.issuer}/logout",
+                            "device_authorization_endpoint": f"{parent.issuer}/device/auth",
+                            **(
+                                {"pushed_authorization_request_endpoint": f"{parent.issuer}/par"}
+                                if parent.advertise_par
+                                else {}
+                            ),
                             "response_types_supported": ["code"],
-                            "grant_types_supported": ["authorization_code", "refresh_token"],
+                            "grant_types_supported": [
+                                "authorization_code",
+                                "refresh_token",
+                                "urn:ietf:params:oauth:grant-type:device_code",
+                            ],
                             "code_challenge_methods_supported": ["S256"],
                             "id_token_signing_alg_values_supported": ["RS256", "PS256", "ES256", "ES384", "EdDSA"],
                         }
@@ -242,7 +261,34 @@ class LocalOidcServer:
                 form = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
 
                 if path == "/revoke":
+                    with parent.lock:
+                        parent.revoked_tokens.append(form.get("token", ""))
+                        parent.post_log.append((path, form))
                     self._send({})
+                    return
+
+                if path == "/device/auth":
+                    with parent.lock:
+                        parent.post_log.append((path, form))
+                        parent.device_polls["device-code-1"] = 0
+                    self._send(
+                        {
+                            "device_code": "device-code-1",
+                            "user_code": "ABCD1234",
+                            "verification_uri": f"{parent.issuer}/device",
+                            "verification_uri_complete": f"{parent.issuer}/device?user_code=ABCD-1234",
+                            "expires_in": 600,
+                            "interval": parent.device_interval,
+                        }
+                    )
+                    return
+
+                if path == "/par":
+                    with parent.lock:
+                        parent.post_log.append((path, form))
+                        request_uri = f"urn:ietf:params:oauth:request_uri:fixture-{len(parent.par_requests) + 1}"
+                        parent.par_requests[request_uri] = form
+                    self._send({"request_uri": request_uri, "expires_in": 60}, 201)
                     return
 
                 if path == "/token":
@@ -252,6 +298,28 @@ class LocalOidcServer:
                         parent.token_calls += 1
                         gen = parent.token_calls
                     grant = form.get("grant_type")
+                    with parent.lock:
+                        parent.token_dpop_proofs.append(self.headers.get("DPoP"))
+                    if grant == "urn:ietf:params:oauth:grant-type:device_code":
+                        device_code = form.get("device_code", "device-code-1")
+                        with parent.lock:
+                            poll_index = parent.device_polls.get(device_code, 0)
+                            parent.device_polls[device_code] = poll_index + 1
+                        errors = parent.device_poll_errors
+                        if poll_index < len(errors):
+                            self._send({"error": errors[poll_index]}, 400)
+                            return
+                        self._send(
+                            {
+                                "access_token": f"device-access-{gen}",
+                                "refresh_token": f"device-refresh-{gen}",
+                                "id_token": parent.sign_id_token(),
+                                "token_type": parent.device_token_type,
+                                "expires_in": 3600,
+                                "scope": "openid profile email",
+                            }
+                        )
+                        return
                     if grant == "authorization_code":
                         code = form.get("code", "")
                         expected = parent.codes.get(code)

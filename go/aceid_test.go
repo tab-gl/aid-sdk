@@ -42,6 +42,13 @@ type testOIDCProvider struct {
 	refreshDelay  time.Duration
 	userinfoDelay time.Duration
 	failRefreshIG bool
+	devicePollErrors []string
+	deviceTokenType  string
+	advertisePAR     bool
+	parRequests      map[string]map[string]string
+	tokenDPoPProofs  []string
+	revokeTokens     []string
+	devicePolls      map[string]int
 }
 
 func newTestOIDCProvider(t *testing.T) *testOIDCProvider {
@@ -64,14 +71,17 @@ func newTestOIDCProvider(t *testing.T) *testOIDCProvider {
 	}
 
 	p := &testOIDCProvider{
-		clientID:     "go-client",
-		clientSecret: "go-secret",
-		rsaKey:       rsaKey,
-		ec256Key:     ec256Key,
-		ec384Key:     ec384Key,
-		edPriv:       edPriv,
-		edPub:        edPub,
-		codes:        make(map[string]struct{ challenge, nonce string }),
+		clientID:       "go-client",
+		clientSecret:   "go-secret",
+		rsaKey:         rsaKey,
+		ec256Key:       ec256Key,
+		ec384Key:       ec384Key,
+		edPriv:         edPriv,
+		edPub:          edPub,
+		codes:          make(map[string]struct{ challenge, nonce string }),
+		deviceTokenType: "Bearer",
+		parRequests:    make(map[string]map[string]string),
+		devicePolls:    make(map[string]int),
 	}
 	p.server = httptest.NewServer(http.HandlerFunc(p.serveHTTP))
 	t.Cleanup(p.server.Close)
@@ -169,7 +179,7 @@ func (p *testOIDCProvider) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
-		writeJSON(200, DiscoveryDocument{
+		doc := DiscoveryDocument{
 			Issuer:                           p.server.URL,
 			AuthorizationEndpoint:            p.server.URL + "/authorize",
 			TokenEndpoint:                    p.server.URL + "/token",
@@ -177,11 +187,16 @@ func (p *testOIDCProvider) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			JWKSURI:                          p.server.URL + "/jwks",
 			RevocationEndpoint:               p.server.URL + "/revoke",
 			EndSessionEndpoint:               p.server.URL + "/logout",
+			DeviceAuthorizationEndpoint:      p.server.URL + "/device/auth",
 			ResponseTypesSupported:           []string{"code"},
-			GrantTypesSupported:              []string{"authorization_code", "refresh_token"},
+			GrantTypesSupported:              []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"},
 			CodeChallengeMethodsSupported:    []string{"S256"},
 			IDTokenSigningAlgValuesSupported: []string{"RS256", "PS256", "ES256", "ES384", "EdDSA"},
-		})
+		}
+		if p.advertisePAR {
+			doc.PushedAuthorizationRequestEndpoint = p.server.URL + "/par"
+		}
+		writeJSON(200, doc)
 	case "/jwks":
 		writeJSON(200, map[string]any{
 			"keys": []map[string]string{
@@ -206,7 +221,36 @@ func (p *testOIDCProvider) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		gen := p.tokenCalls
 		p.mu.Unlock()
 
+		p.mu.Lock()
+		p.tokenDPoPProofs = append(p.tokenDPoPProofs, r.Header.Get("DPoP"))
+		p.mu.Unlock()
+
 		switch r.Form.Get("grant_type") {
+		case "urn:ietf:params:oauth:grant-type:device_code":
+			deviceCode := r.Form.Get("device_code")
+			p.mu.Lock()
+			idx := p.devicePolls[deviceCode]
+			p.devicePolls[deviceCode] = idx + 1
+			errs := p.devicePollErrors
+			tokenType := p.deviceTokenType
+			p.mu.Unlock()
+			if idx < len(errs) {
+				writeJSON(400, map[string]string{"error": errs[idx]})
+				return
+			}
+			idTok, err := p.signJWT("RS256", "rsa-1", p.defaultClaims(nil))
+			if err != nil {
+				writeJSON(500, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(200, map[string]any{
+				"access_token":  "device-access-" + strconv.Itoa(gen),
+				"refresh_token": "device-refresh-" + strconv.Itoa(gen),
+				"id_token":      idTok,
+				"token_type":    tokenType,
+				"expires_in":    3600,
+				"scope":         "openid profile email",
+			})
 		case "authorization_code":
 			code := r.Form.Get("code")
 			p.mu.Lock()
@@ -282,7 +326,35 @@ func (p *testOIDCProvider) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(200, map[string]bool{"ok": true})
+	case "/device/auth":
+		_ = r.ParseForm()
+		p.mu.Lock()
+		p.devicePolls["device-code-1"] = 0
+		p.mu.Unlock()
+		writeJSON(200, map[string]any{
+			"device_code":               "device-code-1",
+			"user_code":                 "ABCD1234",
+			"verification_uri":          p.server.URL + "/device",
+			"verification_uri_complete": p.server.URL + "/device?user_code=ABCD-1234",
+			"expires_in":                600,
+			"interval":                  1,
+		})
+	case "/par":
+		_ = r.ParseForm()
+		form := map[string]string{}
+		for k := range r.Form {
+			form[k] = r.Form.Get(k)
+		}
+		p.mu.Lock()
+		uri := "urn:ietf:params:oauth:request_uri:fixture"
+		p.parRequests[uri] = form
+		p.mu.Unlock()
+		writeJSON(201, map[string]any{"request_uri": uri, "expires_in": 60})
 	case "/revoke":
+		_ = r.ParseForm()
+		p.mu.Lock()
+		p.revokeTokens = append(p.revokeTokens, r.Form.Get("token"))
+		p.mu.Unlock()
 		writeJSON(200, map[string]any{})
 	default:
 		writeJSON(404, map[string]string{"error": "not_found"})

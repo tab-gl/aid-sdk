@@ -75,6 +75,32 @@ export type {
   AIDEventName,
 } from './core/events.js';
 
+// Device Authorization Grant (RFC 8628)
+export {
+  DEVICE_FLOW_ERROR_CODES,
+  deviceErrorFromPayload,
+  formatUserCode,
+  parseDeviceAuthorization,
+} from './core/device.js';
+export type {
+  AidDeviceAuthorization,
+  DeviceAuthorizationOptions,
+  DeviceFlowErrorCode,
+  DevicePollStatus,
+  DevicePollUpdate,
+  PollDeviceTokenOptions,
+} from './core/device.js';
+
+// DPoP (RFC 9449)
+export {
+  createDpopKeyPair,
+  createDpopProof,
+  DPOP_PROOF_TTL_SECONDS,
+  isDpopBoundToken,
+  jwkThumbprint,
+} from './core/dpop.js';
+export type { DpopKeyPair, DpopProofOptions } from './core/dpop.js';
+
 // Configuration diagnostics
 export { validateAIDConfig, summarizeAIDChecks } from './core/config.js';
 export type { AIDConfigCheck, AIDConfigReport, AIDCheckStatus } from './core/config.js';

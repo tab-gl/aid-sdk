@@ -141,21 +141,26 @@ function extractRustSymbols() {
   }
 
   const clientSrc = read('rust/src/client.rs');
-  const extractImplMethods = (structName) => {
+  const extractImplMethods = (structNames) => {
     const methods = new Set();
-    const startMatch = clientSrc.match(new RegExp(`^impl\\s+${structName}\\s*\\{`, 'm'));
-    if (!startMatch || startMatch.index === undefined) return methods;
-    const rest = clientSrc.slice(startMatch.index + startMatch[0].length);
-    const nextBlock = rest.search(/\n(?:impl\s+|pub\s+struct\s+|struct\s+)/);
-    const body = nextBlock === -1 ? rest : rest.slice(0, nextBlock);
-    for (const m of body.matchAll(/pub\s+(?:async\s+)?fn\s+([a-z][a-z0-9_]*)\s*\(/g)) {
-      methods.add(m[1]);
+    const names = Array.isArray(structNames) ? structNames : [structNames];
+    const implPattern = new RegExp(`^impl\\s+(?:${names.join('|')})\\s*\\{`, 'gm');
+    for (const startMatch of clientSrc.matchAll(implPattern)) {
+      if (startMatch.index === undefined) continue;
+      const rest = clientSrc.slice(startMatch.index + startMatch[0].length);
+      const nextBlock = rest.search(/\n(?:impl\s+|pub\s+struct\s+|struct\s+)/);
+      const body = nextBlock === -1 ? rest : rest.slice(0, nextBlock);
+      for (const m of body.matchAll(/pub\s+(?:async\s+)?fn\s+([a-z][a-z0-9_]*)\s*\(/g)) {
+        methods.add(m[1]);
+      }
     }
     return methods;
   };
   return {
     exported,
-    clientMethods: extractImplMethods('AidClient'),
+    // AidClient is a cloneable Arc wrapper delegating to AidClientInner via
+    // Deref; behavior methods live on the inner impl.
+    clientMethods: extractImplMethods(['AidClient', 'AidClientInner']),
     serverMethods: extractImplMethods('AidServerClient'),
   };
 }
@@ -314,6 +319,13 @@ const vectorCounts = {
   refreshPolicy: vectors.session_refresh_policy.length,
   retryAfter: vectors.retry_after_parsing.cases.length,
   dnsRebinding: vectors.dns_rebinding_validation.length,
+  deviceFlow:
+    (vectors.device_flow?.request_parse?.length ?? 0) +
+    (vectors.device_flow?.user_code_formatting?.length ?? 0) +
+    (vectors.device_flow?.poll_sequence?.length ?? 0) +
+    (vectors.device_flow?.terminal_errors?.length ?? 0) +
+    (vectors.device_flow?.id_token_audience?.length ?? 0) +
+    (vectors.device_flow ? 1 : 0),
 };
 const totalVectors = Object.values(vectorCounts).reduce((a, b) => a + b, 0);
 
@@ -527,6 +539,7 @@ const lines = [
   `| Secret-Safe Redaction | ${vectorCounts.redaction} | Sensitive keys, standalone & embedded JWTs, Bearer headers, and URL query/fragment scrubbing |`,
   `| Session Refresh Policy | ${vectorCounts.refreshPolicy} | Known-expiry leeway + unknown-expiry refresh interval gating |`,
   `| \`Retry-After\` Differential Parsing | ${vectorCounts.retryAfter} | Identical delta-seconds & RFC 7231 IMF-fixdate parsing; rejects negative, NaN, Infinity, whitespace, malformed |`,
+  `| Device Authorization Grant (RFC 8628) | ${vectorCounts.deviceFlow} | Device response parse, grouped user code, pending → slow_down → approved polling, denied/expired terminal errors, ID-token audience check, DPoP proof shape |`,
   `| DNS-Rebinding / Resolved-IP SSRF | ${vectorCounts.dnsRebinding} | Rejects resolved metadata, RFC 1918, loopback-on-non-loopback, IPv4-mapped IPv6, NAT64, link-local, and dual-record private IPs |`,
   '',
   '## 3. Verified Capability Matrix (Symbol-Backed)',

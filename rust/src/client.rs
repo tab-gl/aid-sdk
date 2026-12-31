@@ -4,13 +4,19 @@ use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use url::Url;
 
+use crate::device::{device_error_from_payload, parse_device_authorization};
 use crate::discovery::{DiscoveryCache, DEFAULT_DISCOVERY_CACHE_TTL};
+use crate::dpop::{
+    authorization_scheme, create_dpop_key_pair, is_dpop_bound_token, DpopKeyPair,
+};
 use crate::errors::{AidError, AidErrorCode, AidResult};
 use crate::http::{
     default_http_client, is_retryable_status, request_with_retry, HttpResponse, RetryPolicy,
@@ -33,7 +39,8 @@ use crate::storage::MemoryStorage;
 use crate::types::{
     AidAuthorizationOptions, AidAuthorizationRequest, AidCallbackResult, AidConfig, AidConfigCheck,
     AidConfigReport, AidEvent, AidServerConfig, AidSession, AidSessionInfo, AidSessionState,
-    AidSessionStatus, AidStorage, AidTokens, AidUser, DiscoveryDocument,
+    AidSessionStatus, AidSignOutOptions, AidStorage, AidTokens, AidUser, DeviceAuthorization,
+    DevicePollOptions, DevicePollStatus, DevicePollUpdate, DiscoveryDocument,
 };
 
 const RESERVED_CLAIMS: &[&str] = &[
@@ -315,6 +322,13 @@ pub fn validate_aid_config(cfg: &AidConfig) -> AidConfigReport {
             message: "transaction_ttl must be greater than zero.".to_string(),
         });
     }
+    if cfg.refresh_ahead_seconds < 0 {
+        checks.push(AidConfigCheck {
+            name: "refresh-ahead-seconds".to_string(),
+            status: "fail",
+            message: "refresh_ahead_seconds must be non-negative.".to_string(),
+        });
+    }
     if cfg.leeway_seconds < 0 {
         checks.push(AidConfigCheck {
             name: "leeway-seconds".to_string(),
@@ -393,10 +407,20 @@ struct ClientMutableState {
     verified_claims: Option<(String, Map<String, Value>)>,
     in_flight_refresh: Option<watch::Receiver<Option<AidResult<AidSession>>>>,
     in_flight_profile: Option<watch::Receiver<Option<AidResult<AidUser>>>>,
+    dpop_key: Option<DpopKeyPair>,
+    dpop_key_error: Option<AidError>,
+    proactive_task: Option<JoinHandle<()>>,
+    proactive_generation: u64,
+    device_polling: bool,
+    device_epoch: u64,
+    device_cancel: Option<watch::Sender<bool>>,
+    last_sign_out_revoked: bool,
+    closed: bool,
 }
 
-/// Async public OIDC Authorization Code + PKCE (`S256`) client.
-pub struct AidClient {
+/// Shared state behind [`AidClient`]. Behavior methods live here and are
+/// reached through `Deref`; the fields stay private.
+pub struct AidClientInner {
     raw_config: AidConfig,
     issuer: String,
     client_id: String,
@@ -414,11 +438,33 @@ pub struct AidClient {
     additional_origins: Vec<String>,
     allowed_algs: Vec<String>,
     unknown_expiry_interval: Duration,
+    refresh_ahead_seconds: i64,
+    dpop_enabled: bool,
     http_client: Client,
     logger: SdkLogger,
     discovery: DiscoveryCache,
     jwks: JwksCache,
     inner: Mutex<ClientMutableState>,
+    self_weak: std::sync::OnceLock<Weak<AidClientInner>>,
+}
+
+/// Async public OIDC Authorization Code + PKCE (`S256`) client.
+///
+/// The client is cheap to clone: every clone shares the same session,
+/// single-flight refresh, device poll, and proactive-refresh timer. The
+/// proactive timer holds only a weak reference, so dropping the last clone
+/// still releases the client.
+#[derive(Clone)]
+pub struct AidClient {
+    shared: Arc<AidClientInner>,
+}
+
+impl Deref for AidClient {
+    type Target = AidClientInner;
+
+    fn deref(&self) -> &Self::Target {
+        &self.shared
+    }
 }
 
 impl AidClient {
@@ -462,7 +508,7 @@ impl AidClient {
         let jwks = JwksCache::new(config.request_timeout, http_client.clone());
         let logger = SdkLogger::new(config.debug, config.logger.clone());
 
-        let client = Self {
+        let client = AidClientInner {
             session_key: format!("{}:session", config.storage_key_prefix),
             transaction_key: format!("{}:transaction", config.storage_key_prefix),
             issuer,
@@ -479,6 +525,8 @@ impl AidClient {
             additional_origins: config.additional_redirect_origins.clone(),
             allowed_algs,
             unknown_expiry_interval: config.unknown_expiry_refresh_interval,
+            refresh_ahead_seconds: config.refresh_ahead_seconds,
+            dpop_enabled: config.dpop,
             http_client,
             logger,
             discovery,
@@ -497,13 +545,28 @@ impl AidClient {
                 verified_claims: None,
                 in_flight_refresh: None,
                 in_flight_profile: None,
+                dpop_key: None,
+                dpop_key_error: None,
+                proactive_task: None,
+                proactive_generation: 0,
+                device_polling: false,
+                device_epoch: 0,
+                device_cancel: None,
+                last_sign_out_revoked: false,
+                closed: false,
             }),
+            self_weak: std::sync::OnceLock::new(),
         };
 
         let initial = client.get_session();
         client.update_state_from_session(initial.as_ref());
-        Ok(client)
+        let shared = Arc::new(client);
+        let _ = shared.self_weak.set(Arc::downgrade(&shared));
+        Ok(Self { shared })
     }
+}
+
+impl AidClientInner {
 
     pub async fn clear_discovery_cache(&self) {
         self.discovery.clear().await;
@@ -536,19 +599,45 @@ impl AidClient {
             .map_err(|e| AidError::storage("Failed to serialize transaction").with_detail(e))?;
         self.storage.set(&self.transaction_key, &tx_json)?;
 
+        let mut params: Vec<(String, String)> = vec![
+            ("response_type".to_string(), "code".to_string()),
+            ("client_id".to_string(), self.client_id.clone()),
+            ("redirect_uri".to_string(), self.redirect_uri.clone()),
+            ("scope".to_string(), self.scope.clone()),
+            ("state".to_string(), state.clone()),
+            ("nonce".to_string(), nonce.clone()),
+            ("code_challenge".to_string(), code_challenge.clone()),
+            ("code_challenge_method".to_string(), "S256".to_string()),
+        ];
+        for (k, v) in &extra_params {
+            params.push((k.clone(), v.clone()));
+        }
+
         let mut auth_url = Url::parse(&doc.authorization_endpoint)
             .map_err(|e| AidError::discovery("Invalid authorization_endpoint").with_detail(e))?;
+        // Pushed Authorization Requests (RFC 9126): when discovery
+        // advertises a PAR endpoint the parameters are posted there and the
+        // browser URL carries only client_id + request_uri, so nothing
+        // sensitive rides in the redirect. Otherwise the legacy query URL
+        // is used unchanged.
+        if let Some(par_endpoint) = doc
+            .pushed_authorization_request_endpoint
+            .as_deref()
+            .filter(|endpoint| !endpoint.is_empty())
         {
+            let request_uri = push_authorization_request(
+                &self.http_client,
+                par_endpoint,
+                &params,
+                self.request_timeout,
+            )
+            .await?;
             let mut qp = auth_url.query_pairs_mut();
-            qp.append_pair("response_type", "code");
             qp.append_pair("client_id", &self.client_id);
-            qp.append_pair("redirect_uri", &self.redirect_uri);
-            qp.append_pair("scope", &self.scope);
-            qp.append_pair("state", &state);
-            qp.append_pair("nonce", &nonce);
-            qp.append_pair("code_challenge", &code_challenge);
-            qp.append_pair("code_challenge_method", "S256");
-            for (k, v) in &extra_params {
+            qp.append_pair("request_uri", &request_uri);
+        } else {
+            let mut qp = auth_url.query_pairs_mut();
+            for (k, v) in &params {
                 qp.append_pair(k, v);
             }
         }
@@ -652,6 +741,8 @@ impl AidClient {
         let epoch = self.inner.lock().map(|g| g.session_epoch).unwrap_or(0);
         let outcome: AidResult<AidCallbackResult> = async {
             let doc = self.discovery.get(&self.issuer, false).await?;
+            let exchange_headers =
+                self.dpop_headers(Method::POST.as_str(), &doc.token_endpoint, "")?;
             let tokens = post_token_form(
                 &self.http_client,
                 &doc.token_endpoint,
@@ -662,7 +753,7 @@ impl AidClient {
                     ("client_id", &self.client_id),
                     ("code_verifier", &tx.code_verifier),
                 ],
-                &[],
+                &exchange_headers,
                 self.request_timeout,
                 None,
             )
@@ -828,6 +919,7 @@ impl AidClient {
             0
         };
         cb(self.get_auth_state());
+        self.schedule_proactive_refresh();
         id
     }
 
@@ -835,6 +927,7 @@ impl AidClient {
         if let Ok(mut guard) = self.inner.lock() {
             guard.state_listeners.remove(&id);
         }
+        self.schedule_proactive_refresh();
     }
 
     /// Subscribe to lifecycle events; returns a listener ID for `unsubscribe_event`.
@@ -1004,11 +1097,13 @@ impl AidClient {
             form.push(("scope", sc));
         }
 
+        let refresh_headers =
+            self.dpop_headers(Method::POST.as_str(), &doc.token_endpoint, "")?;
         let mut tokens = match post_token_form(
             &self.http_client,
             &doc.token_endpoint,
             &form,
-            &[],
+            &refresh_headers,
             self.request_timeout,
             Some(&prev_rt),
         )
@@ -1232,10 +1327,8 @@ impl AidClient {
             .await?
             .ok_or_else(|| AidError::authentication("No usable access token for UserInfo"))?;
 
-        let headers = vec![
-            ("Authorization".to_string(), format!("Bearer {token}")),
-            ("Accept".to_string(), "application/json".to_string()),
-        ];
+        let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
+        headers.extend(self.authorization_headers(Method::GET.as_str(), ep, &token)?);
         let resp = request_with_retry(
             &self.http_client,
             Method::GET,
@@ -1300,6 +1393,465 @@ impl AidClient {
         Ok(user)
     }
 
+    /// Start a device authorization (RFC 8628 §3.1) and return the code the
+    /// person must enter (`formatted_user_code`) plus the verification URI
+    /// they enter it at. The device code inside the result is a secret and
+    /// must never be logged.
+    pub async fn request_device_authorization(&self) -> AidResult<DeviceAuthorization> {
+        self.require_open()?;
+        let doc = self.discovery.get(&self.issuer, false).await?;
+        let endpoint = doc
+            .device_authorization_endpoint
+            .as_deref()
+            .filter(|endpoint| !endpoint.is_empty())
+            .ok_or_else(|| {
+                AidError::discovery(
+                    "Discovery document is missing \"device_authorization_endpoint\"",
+                )
+            })?;
+
+        let form = encode_form(&[
+            ("client_id", self.client_id.as_str()),
+            ("scope", self.scope.as_str()),
+        ]);
+        let mut headers = vec![
+            (
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("Accept".to_string(), "application/json".to_string()),
+        ];
+        headers.extend(self.dpop_headers(Method::POST.as_str(), endpoint, "")?);
+
+        let resp = request_with_retry(
+            &self.http_client,
+            Method::POST,
+            endpoint,
+            &headers,
+            Some(form.as_bytes()),
+            self.request_timeout,
+            MAX_TOKEN_RESPONSE_BYTES,
+            RetryPolicy::default(), // Never retry token-endpoint POSTs.
+        )
+        .await
+        .map_err(|e| AidError::token("Device authorization request failed").with_detail(e))?;
+
+        let payload: Map<String, Value> = serde_json::from_slice(&resp.body).map_err(|e| {
+            AidError::token("Device authorization response was not valid JSON").with_detail(e)
+        })?;
+        if !(200..300).contains(&resp.status) {
+            let oauth_err = payload
+                .get("error")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            let mut msg = "Device authorization error".to_string();
+            if let Some(code) = oauth_err.as_deref() {
+                msg.push_str(&format!(": {code}"));
+            }
+            if let Some(desc) = payload
+                .get("error_description")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                msg.push_str(&format!(" — {desc}"));
+            }
+            let mut err = AidError::token(msg);
+            if let Some(code) = oauth_err {
+                err = err.with_oauth_error(code);
+            }
+            return Err(err);
+        }
+        parse_device_authorization(&payload, now_ms())
+    }
+
+    /// Poll the token endpoint with the device grant until the person
+    /// approves (session saved via the normal path, login method
+    /// `"device"`), denies, the code expires, [`Self::cancel_device_authorization`]
+    /// is called, or the client is closed. `authorization_pending` keeps
+    /// polling; `slow_down` adds five seconds and reports
+    /// [`DevicePollStatus::SlowDown`]. A poll already in flight is not
+    /// duplicated: concurrent callers get an authentication error.
+    pub async fn poll_device_token(
+        &self,
+        authorization: &DeviceAuthorization,
+        options: Option<&DevicePollOptions>,
+    ) -> AidResult<AidSession> {
+        self.require_open()?;
+        if authorization.device_code.is_empty() {
+            return Err(AidError::configuration(
+                "Device authorization is missing its device code",
+            ));
+        }
+
+        let (epoch, mut cancel_rx) = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| AidError::session("Client lock poisoned"))?;
+            if guard.closed {
+                return Err(AidError::configuration("Client has been closed"));
+            }
+            if guard.device_polling {
+                return Err(AidError::authentication(
+                    "A device authorization poll is already in progress",
+                ));
+            }
+            guard.device_polling = true;
+            guard.device_epoch += 1;
+            let epoch = guard.device_epoch;
+            let (tx, rx) = watch::channel(false);
+            guard.device_cancel = Some(tx);
+            (epoch, rx)
+        };
+
+        let result = self
+            .poll_device_token_inner(authorization, options, &mut cancel_rx, epoch)
+            .await;
+
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.device_epoch == epoch {
+                guard.device_polling = false;
+                guard.device_cancel = None;
+                guard.device_epoch += 1;
+            }
+        }
+        result
+    }
+
+    async fn poll_device_token_inner(
+        &self,
+        authorization: &DeviceAuthorization,
+        options: Option<&DevicePollOptions>,
+        cancel_rx: &mut watch::Receiver<bool>,
+        epoch: u64,
+    ) -> AidResult<AidSession> {
+        let cancelled_error = || AidError::network("Device poll cancelled");
+        let mut interval_seconds = options
+            .and_then(|o| o.interval_seconds)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(authorization.interval_seconds);
+        if !interval_seconds.is_finite() || interval_seconds <= 0.0 {
+            interval_seconds = 5.0;
+        }
+        let expires_at = authorization.expires_at;
+        let on_poll = options.and_then(|o| o.on_poll.clone());
+        let emit = |status: DevicePollStatus, interval: f64| {
+            if let Some(cb) = on_poll.as_ref() {
+                let update = DevicePollUpdate {
+                    status,
+                    interval_seconds: interval,
+                    expires_at,
+                };
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(update)));
+            }
+        };
+        let is_current = |client: &AidClientInner| {
+            client
+                .inner
+                .lock()
+                .map(|g| g.device_epoch == epoch && g.device_polling && !g.closed)
+                .unwrap_or(false)
+        };
+
+        let doc = tokio::select! {
+            biased;
+            _ = cancel_rx.wait_for(|cancelled| *cancelled) => return Err(cancelled_error()),
+            result = self.discovery.get(&self.issuer, false) => result?,
+        };
+        let token_endpoint = doc.token_endpoint.clone();
+
+        loop {
+            if *cancel_rx.borrow() || !is_current(self) {
+                return Err(cancelled_error());
+            }
+            if expires_at > 0 && now_ms() >= expires_at {
+                return Err(
+                    AidError::token("Device code expired before approval")
+                        .with_oauth_error("expired_token"),
+                );
+            }
+            emit(DevicePollStatus::Pending, interval_seconds);
+
+            let form = encode_form(&[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("device_code", authorization.device_code.as_str()),
+                ("client_id", self.client_id.as_str()),
+            ]);
+            let mut headers = vec![
+                (
+                    "Content-Type".to_string(),
+                    "application/x-www-form-urlencoded".to_string(),
+                ),
+                ("Accept".to_string(), "application/json".to_string()),
+            ];
+            headers.extend(self.dpop_headers(
+                Method::POST.as_str(),
+                &token_endpoint,
+                "",
+            )?);
+
+            let resp = tokio::select! {
+                biased;
+                _ = cancel_rx.wait_for(|cancelled| *cancelled) => return Err(cancelled_error()),
+                result = request_with_retry(
+                    &self.http_client,
+                    Method::POST,
+                    &token_endpoint,
+                    &headers,
+                    Some(form.as_bytes()),
+                    self.request_timeout,
+                    MAX_TOKEN_RESPONSE_BYTES,
+                    RetryPolicy::default(),
+                ) => result.map_err(|e| AidError::token("Device token poll failed").with_detail(e))?,
+            };
+
+            let payload: Map<String, Value> = serde_json::from_slice(&resp.body).map_err(|e| {
+                AidError::token("Device token response was not valid JSON").with_detail(e)
+            })?;
+
+            if (200..300).contains(&resp.status) {
+                let tokens = normalize_token_response(&payload, None, now_ms())?;
+                let id_token = tokens
+                    .id_token
+                    .as_deref()
+                    .ok_or_else(|| AidError::token("Token response is missing \"id_token\""))?;
+                let jwks_uri = doc.jwks_uri.as_deref().ok_or_else(|| {
+                    AidError::discovery("Discovery document is missing \"jwks_uri\"")
+                })?;
+                let algs = resolve_signing_algorithms(
+                    &doc.id_token_signing_alg_values_supported,
+                    Some(&self.allowed_algs),
+                )?;
+                let claims = verify_id_token(
+                    &VerifyIdTokenOptions {
+                        id_token,
+                        jwks_uri,
+                        issuer: &doc.issuer,
+                        audience: &self.client_id,
+                        nonce: None,
+                        nonce_required: false,
+                        clock_tolerance_seconds: self.clock_skew_seconds,
+                        max_age_seconds: None,
+                        algorithms: &algs,
+                    },
+                    &self.jwks,
+                )
+                .await?;
+                let user = user_from_claims(&claims)?;
+                let auth_time = claims
+                    .get("auth_time")
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+                    .map(|v| v as i64);
+
+                if *cancel_rx.borrow() || !is_current(self) {
+                    return Err(AidError::authentication(
+                        "Device poll was cancelled before approval completed",
+                    ));
+                }
+                emit(DevicePollStatus::ApprovedOnPhone, interval_seconds);
+                // An observer may have cancelled synchronously during the
+                // approval emission; a cancelled poll never saves a session.
+                if *cancel_rx.borrow() || !is_current(self) {
+                    return Err(AidError::authentication(
+                        "Device poll was cancelled before approval completed",
+                    ));
+                }
+
+                if let Ok(mut guard) = self.inner.lock() {
+                    guard.verified_claims = Some((id_token.to_string(), claims));
+                }
+                let session = AidSession {
+                    user,
+                    tokens,
+                    nonce: None,
+                    auth_time,
+                    issuer: Some(self.issuer.clone()),
+                    client_id: Some(self.client_id.clone()),
+                };
+                self.save_session_with_force(&session, true)?;
+                self.emit_event(AidEvent::Login {
+                    session: session.clone(),
+                    method: "device",
+                });
+                self.logger.info(
+                    "device.approved",
+                    "Device authorization approved; session established",
+                    Some(json!({ "subject": session.user.sub })),
+                );
+                return Ok(session);
+            }
+
+            let Some(code) = device_error_from_payload(&payload) else {
+                let oauth_err = payload
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                let mut msg = format!("Device token error (HTTP {})", resp.status);
+                if let Some(code) = oauth_err.as_deref() {
+                    msg.push_str(&format!(": {code}"));
+                }
+                if let Some(desc) = payload
+                    .get("error_description")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    msg.push_str(&format!(" — {desc}"));
+                }
+                let mut err = AidError::token(msg);
+                if let Some(code) = oauth_err {
+                    err = err.with_oauth_error(code);
+                }
+                return Err(err);
+            };
+
+            match code {
+                "authorization_pending" => {
+                    // Approved on another device (e.g. the signed-in Ace ID
+                    // app with a number match) is indistinguishable on the
+                    // wire; the observer already received Pending.
+                }
+                "slow_down" => {
+                    interval_seconds += 5.0;
+                    emit(DevicePollStatus::SlowDown, interval_seconds);
+                }
+                "access_denied" => {
+                    return Err(AidError::token(
+                        "The person denied the device authorization",
+                    )
+                    .with_oauth_error(code));
+                }
+                "expired_token" => {
+                    return Err(
+                        AidError::token("The device code expired before approval")
+                            .with_oauth_error(code),
+                    );
+                }
+                _ => unreachable!("device_error_from_payload only returns known codes"),
+            }
+
+            tokio::select! {
+                biased;
+                _ = cancel_rx.wait_for(|cancelled| *cancelled) => return Err(cancelled_error()),
+                _ = tokio::time::sleep(Duration::from_secs_f64(interval_seconds)) => {}
+            }
+        }
+    }
+
+    /// Cancel an in-flight device poll, reporting whether one was active.
+    /// Cancellation also drops a just-arrived approval: a cancelled poll
+    /// never creates a session.
+    pub fn cancel_device_authorization(&self) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        if !guard.device_polling {
+            return false;
+        }
+        guard.device_polling = false;
+        guard.device_epoch += 1;
+        if let Some(tx) = guard.device_cancel.as_ref() {
+            let _ = tx.send(true);
+        }
+        true
+    }
+
+    /// Adopt externally obtained tokens after verifying the ID token
+    /// (issuer, audience, expiry). When `user` is supplied, its subject
+    /// must match the verified ID token. The login is reported with
+    /// method `"import"`.
+    pub async fn import_session(
+        &self,
+        mut tokens: AidTokens,
+        user: Option<&AidUser>,
+    ) -> AidResult<AidSession> {
+        let id_token = tokens.id_token.as_deref().ok_or_else(|| {
+            AidError::configuration("Import requires both an access token and an ID token")
+        })?;
+        if tokens.access_token.is_empty() {
+            return Err(AidError::configuration(
+                "Import requires both an access token and an ID token",
+            ));
+        }
+
+        let doc = self.discovery.get(&self.issuer, false).await?;
+        let jwks_uri = doc.jwks_uri.as_deref().ok_or_else(|| {
+            AidError::discovery("Discovery document is missing \"jwks_uri\"")
+        })?;
+        let algs = resolve_signing_algorithms(
+            &doc.id_token_signing_alg_values_supported,
+            Some(&self.allowed_algs),
+        )?;
+        let claims = verify_id_token(
+            &VerifyIdTokenOptions {
+                id_token,
+                jwks_uri,
+                issuer: &doc.issuer,
+                audience: &self.client_id,
+                nonce: None,
+                nonce_required: false,
+                clock_tolerance_seconds: self.clock_skew_seconds,
+                max_age_seconds: None,
+                algorithms: &algs,
+            },
+            &self.jwks,
+        )
+        .await?;
+        let verified_user = user_from_claims(&claims)?;
+        if let Some(expected) = user {
+            if !expected.sub.is_empty() && expected.sub != verified_user.sub {
+                return Err(AidError::token(
+                    "Imported user subject does not match the ID token",
+                ));
+            }
+        }
+
+        if tokens.token_type.trim().is_empty() {
+            tokens.token_type = "Bearer".to_string();
+        }
+        if tokens.obtained_at <= 0 {
+            tokens.obtained_at = now_ms();
+        }
+        if tokens.expires_at.is_none() {
+            if let Some(expires_in) = tokens
+                .expires_in
+                .filter(|v| v.is_finite() && *v >= 0.0)
+            {
+                tokens.expires_at =
+                    Some(tokens.obtained_at + (expires_in * 1000.0) as i64);
+            } else if let Some(exp) = claims
+                .get("exp")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+            {
+                tokens.expires_at = Some((exp * 1000.0) as i64);
+            }
+        }
+        let auth_time = claims
+            .get("auth_time")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+            .map(|v| v as i64);
+
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.verified_claims = Some((id_token.to_string(), claims));
+        }
+        let session = AidSession {
+            user: verified_user,
+            tokens,
+            nonce: None,
+            auth_time,
+            issuer: Some(self.issuer.clone()),
+            client_id: Some(self.client_id.clone()),
+        };
+        self.save_session_with_force(&session, true)?;
+        self.emit_event(AidEvent::Login {
+            session: session.clone(),
+            method: "import",
+        });
+        Ok(session)
+    }
+
     /// Execute an HTTP request attaching Bearer token ONLY to allowlisted origins, retrying once on 401.
     pub async fn authorized_request(
         &self,
@@ -1360,7 +1912,7 @@ impl AidClient {
         };
 
         let mut first_headers = headers.to_vec();
-        first_headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+        first_headers.extend(self.authorization_headers(method.as_str(), url, &token)?);
         let first = request_with_retry(
             &self.http_client,
             method.clone(),
@@ -1385,10 +1937,11 @@ impl AidClient {
         }
 
         let mut retry_headers = headers.to_vec();
-        retry_headers.push((
-            "Authorization".to_string(),
-            format!("Bearer {}", refreshed.tokens.access_token),
-        ));
+        retry_headers.extend(self.authorization_headers(
+            method.as_str(),
+            url,
+            &refreshed.tokens.access_token,
+        )?);
         request_with_retry(
             &self.http_client,
             method,
@@ -1404,6 +1957,22 @@ impl AidClient {
 
     /// Clear local session, best-effort revoke refresh token, and return end-session URL if advertised.
     pub async fn sign_out(&self, redirect_to: Option<&str>) -> AidResult<Option<String>> {
+        self.sign_out_with_options(&AidSignOutOptions {
+            redirect_to,
+            revoke: true,
+        })
+        .await
+    }
+
+    /// Sign out with options. Any in-flight device poll is cancelled first;
+    /// local sign-out proceeds even when revocation was skipped or failed.
+    /// The outcome is reported by `last_sign_out_revoked`.
+    pub async fn sign_out_with_options(
+        &self,
+        options: &AidSignOutOptions<'_>,
+    ) -> AidResult<Option<String>> {
+        let redirect_to = options.redirect_to;
+        self.cancel_device_authorization();
         let session = self.get_session();
         self.clear_session("local");
         let _ = self.storage.remove(&self.transaction_key);
@@ -1418,33 +1987,46 @@ impl AidClient {
         };
 
         let mut end_session: Option<String> = None;
+        self.set_last_sign_out_revoked(false);
         if let Ok(doc) = self.discovery.get(&self.issuer, false).await {
-            if let (Some(rev_ep), Some(rt)) = (
-                doc.revocation_endpoint.as_deref(),
-                session
-                    .as_ref()
-                    .and_then(|s| s.tokens.refresh_token.as_deref()),
-            ) {
-                let form = encode_form(&[
-                    ("token", rt),
-                    ("client_id", &self.client_id),
-                    ("token_type_hint", "refresh_token"),
-                ]);
-                let hdrs = vec![(
-                    "Content-Type".to_string(),
-                    "application/x-www-form-urlencoded".to_string(),
-                )];
-                let _ = request_with_retry(
-                    &self.http_client,
-                    Method::POST,
-                    rev_ep,
-                    &hdrs,
-                    Some(form.as_bytes()),
-                    self.request_timeout,
-                    MAX_TOKEN_RESPONSE_BYTES,
-                    RetryPolicy::default(),
-                )
-                .await;
+            if options.revoke {
+                if let (Some(rev_ep), Some(rt)) = (
+                    doc.revocation_endpoint.as_deref(),
+                    session
+                        .as_ref()
+                        .and_then(|s| s.tokens.refresh_token.as_deref()),
+                ) {
+                    let form = encode_form(&[
+                        ("token", rt),
+                        ("client_id", &self.client_id),
+                        ("token_type_hint", "refresh_token"),
+                    ]);
+                    let mut hdrs = vec![(
+                        "Content-Type".to_string(),
+                        "application/x-www-form-urlencoded".to_string(),
+                    )];
+                    if let Ok(proof_headers) =
+                        self.dpop_headers(Method::POST.as_str(), rev_ep, "")
+                    {
+                        hdrs.extend(proof_headers);
+                    }
+                    if let Ok(resp) = request_with_retry(
+                        &self.http_client,
+                        Method::POST,
+                        rev_ep,
+                        &hdrs,
+                        Some(form.as_bytes()),
+                        self.request_timeout,
+                        MAX_TOKEN_RESPONSE_BYTES,
+                        RetryPolicy::default(),
+                    )
+                    .await
+                    {
+                        if (200..300).contains(&resp.status) {
+                            self.set_last_sign_out_revoked(true);
+                        }
+                    }
+                }
             }
             end_session = doc.end_session_endpoint;
         }
@@ -1525,10 +2107,183 @@ impl AidClient {
     }
 
     pub fn close(&self) {
+        self.cancel_device_authorization();
+        self.stop_proactive_refresh();
         if let Ok(mut guard) = self.inner.lock() {
+            guard.closed = true;
             guard.state_listeners.clear();
             guard.event_listeners.clear();
             guard.verified_claims = None;
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.inner.lock().map(|g| g.closed).unwrap_or(false)
+    }
+
+    fn require_open(&self) -> AidResult<()> {
+        if self.is_closed() {
+            return Err(AidError::configuration("Client has been closed"));
+        }
+        Ok(())
+    }
+
+    /// Whether the most recent sign-out revoked the refresh token at the
+    /// revocation endpoint (HTTP 2xx).
+    pub fn last_sign_out_revoked(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.last_sign_out_revoked)
+            .unwrap_or(false)
+    }
+
+    fn set_last_sign_out_revoked(&self, revoked: bool) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.last_sign_out_revoked = revoked;
+        }
+    }
+
+    /// Mint a DPoP proof when enabled. The key pair is generated lazily,
+    /// kept in memory only, and never persisted or logged.
+    fn dpop_proof(
+        &self,
+        method: &str,
+        url: &str,
+        access_token: &str,
+    ) -> AidResult<Option<String>> {
+        if !self.dpop_enabled {
+            return Ok(None);
+        }
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| AidError::session("Client lock poisoned"))?;
+        if guard.dpop_key.is_none() && guard.dpop_key_error.is_none() {
+            match create_dpop_key_pair() {
+                Ok(key) => guard.dpop_key = Some(key),
+                Err(err) => guard.dpop_key_error = Some(err),
+            }
+        }
+        if let Some(err) = &guard.dpop_key_error {
+            return Err(err.clone());
+        }
+        let key = guard
+            .dpop_key
+            .as_ref()
+            .ok_or_else(|| AidError::token("DPoP key is unavailable"))?;
+        Ok(Some(key.create_dpop_proof(method, url, access_token, now_ms())?))
+    }
+
+    fn dpop_headers(
+        &self,
+        method: &str,
+        url: &str,
+        access_token: &str,
+    ) -> AidResult<Vec<(String, String)>> {
+        match self.dpop_proof(method, url, access_token)? {
+            Some(proof) => Ok(vec![("DPoP".to_string(), proof)]),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Authorization (+ DPoP proof) headers for a stored-session token.
+    fn authorization_headers(
+        &self,
+        method: &str,
+        url: &str,
+        token: &str,
+    ) -> AidResult<Vec<(String, String)>> {
+        let token_type = self
+            .get_session()
+            .map(|s| s.tokens.token_type)
+            .unwrap_or_else(|| "Bearer".to_string());
+        let mut headers = vec![(
+            "Authorization".to_string(),
+            format!("{} {token}", authorization_scheme(&token_type)),
+        )];
+        if self.dpop_enabled && is_dpop_bound_token(&token_type) {
+            headers.extend(self.dpop_headers(method, url, token)?);
+        }
+        Ok(headers)
+    }
+
+    fn stop_proactive_refresh(&self) {
+        let task = match self.inner.lock() {
+            Ok(mut guard) => {
+                guard.proactive_generation += 1;
+                guard.proactive_task.take()
+            }
+            Err(_) => None,
+        };
+        drop(task);
+    }
+
+    /// (Re)arm the single proactive-refresh timer. It arms only while a
+    /// state observer is attached, at `expires_at - refresh_ahead_seconds`,
+    /// and fires the existing single-flight `refresh`. Superseded timers are
+    /// invalidated by generation rather than aborted, so a timer that is
+    /// currently executing a refresh can never cancel itself.
+    fn schedule_proactive_refresh(&self) {
+        let (closed, has_listeners, status) = match self.inner.lock() {
+            Ok(guard) => (
+                guard.closed,
+                !guard.state_listeners.is_empty(),
+                guard.state.status,
+            ),
+            Err(_) => return,
+        };
+        if closed
+            || !has_listeners
+            || status == AidSessionStatus::RefreshFailed
+            || status == AidSessionStatus::Expired
+        {
+            self.stop_proactive_refresh();
+            return;
+        }
+        let Some(session) = self.get_session() else {
+            self.stop_proactive_refresh();
+            return;
+        };
+        let (Some(_refresh_token), Some(expires_at)) = (
+            session.tokens.refresh_token.as_deref(),
+            session.tokens.expires_at,
+        ) else {
+            self.stop_proactive_refresh();
+            return;
+        };
+        let Some(weak) = self.self_weak.get().cloned() else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let delay_ms = (expires_at - now_ms() - self.refresh_ahead_seconds * 1000).max(0);
+        let generation = match self.inner.lock() {
+            Ok(mut guard) => {
+                guard.proactive_generation += 1;
+                guard.proactive_generation
+            }
+            Err(_) => return,
+        };
+        let task = handle.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(delay_ms as u64)).await;
+            let Some(client) = weak.upgrade() else {
+                return;
+            };
+            let stale = client
+                .inner
+                .lock()
+                .map(|g| g.closed || g.proactive_generation != generation)
+                .unwrap_or(true);
+            if stale {
+                return;
+            }
+            let _ = client.refresh().await;
+        });
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.proactive_generation == generation {
+                guard.proactive_task = Some(task);
+            }
         }
     }
 
@@ -1602,6 +2357,7 @@ impl AidClient {
         for cb in listeners {
             cb(next.clone());
         }
+        self.schedule_proactive_refresh();
         next
     }
 
@@ -1661,6 +2417,9 @@ pub struct AidServerClient {
     http_client: Client,
     discovery: DiscoveryCache,
     jwks: JwksCache,
+    dpop_enabled: bool,
+    dpop_key: Mutex<Option<DpopKeyPair>>,
+    dpop_key_error: Mutex<Option<AidError>>,
 }
 
 impl AidServerClient {
@@ -1706,7 +2465,53 @@ impl AidServerClient {
             http_client,
             discovery,
             jwks,
+            dpop_enabled: config.dpop,
+            dpop_key: Mutex::new(None),
+            dpop_key_error: Mutex::new(None),
         })
+    }
+
+    fn dpop_proof(
+        &self,
+        method: &str,
+        url: &str,
+        access_token: &str,
+    ) -> AidResult<Option<String>> {
+        if !self.dpop_enabled {
+            return Ok(None);
+        }
+        let mut guard = self
+            .dpop_key
+            .lock()
+            .map_err(|_| AidError::session("Client lock poisoned"))?;
+        if guard.is_none() {
+            let mut err_guard = self
+                .dpop_key_error
+                .lock()
+                .map_err(|_| AidError::session("Client lock poisoned"))?;
+            if let Some(err) = err_guard.as_ref() {
+                return Err(err.clone());
+            }
+            match create_dpop_key_pair() {
+                Ok(key) => *guard = Some(key),
+                Err(err) => {
+                    *err_guard = Some(err.clone());
+                    return Err(err);
+                }
+            }
+        }
+        let key = guard
+            .as_ref()
+            .ok_or_else(|| AidError::token("DPoP key is unavailable"))?;
+        Ok(Some(key.create_dpop_proof(method, url, access_token, now_ms())?))
+    }
+
+    fn token_headers(&self, endpoint: &str) -> AidResult<Vec<(String, String)>> {
+        let mut headers = vec![("Authorization".to_string(), self.basic_auth_header())];
+        if let Some(proof) = self.dpop_proof(Method::POST.as_str(), endpoint, "")? {
+            headers.push(("DPoP".to_string(), proof));
+        }
+        Ok(headers)
     }
 
     fn basic_auth_header(&self) -> String {
@@ -1786,7 +2591,7 @@ impl AidServerClient {
         if let Some(v) = code_verifier {
             form.push(("code_verifier", v));
         }
-        let hdrs = vec![("Authorization".to_string(), self.basic_auth_header())];
+        let hdrs = self.token_headers(&doc.token_endpoint)?;
         post_token_form(
             &self.http_client,
             &doc.token_endpoint,
@@ -1855,7 +2660,7 @@ impl AidServerClient {
         if let Some(sc) = scope {
             form.push(("scope", sc));
         }
-        let hdrs = vec![("Authorization".to_string(), self.basic_auth_header())];
+        let hdrs = self.token_headers(&doc.token_endpoint)?;
         post_token_form(
             &self.http_client,
             &doc.token_endpoint,
@@ -1868,6 +2673,17 @@ impl AidServerClient {
     }
 
     pub async fn user_info(&self, access_token: &str) -> AidResult<AidUser> {
+        self.user_info_with_token_type(access_token, None).await
+    }
+
+    /// Fetch UserInfo with an explicit token type. `DPoP` selects the
+    /// proof-of-possession scheme (with a proof when DPoP is enabled);
+    /// anything else uses `Bearer`.
+    pub async fn user_info_with_token_type(
+        &self,
+        access_token: &str,
+        token_type: Option<&str>,
+    ) -> AidResult<AidUser> {
         if access_token.is_empty() {
             return Err(AidError::authentication("access_token is required"));
         }
@@ -1875,10 +2691,21 @@ impl AidServerClient {
         let ep = doc.userinfo_endpoint.as_deref().ok_or_else(|| {
             AidError::discovery("Discovery document is missing \"userinfo_endpoint\"")
         })?;
-        let hdrs = vec![
-            ("Authorization".to_string(), format!("Bearer {access_token}")),
+        let token_type = token_type.filter(|t| !t.trim().is_empty()).unwrap_or("Bearer");
+        let mut hdrs = vec![
+            (
+                "Authorization".to_string(),
+                format!("{} {access_token}", authorization_scheme(token_type)),
+            ),
             ("Accept".to_string(), "application/json".to_string()),
         ];
+        if is_dpop_bound_token(token_type) {
+            if let Some(proof) =
+                self.dpop_proof(Method::GET.as_str(), ep, access_token)?
+            {
+                hdrs.push(("DPoP".to_string(), proof));
+            }
+        }
         let resp = request_with_retry(
             &self.http_client,
             Method::GET,
@@ -1906,6 +2733,72 @@ impl AidServerClient {
         })?;
         user_from_claims(&payload)
     }
+}
+
+/// Post authorization parameters to the PAR endpoint (RFC 9126 §2) and
+/// return the `request_uri`. Never retried: a push is not idempotent-safe
+/// to replay blindly, and failures surface as typed token errors.
+async fn push_authorization_request(
+    client: &Client,
+    par_endpoint: &str,
+    params: &[(String, String)],
+    timeout: Duration,
+) -> AidResult<String> {
+    let pairs: Vec<(&str, &str)> = params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let encoded = encode_form(&pairs);
+    let headers = vec![
+        (
+            "Content-Type".to_string(),
+            "application/x-www-form-urlencoded".to_string(),
+        ),
+        ("Accept".to_string(), "application/json".to_string()),
+    ];
+    let resp = request_with_retry(
+        client,
+        Method::POST,
+        par_endpoint,
+        &headers,
+        Some(encoded.as_bytes()),
+        timeout,
+        MAX_TOKEN_RESPONSE_BYTES,
+        RetryPolicy::default(),
+    )
+    .await
+    .map_err(|e| AidError::token("Pushed authorization request failed").with_detail(e))?;
+
+    let payload: Map<String, Value> = serde_json::from_slice(&resp.body).map_err(|e| {
+        AidError::token("Pushed authorization request returned invalid JSON").with_detail(e)
+    })?;
+    if !(200..300).contains(&resp.status) {
+        let oauth_err = payload
+            .get("error")
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
+        let mut msg = "Pushed authorization request error".to_string();
+        if let Some(code) = oauth_err.as_deref() {
+            msg.push_str(&format!(": {code}"));
+        }
+        if let Some(desc) = payload
+            .get("error_description")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            msg.push_str(&format!(" — {desc}"));
+        }
+        let mut err = AidError::token(msg);
+        if let Some(code) = oauth_err {
+            err = err.with_oauth_error(code);
+        }
+        return Err(err);
+    }
+    payload
+        .get("request_uri")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .ok_or_else(|| {
+            AidError::token("Pushed authorization request response is missing \"request_uri\"")
+        })
 }
 
 async fn post_token_form(

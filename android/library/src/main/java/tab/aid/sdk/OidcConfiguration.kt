@@ -11,4 +11,6 @@ data class OidcConfiguration(
     val codeChallengeMethodsSupported: List<String> = emptyList(),
     val responseTypesSupported: List<String> = emptyList(),
     val grantTypesSupported: List<String> = emptyList(),
+    val pushedAuthorizationRequestEndpoint: String? = null,
+    val deviceAuthorizationEndpoint: String? = null,
 )

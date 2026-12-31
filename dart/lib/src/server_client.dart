@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import 'discovery.dart';
+import 'dpop.dart';
 import 'errors.dart';
 import 'http.dart';
 import 'internal/url.dart';
@@ -56,6 +57,8 @@ final class AidServerClient {
   final String _issuer;
   final AidHttpTransport _transport;
   final AidLogger _logger;
+  AidDpopKeyPair? _dpopKey;
+  Object? _dpopError;
   late final DiscoveryCache _discovery;
   late final jwt.JwksCache _jwksCache;
 
@@ -174,11 +177,16 @@ final class AidServerClient {
   }
 
   /// Fetch the UserInfo profile. Compare its `sub` with the verified ID token.
-  Future<AidUser> userInfo(String accessToken) async {
+  ///
+  /// A DPoP-bound token is presented with the `DPoP` scheme when [tokenType]
+  /// says so; the scheme defaults to `Bearer`.
+  Future<AidUser> userInfo(String accessToken, {String? tokenType}) async {
     if (accessToken.isEmpty) {
       throw AidAuthenticationError('accessToken is required');
     }
     final endpoint = requireEndpoint(await discovery(), 'userinfo_endpoint');
+    final scheme =
+        tokenType?.toLowerCase() == 'dpop' ? 'DPoP' : 'Bearer';
     final HttpResponse response;
     try {
       response = await requestWithRetry(
@@ -187,7 +195,8 @@ final class AidServerClient {
           'GET',
           endpoint,
           headers: {
-            'Authorization': 'Bearer $accessToken',
+            ..._dpopHeaders('GET', endpoint, accessToken: accessToken),
+            'Authorization': '$scheme $accessToken',
             'Accept': 'application/json',
           },
           timeout: secondsToDuration(config.requestTimeoutSeconds),
@@ -225,11 +234,41 @@ final class AidServerClient {
         timeoutSeconds: config.requestTimeoutSeconds,
         failureMessage: failureMessage,
         previousRefreshToken: previousRefreshToken,
-        headers: {'Authorization': 'Basic $credentials'},
+        headers: {
+          'Authorization': 'Basic $credentials',
+          ..._dpopHeaders(
+              'POST', requireEndpoint(document, 'token_endpoint')),
+        },
       );
     } on AidError catch (error) {
       _logger.warn('token.failed', failureMessage, {'error': error});
       rethrow;
+    }
+  }
+
+  /// DPoP proof headers for one request, or none when DPoP is disabled.
+  ///
+  /// Keys are created lazily and kept only in memory; a creation failure is
+  /// remembered and rethrown as a token error on every use.
+  Map<String, String> _dpopHeaders(String method, String url,
+      {String? accessToken}) {
+    if (!config.dpop) {
+      return const {};
+    }
+    final error = _dpopError;
+    if (error != null) {
+      throw AidTokenError('Failed to create a DPoP proof', cause: error);
+    }
+    try {
+      final key = _dpopKey ??= createDpopKeyPair();
+      return {
+        'DPoP': key.createDpopProof(method, url, accessToken: accessToken),
+      };
+    } on AidError {
+      rethrow;
+    } catch (error) {
+      _dpopError = error;
+      throw AidTokenError('Failed to create a DPoP proof', cause: error);
     }
   }
 }

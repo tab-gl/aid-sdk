@@ -5,7 +5,7 @@ Official **zero-dependency** Go 1.22+ SDK for authenticating users with Ace ID t
 ## Install
 
 ```bash
-go get github.com/tab-gl/aid-sdk/go@v0.2.7
+go get github.com/tab-gl/aid-sdk/go@v0.2.8
 ```
 
 ## Public client (CLI / desktop / mobile backend)
@@ -51,6 +51,27 @@ func main() {
 }
 ```
 
+## Device sign-in (TVs, CLI, second screens)
+
+For devices without a convenient browser, use the OAuth 2.0 Device Authorization Grant (RFC 8628). The polling state is a first-class value (`Pending` / `SlowDown` / `ApprovedOnPhone`), and approval may also happen in the signed-in Ace ID app with a number match — on the wire both are `authorization_pending`. See [../docs/DEVICE-FLOW.md](../docs/DEVICE-FLOW.md) for the full exchange.
+
+```go
+device, err := client.RequestDeviceAuthorization(ctx)
+fmt.Println(device.FormattedUserCode)       // ABCD-1234 — what the person types
+fmt.Println(device.VerificationURIComplete) // link/QR target
+
+session, err := client.PollDeviceToken(ctx, device, &aceid.DevicePollOptions{
+	OnPoll: func(u aceid.DevicePollUpdate) { fmt.Println(u.Status) },
+})
+_ = session
+
+// Background polls can be cancelled:
+client.CancelDeviceAuthorization() // true if a poll was in flight
+client.Close()                     // also cancels poll + proactive timer
+```
+
+`access_denied` and `expired_token` arrive as typed `*aceid.Error`s with `OAuthError` set. Optional extras: `DPoP: true` on `Config`/`ServerConfig` sends RFC 9449 proofs (and uses the `DPoP` scheme for bound tokens); `ImportSession(ctx, tokens, user)` adopts externally obtained tokens after ID-token/audience verification; `SignOutWithOptions(ctx, aceid.SignOutOptions{Revoke: &falseVal})` skips revocation, with the outcome on `client.LastSignOutRevoked()`; `IntrospectSession()` exposes `SecondsRemaining`, `CanRefresh`, and `ExpiringSoon`; attaching an `OnAuthStateChange` observer arms proactive refresh at `expires_at - RefreshAheadSeconds` (default 120 s).
+
 ## Confidential server client
 
 ```go
@@ -64,7 +85,7 @@ user, err := server.VerifyIDToken(ctx, tokens.IDToken, expectedNonce, true, 60, 
 cookie, err := aceid.SealPayload(sessionSecret, user, 24*time.Hour)
 ```
 
-## Security parity with JavaScript/TypeScript v0.2.7
+## Security parity with JavaScript/TypeScript v0.2.8
 
 - **Zero external dependencies** — built exclusively on Go's `crypto/*` and `net/http` standard library
 - PKCE `S256` only, strict callback URL validation, constant-time `state` / `nonce` comparison

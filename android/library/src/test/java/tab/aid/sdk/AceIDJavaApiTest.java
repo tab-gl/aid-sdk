@@ -63,6 +63,52 @@ public class AceIDJavaApiTest {
     }
 
     @Test
+    public void javaCanUseDeviceAndDpopValues() {
+        AidDeviceAuthorization authorization = new AidDeviceAuthorization(
+            "device-code",
+            "ABCD1234",
+            "ABCD-1234",
+            "https://identity.example.com/device",
+            "https://identity.example.com/device?user_code=ABCD-1234",
+            600L,
+            1700000000L,
+            5L
+        );
+        assertEquals("ABCD-1234", authorization.getFormattedUserCode());
+        assertEquals(600L, authorization.getExpiresInSeconds());
+        assertEquals(1700000000L, authorization.getExpiresAt());
+
+        AidDevicePollUpdate update = new AidDevicePollUpdate(
+            AidDevicePollStatus.SLOW_DOWN,
+            10.0,
+            1700000000L
+        );
+        assertEquals(AidDevicePollStatus.SLOW_DOWN, update.getStatus());
+        assertEquals(10.0, update.getIntervalSeconds(), 0.0);
+
+        AidPushedAuthorization pushed = new AidPushedAuthorization("urn:example:par-1", 90L);
+        assertEquals("urn:example:par-1", pushed.getRequestUri());
+        assertEquals(90L, pushed.getExpiresInSeconds());
+
+        // A poll callback is a plain Java lambda.
+        AidDevicePollCallback callback = poll -> { };
+        callback.onPoll(update);
+
+        AceID client = new AceID.Builder(
+            "https://identity.example.com",
+            "client-id",
+            "com.example.app:/oauth/callback"
+        )
+            .dpop(true)
+            .refreshAheadSeconds(45L)
+            .build();
+        assertTrue(client.getDpop());
+        assertEquals(45L, client.getRefreshAheadSeconds());
+        assertFalse(client.getLastSignOutRevoked());
+        assertFalse(client.cancelDeviceAuthorization());
+    }
+
+    @Test
     public void javaCanBuildABiometricOptionsValue() {
         AidBiometricOptions options = new AidBiometricOptions(
             "Unlock Ace ID",

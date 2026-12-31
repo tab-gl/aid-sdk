@@ -25,6 +25,14 @@ export interface OidcFixtureOptions {
   authorizationCodeLifetimeMs?: number;
   /** Return an OAuth error for selected authorization codes (for provider-error tests). */
   rejectAuthorizationCode?: (code: string) => boolean;
+  /** Advertised device polling interval in seconds. */
+  deviceIntervalSeconds?: number;
+  /** Device poll errors to return, in order, before issuing tokens. */
+  devicePollErrors?: string[];
+  /** Token type returned by the device grant (for DPoP-bound token tests). */
+  deviceTokenType?: string;
+  /** Advertise a PAR endpoint in discovery and serve POST /par. */
+  advertisePar?: boolean;
 }
 
 interface IssuedAuthorizationCode {
@@ -41,7 +49,7 @@ export interface OidcFixture {
   jwksUrl: string;
   jwksFetches(): number;
   tokenRequests(): number;
-  requests: Array<{ path: string; body?: string }>;
+  requests: Array<{ path: string; body?: string; headers?: Record<string, string | string[] | undefined> }>
   setJwks(jwks: unknown): void;
   setNonce(nonce: string): void;
   setCodeChallenge(challenge: string): void;
@@ -61,11 +69,13 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
   let jwks: unknown = { keys: [{ ...jwk, kid, alg: 'RS256', use: 'sig' }] };
   let expectedCodeChallenge: string | undefined;
   const authorizationCodes = new Map<string, IssuedAuthorizationCode>();
+  const devicePollCounts = new Map<string, number>();
+  const parRequests = new Map<string, URLSearchParams>();
   const usedAuthorizationCodes = new Set<string>();
   let authorizationCodeSequence = 0;
   let jwksFetches = 0;
   let tokenRequests = 0;
-  const requests: Array<{ path: string; body?: string }> = [];
+  const requests: Array<{ path: string; body?: string; headers?: Record<string, string | string[] | undefined> }> = [];
 
   const signIdToken = async (
     claims: Record<string, unknown>,
@@ -95,15 +105,57 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
         jwks_uri: `${issuer}/jwks`,
         revocation_endpoint: `${issuer}/revoke`,
         end_session_endpoint: `${issuer}/logout`,
+        device_authorization_endpoint: `${issuer}/device/auth`,
+        ...(options.advertisePar ? { pushed_authorization_request_endpoint: `${issuer}/par` } : {}),
         response_types_supported: ['code'],
-        grant_types_supported: ['authorization_code', 'refresh_token'],
+        grant_types_supported: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:device_code'],
         code_challenge_methods_supported: ['S256'],
       });
       return;
     }
 
+    if (path === '/device/auth') {
+      let raw = '';
+      req.on('data', (chunk: Buffer) => { raw += chunk.toString(); });
+      req.on('end', () => {
+        const form = new URLSearchParams(raw);
+        requests.push({ path, body: raw, headers: req.headers });
+        devicePollCounts.set('device-code-1', 0);
+        send({
+          device_code: 'device-code-1',
+          user_code: 'ABCD1234',
+          verification_uri: `${issuer}/device`,
+          verification_uri_complete: `${issuer}/device?user_code=ABCD-1234`,
+          expires_in: 600,
+          interval: options.deviceIntervalSeconds ?? 1,
+        });
+        void form;
+      });
+      return;
+    }
+
+    if (path === '/par') {
+      let raw = '';
+      req.on('data', (chunk: Buffer) => { raw += chunk.toString(); });
+      req.on('end', () => {
+        requests.push({ path, body: raw, headers: req.headers });
+        const requestUri = `urn:ietf:params:oauth:request_uri:fixture-${parRequests.size + 1}`;
+        parRequests.set(requestUri, new URLSearchParams(raw));
+        send({ request_uri: requestUri, expires_in: 60 }, 201);
+      });
+      return;
+    }
+
     if (path === '/authorize') {
-      const authorizationRequest = new URL(req.url ?? '/', issuer);
+      let authorizationRequest = new URL(req.url ?? '/', issuer);
+      const pushedUri = authorizationRequest.searchParams.get('request_uri');
+      if (pushedUri) {
+        const pushed = parRequests.get(pushedUri);
+        if (!pushed) { send({ error: 'invalid_request_uri' }, 400); return; }
+        const resolved = new URL(`${issuer}/authorize`);
+        for (const [key, value] of pushed) resolved.searchParams.set(key, value);
+        authorizationRequest = resolved;
+      }
       const requestedClientId = authorizationRequest.searchParams.get('client_id');
       const redirectUri = authorizationRequest.searchParams.get('redirect_uri');
       const state = authorizationRequest.searchParams.get('state');
@@ -167,11 +219,31 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
       req.on('end', () => {
         void (async () => {
           const form = new URLSearchParams(raw);
-          requests.push({ path, body: raw });
+          requests.push({ path, body: raw, headers: req.headers });
           tokenRequests += 1;
           const generation = tokenRequests;
 
           if (options.tokenGate) await options.tokenGate;
+
+          if (form.get('grant_type') === 'urn:ietf:params:oauth:grant-type:device_code') {
+            const deviceCode = form.get('device_code') ?? 'device-code-1';
+            const pollIndex = devicePollCounts.get(deviceCode) ?? 0;
+            devicePollCounts.set(deviceCode, pollIndex + 1);
+            const errors = options.devicePollErrors ?? [];
+            if (pollIndex < errors.length) {
+              send({ error: errors[pollIndex] }, 400);
+              return;
+            }
+            send({
+              access_token: `device-access-${generation}`,
+              id_token: await signIdToken({ nonce: nonceOverride ?? nonce }),
+              refresh_token: `device-refresh-${generation}`,
+              token_type: options.deviceTokenType ?? 'Bearer',
+              scope: 'openid profile email',
+              ...(expiresIn === null ? {} : { expires_in: expiresIn }),
+            });
+            return;
+          }
 
           if (form.get('grant_type') === 'refresh_token') {
             send({

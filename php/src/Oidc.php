@@ -137,6 +137,7 @@ final class Oidc
             ['discovery-cache-ttl', $config->discoveryCacheTtlSeconds >= 0 && is_finite($config->discoveryCacheTtlSeconds),
                 'discoveryCacheTtlSeconds must be non-negative.'],
             ['leeway-seconds', $config->leewaySeconds >= 0, 'leewaySeconds must be non-negative.'],
+            ['refresh-ahead-seconds', $config->refreshAheadSeconds >= 0, 'refreshAheadSeconds must be non-negative.'],
             ['clock-skew-seconds', $config->clockSkewSeconds >= 0, 'clockSkewSeconds must be non-negative.'],
             ['max-retries', $config->maxRetries >= 0 && $config->maxRetries <= 5, 'maxRetries must be between 0 and 5.'],
             ['storage-key-prefix', preg_match('/^[A-Za-z0-9._:-]{1,32}$/D', $config->storageKeyPrefix) === 1,

@@ -9,7 +9,7 @@ export type AIDErrorOperation =
   | 'recovery';
 
 export interface AIDEventMap {
-  login: { session: AIDSession; method: 'redirect' | 'popup' | 'tab-sync' };
+  login: { session: AIDSession; method: 'redirect' | 'popup' | 'tab-sync' | 'device' | 'import' };
   logout: { reason: 'local' | 'tab-sync' | 'invalid-grant' };
   refresh: { session: AIDSession; rotated: boolean };
   expiring: { session: AIDSession; expiresAt: number; remainingMs: number };

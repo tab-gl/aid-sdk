@@ -241,6 +241,10 @@ export interface OIDCDiscoveryDocument {
   jwks_uri?: string;
   end_session_endpoint?: string;
   revocation_endpoint?: string;
+  /** RFC 9126 pushed authorization request endpoint, when advertised. */
+  pushed_authorization_request_endpoint?: string;
+  /** RFC 8628 device authorization endpoint, when advertised. */
+  device_authorization_endpoint?: string;
   code_challenge_methods_supported?: string[];
   response_types_supported?: string[];
   id_token_signing_alg_values_supported?: string[];

@@ -14,6 +14,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -24,6 +27,7 @@ import java.net.URI
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -54,6 +58,13 @@ class AceID @JvmOverloads constructor(
     val tokenLeewaySeconds: Long = DEFAULT_TOKEN_LEEWAY_SECONDS,
     /** Timeouts and retry budget for every network call. */
     val networkPolicy: AidNetworkPolicy = AidNetworkPolicy.standard(),
+    /** Opt in to RFC 9449 DPoP sender-constrained tokens. Off by default. */
+    val dpop: Boolean = false,
+    /**
+     * Seconds before access-token expiry at which an observer-armed client
+     * refreshes proactively. `0` disables proactive refresh.
+     */
+    val refreshAheadSeconds: Long = DEFAULT_REFRESH_AHEAD_SECONDS,
 ) {
     private val normalizedIssuer: String = OidcDiscovery.normalizeIssuer(issuer)
     private val refreshMutex = Mutex()
@@ -67,6 +78,15 @@ class AceID @JvmOverloads constructor(
         Executor { command -> Handler(Looper.getMainLooper()).post(command) }
     @Volatile private var eventLogger: AidEventLogger? = null
     private val bridge = AidJavaBridge(callbackScope, { callbackExecutor }, { eventLogger })
+    private val dpopKeyPair: AidDpopKeyPair? = if (dpop) AidDpopKeyPair.create() else null
+    private val devicePollEpoch = AtomicLong(0L)
+    private val activeDevicePollEpoch = AtomicLong(-1L)
+    @Volatile private var lastSignOutRevokedValue = false
+    @Volatile private var proactiveRefreshArmed = false
+    @Volatile private var lastProactiveAttemptMs = 0L
+
+    /** Whether the provider accepted the most recent [signOut] revocation. */
+    val lastSignOutRevoked: Boolean get() = lastSignOutRevokedValue
 
     /** Coroutine-first facade over this client. */
     val async: AidAsync = AidAsync(this)
@@ -78,6 +98,8 @@ class AceID @JvmOverloads constructor(
         const val DEFAULT_ACCOUNT_CACHE_TTL_MS = 30 * 1000L
         const val DEFAULT_TOKEN_LEEWAY_SECONDS = 60L
         const val DEFAULT_SCOPE = "openid profile email"
+        const val DEFAULT_REFRESH_AHEAD_SECONDS = 120L
+        private const val PROACTIVE_RETRY_MS = 30_000L
     }
 
     /**
@@ -96,6 +118,8 @@ class AceID @JvmOverloads constructor(
         private var accountCacheTtlMs = DEFAULT_ACCOUNT_CACHE_TTL_MS
         private var tokenLeewaySeconds = DEFAULT_TOKEN_LEEWAY_SECONDS
         private var networkPolicy = AidNetworkPolicy.standard()
+        private var dpop = false
+        private var refreshAheadSeconds = DEFAULT_REFRESH_AHEAD_SECONDS
         private var callbackExecutor: Executor? = null
         private var logger: AidEventLogger? = null
 
@@ -104,6 +128,12 @@ class AceID @JvmOverloads constructor(
         fun accountCacheTtlMs(value: Long) = apply { accountCacheTtlMs = value }
         fun tokenLeewaySeconds(value: Long) = apply { tokenLeewaySeconds = value }
         fun networkPolicy(value: AidNetworkPolicy) = apply { networkPolicy = value }
+
+        /** Opt in to RFC 9449 DPoP sender-constrained tokens. Off by default. */
+        fun dpop(value: Boolean) = apply { dpop = value }
+
+        /** Seconds before expiry at which an observer-armed client refreshes proactively. */
+        fun refreshAheadSeconds(value: Long) = apply { refreshAheadSeconds = value }
 
         /**
          * Where callbacks and observers run. Defaults to the main thread.
@@ -119,7 +149,8 @@ class AceID @JvmOverloads constructor(
         @Throws(AidException::class)
         fun build(): AceID = AceID(
             issuer, clientId, redirectUri, scope, discoveryCacheTtlMs,
-            accountCacheTtlMs, tokenLeewaySeconds, networkPolicy,
+            accountCacheTtlMs, tokenLeewaySeconds, networkPolicy, dpop,
+            refreshAheadSeconds,
         ).also { client ->
             callbackExecutor?.let { client.callbackExecutor = it }
             client.eventLogger = logger
@@ -133,6 +164,7 @@ class AceID @JvmOverloads constructor(
         if (discoveryCacheTtlMs <= 0) throw AidConfigurationException("discoveryCacheTtlMs must be > 0")
         if (accountCacheTtlMs < 0) throw AidConfigurationException("accountCacheTtlMs must not be negative")
         if (tokenLeewaySeconds < 0) throw AidConfigurationException("tokenLeewaySeconds must not be negative")
+        if (refreshAheadSeconds < 0) throw AidConfigurationException("refreshAheadSeconds must not be negative")
         validateRedirectUri(redirectUri)
     }
 
@@ -166,22 +198,35 @@ class AceID @JvmOverloads constructor(
         val codeVerifier = Pkce.createCodeVerifier()
         val codeChallenge = Pkce.createCodeChallenge(codeVerifier)
 
-        val builder = Uri.parse(configuration.authorizationEndpoint).buildUpon()
-            .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("client_id", clientId)
-            .appendQueryParameter("redirect_uri", redirectUri)
-            .appendQueryParameter("scope", scope)
-            .appendQueryParameter("state", state)
-            .appendQueryParameter("nonce", nonce)
-            .appendQueryParameter("code_challenge", codeChallenge)
-            .appendQueryParameter("code_challenge_method", "S256")
-        options.prompt?.let { builder.appendQueryParameter("prompt", it) }
-        options.loginHint?.let { builder.appendQueryParameter("login_hint", it) }
-        options.maxAgeSeconds?.let { builder.appendQueryParameter("max_age", it.toString()) }
-        if (options.acrValues.isNotEmpty()) builder.appendQueryParameter("acr_values", options.acrValues.joinToString(" "))
-        if (options.uiLocales.isNotEmpty()) builder.appendQueryParameter("ui_locales", options.uiLocales.joinToString(" "))
-        options.additionalParameters.toSortedMap().forEach { (key, value) -> builder.appendQueryParameter(key, value) }
-        val url = builder.build().toString()
+        val parameters = linkedMapOf(
+            "response_type" to "code",
+            "client_id" to clientId,
+            "redirect_uri" to redirectUri,
+            "scope" to scope,
+            "state" to state,
+            "nonce" to nonce,
+            "code_challenge" to codeChallenge,
+            "code_challenge_method" to "S256",
+        )
+        options.prompt?.let { parameters["prompt"] = it }
+        options.loginHint?.let { parameters["login_hint"] = it }
+        options.maxAgeSeconds?.let { parameters["max_age"] = it.toString() }
+        if (options.acrValues.isNotEmpty()) parameters["acr_values"] = options.acrValues.joinToString(" ")
+        if (options.uiLocales.isNotEmpty()) parameters["ui_locales"] = options.uiLocales.joinToString(" ")
+        options.additionalParameters.toSortedMap().forEach { (key, value) -> parameters[key] = value }
+
+        val url = if (configuration.pushedAuthorizationRequestEndpoint != null) {
+            // RFC 9126: push the parameters to the PAR endpoint first, so the
+            // browser URL carries only request_uri and cannot be tampered with.
+            val pushed = AidTokenClient.pushAuthorization(configuration, parameters, networkPolicy)
+            val separator = if (configuration.authorizationEndpoint.contains('?')) "&" else "?"
+            configuration.authorizationEndpoint + separator +
+                "request_uri=" + Uri.encode(pushed.requestUri)
+        } else {
+            val builder = Uri.parse(configuration.authorizationEndpoint).buildUpon()
+            parameters.forEach { (key, value) -> builder.appendQueryParameter(key, value) }
+            builder.build().toString()
+        }
 
         return AuthorizationRequest(url, state, nonce, codeVerifier, redirectUri)
     }
@@ -336,6 +381,7 @@ class AceID @JvmOverloads constructor(
                 redirectUri = transaction.redirectUri,
                 codeVerifier = transaction.codeVerifier,
                 policy = networkPolicy,
+                headers = dpopHeaders("POST", configuration.tokenEndpoint),
             )
 
             val idToken = tokens.idToken
@@ -362,8 +408,175 @@ class AceID @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Request a device authorization code (RFC 8628 §3.1) for a second screen.
+     *
+     * Show [AidDeviceAuthorization.formattedUserCode] with the verification
+     * URI, then call [pollDeviceToken] to wait for approval on the person's
+     * phone. No browser is opened.
+     */
+    suspend fun requestDeviceAuthorization(context: Context): AidDeviceAuthorization =
+        withContext(Dispatchers.IO) {
+            val configuration = discover(context)
+            if (
+                configuration.grantTypesSupported.isNotEmpty() &&
+                !configuration.grantTypesSupported.contains("urn:ietf:params:oauth:grant-type:device_code")
+            ) {
+                throw AidDiscoveryException("OIDC provider does not advertise device_code grant support")
+            }
+            AidTokenClient.requestDeviceAuthorization(configuration, clientId, scope, networkPolicy)
+        }
+
+    /**
+     * Poll the token endpoint until the person approves the code on their
+     * phone, then store and return the session.
+     *
+     * [onPoll] receives Pending, then (SlowDown), then ApprovedOnPhone. Denial
+     * and expiry throw [AidTokenEndpointException] with the OAuth error code.
+     * Cancelling the coroutine, or calling [cancelDeviceAuthorization], stops
+     * the wait without signing in. A poll already on the wire may still land;
+     * its result is discarded like a cancelled browser login.
+     *
+     * [intervalSeconds] overrides the provider's polling interval (mainly for
+     * tests); `slow_down` still adds five seconds on top of it.
+     */
+    @JvmOverloads
+    suspend fun pollDeviceToken(
+        context: Context,
+        authorization: AidDeviceAuthorization,
+        onPoll: AidDevicePollCallback? = null,
+        intervalSeconds: Double? = null,
+    ): AidSession = withContext(Dispatchers.IO) {
+        if (intervalSeconds != null && (!intervalSeconds.isFinite() || intervalSeconds <= 0.0)) {
+            throw AidConfigurationException("intervalSeconds must be a positive finite number")
+        }
+        val epoch = devicePollEpoch.incrementAndGet()
+        activeDevicePollEpoch.set(epoch)
+        try {
+            val configuration = discover(context)
+            var interval = intervalSeconds ?: authorization.intervalSeconds.toDouble()
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                if (devicePollEpoch.get() != epoch) {
+                    throw AidException("Device sign-in polling was cancelled")
+                }
+                if (System.currentTimeMillis() / 1000L >= authorization.expiresAt) {
+                    throw AidTokenEndpointException(
+                        errorCode = "expired_token",
+                        message = "Device authorization has expired",
+                    )
+                }
+                when (val attempt = AidTokenClient.pollDeviceOnce(
+                    configuration = configuration,
+                    clientId = clientId,
+                    deviceCode = authorization.deviceCode,
+                    policy = networkPolicy,
+                    headers = dpopHeaders("POST", configuration.tokenEndpoint),
+                )) {
+                    is AidDevicePollAttempt.Approved -> {
+                        val idToken = attempt.tokens.idToken
+                            ?: throw AidException("OIDC token response is missing id_token")
+                        val user = AidJwtVerifier.verify(
+                            jwt = idToken,
+                            configuration = configuration,
+                            clientId = clientId,
+                            policy = networkPolicy,
+                        )
+                        val session = AidSession(tokens = attempt.tokens, user = user)
+                        AidSessionStore(AidSecureStorage(context, normalizedIssuer, clientId)).save(session)
+                        accountState.value = user
+                        sessionStateFlow.value = AidSessionState.Authenticated(user)
+                        notifyDeviceUpdate(
+                            AidDevicePollUpdate(
+                                AidDevicePollStatus.APPROVED_ON_PHONE,
+                                interval,
+                                authorization.expiresAt,
+                            ),
+                            onPoll,
+                        )
+                        return@withContext session
+                    }
+                    AidDevicePollAttempt.Pending -> {
+                        notifyDeviceUpdate(
+                            AidDevicePollUpdate(
+                                AidDevicePollStatus.PENDING,
+                                interval,
+                                authorization.expiresAt,
+                            ),
+                            onPoll,
+                        )
+                        delay((interval * 1000).toLong().coerceAtLeast(1L))
+                    }
+                    AidDevicePollAttempt.SlowDown -> {
+                        interval += 5.0
+                        notifyDeviceUpdate(
+                            AidDevicePollUpdate(
+                                AidDevicePollStatus.SLOW_DOWN,
+                                interval,
+                                authorization.expiresAt,
+                            ),
+                            onPoll,
+                        )
+                        delay((interval * 1000).toLong().coerceAtLeast(1L))
+                    }
+                }
+            }
+        } finally {
+            if (activeDevicePollEpoch.get() == epoch) activeDevicePollEpoch.set(-1L)
+        }
+    }
+
+    /**
+     * Stop an in-flight [pollDeviceToken] without signing in.
+     *
+     * Returns whether a poll was running. The poll throws
+     * [AidException]("Device sign-in polling was cancelled") on its next
+     * iteration; a token request already on the wire is allowed to finish and
+     * its result discarded.
+     */
+    fun cancelDeviceAuthorization(): Boolean {
+        if (activeDevicePollEpoch.get() < 0L) return false
+        devicePollEpoch.incrementAndGet()
+        return true
+    }
+
+    /**
+     * Adopt tokens obtained elsewhere (for example by a companion surface)
+     * as this device's session.
+     *
+     * The ID token is verified exactly like a browser sign-in's, without a
+     * nonce (the other surface owns it). When [expectedUser] is given, its
+     * subject must match the verified ID token.
+     */
+    suspend fun importSession(
+        context: Context,
+        tokens: AidTokens,
+        expectedUser: AidUser? = null,
+    ): AidSession = withContext(Dispatchers.IO) {
+        val configuration = discover(context)
+        val idToken = tokens.idToken
+            ?: throw AidException("Imported tokens are missing id_token")
+        val user = AidJwtVerifier.verify(
+            jwt = idToken,
+            configuration = configuration,
+            clientId = clientId,
+            policy = networkPolicy,
+        )
+        if (expectedUser != null && expectedUser.subject != user.subject) {
+            throw AidException("Imported session subject does not match the expected user")
+        }
+        val session = AidSession(tokens = tokens, user = user)
+        AidSessionStore(AidSecureStorage(context, normalizedIssuer, clientId)).save(session)
+        accountState.value = user
+        sessionStateFlow.value = AidSessionState.Authenticated(user)
+        session
+    }
+
     fun getSession(context: Context): AidSession? =
         AidSessionStore(AidSecureStorage(context, normalizedIssuer, clientId)).get()
+
+    /** Credential-free expiry view of the stored session, or null when signed out. */
+    fun sessionInfo(context: Context): AidSessionInfo? = getSession(context)?.sessionInfo
 
     @JvmOverloads
     fun isAuthenticated(
@@ -392,6 +605,10 @@ class AceID @JvmOverloads constructor(
         val session = store.get() ?: return@synchronized null
         val expiresAt = session.tokens.expiresAt
         val now = System.currentTimeMillis() / 1000L
+
+        maybeRefreshProactively(context, session, store, leewaySeconds)?.let {
+            return@synchronized it
+        }
 
         if (expiresAt != null && expiresAt > 0L && expiresAt > now + leewaySeconds) {
             return@synchronized session.tokens.accessToken
@@ -489,6 +706,47 @@ class AceID @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Refresh ahead of expiry while the access token is still usable, but only
+     * once an observer has attached ([observeSession]/[observeAccount]).
+     *
+     * Runs inside the refresh lock the caller already holds in
+     * [getValidAccessToken]. A failure is swallowed (the current token is
+     * still valid) and retried at most once per [PROACTIVE_RETRY_MS].
+     */
+    private fun maybeRefreshProactively(
+        context: Context,
+        session: AidSession,
+        store: AidSessionStore,
+        leewaySeconds: Long,
+    ): String? {
+        if (!proactiveRefreshArmed) return null
+        val expiresAt = session.tokens.expiresAt ?: return null
+        if (session.tokens.refreshToken.isNullOrBlank()) return null
+        val nowMs = System.currentTimeMillis()
+        val remaining = expiresAt - nowMs / 1000L
+        if (remaining <= leewaySeconds || remaining > refreshAheadSeconds) return null
+        if (nowMs - lastProactiveAttemptMs < PROACTIVE_RETRY_MS) return null
+        lastProactiveAttemptMs = nowMs
+        return try {
+            performRefresh(context, session, store).tokens.accessToken
+        } catch (error: Exception) {
+            null
+        }
+    }
+
+    /** The `DPoP` proof header, or no headers when DPoP is not enabled. */
+    private fun dpopHeaders(method: String, url: String, accessToken: String? = null): Map<String, String> {
+        val keyPair = dpopKeyPair ?: return emptyMap()
+        return mapOf("DPoP" to keyPair.createProof(method, url, accessToken))
+    }
+
+    private fun notifyDeviceUpdate(update: AidDevicePollUpdate, onPoll: AidDevicePollCallback?) {
+        if (onPoll == null) return
+        // A throwing callback must not break the sign-in flow.
+        runCatching { onPoll.onPoll(update) }
+    }
+
     private fun performRefresh(
         context: Context,
         session: AidSession,
@@ -510,6 +768,7 @@ class AceID @JvmOverloads constructor(
             refreshToken = refreshToken,
             scope = session.tokens.scope ?: scope,
             policy = networkPolicy,
+            headers = dpopHeaders("POST", configuration.tokenEndpoint),
         )
 
         var user = session.user
@@ -562,7 +821,14 @@ class AceID @JvmOverloads constructor(
                 }
             }
 
-            val account = AidAccountClient.fetch(discover(context), token, networkPolicy)
+            val accountConfiguration = discover(context)
+            val account = AidAccountClient.fetch(
+                configuration = accountConfiguration,
+                accessToken = token,
+                policy = networkPolicy,
+                authorizationScheme = if (dpopKeyPair != null) "DPoP" else "Bearer",
+                headers = dpopHeaders("GET", accountConfiguration.userInfoEndpoint ?: "", token),
+            )
             if (account.subject != session.user.subject) {
                 throw AidException("UserInfo subject does not match the current session")
             }
@@ -618,6 +884,8 @@ class AceID @JvmOverloads constructor(
                     checks += AidConfigurationCheck("UserInfo endpoint", !configuration.userInfoEndpoint.isNullOrBlank(), configuration.userInfoEndpoint ?: "missing")
                     checks += AidConfigurationCheck("JWKS URI", !configuration.jwksUri.isNullOrBlank(), configuration.jwksUri ?: "missing")
                     checks += AidConfigurationCheck("PKCE S256", configuration.codeChallengeMethodsSupported.isEmpty() || configuration.codeChallengeMethodsSupported.contains("S256"), "S256")
+                    checks += AidConfigurationCheck("PAR endpoint", !configuration.pushedAuthorizationRequestEndpoint.isNullOrBlank(), configuration.pushedAuthorizationRequestEndpoint ?: "missing")
+                    checks += AidConfigurationCheck("Device authorization endpoint", !configuration.deviceAuthorizationEndpoint.isNullOrBlank(), configuration.deviceAuthorizationEndpoint ?: "missing")
                 },
                 onFailure = { error ->
                     checks += AidConfigurationCheck("OIDC discovery", false, error.message ?: "Discovery failed")
@@ -629,7 +897,8 @@ class AceID @JvmOverloads constructor(
     private fun discoverWithoutContext(): OidcConfiguration = discover()
 
     /** Alias of [signOut] matching the cross-platform API name. */
-    fun logout(context: Context) = signOut(context)
+    @JvmOverloads
+    fun logout(context: Context, revoke: Boolean = true) = signOut(context, revoke)
 
     /**
      * Whether an authorization transaction is waiting for its callback.
@@ -651,7 +920,41 @@ class AceID @JvmOverloads constructor(
         activeLoginCallback = null
     }
 
-    fun signOut(context: Context) {
+    /**
+     * Sign out locally, revoking the refresh token first when [revoke] is true
+     * (the default) and the provider advertises a revocation endpoint.
+     *
+     * Local sign-out always proceeds, even when revocation fails or is
+     * skipped; read [lastSignOutRevoked] to learn whether the provider
+     * accepted the revocation. Any in-flight device poll is cancelled. Like
+     * the other synchronous entry points, this blocks on network I/O when
+     * revoking, so call it from a background thread.
+     */
+    @JvmOverloads
+    fun signOut(context: Context, revoke: Boolean = true) {
+        cancelDeviceAuthorization()
+        val session = runCatching { getSession(context) }.getOrNull()
+        var revoked = false
+        if (revoke && session != null) {
+            revoked = runCatching {
+                val configuration = discover(context)
+                val endpoint = configuration.revocationEndpoint
+                if (endpoint == null) {
+                    false
+                } else {
+                    val refreshToken = session.tokens.refreshToken
+                    AidTokenClient.revoke(
+                        configuration = configuration,
+                        clientId = clientId,
+                        token = refreshToken ?: session.tokens.accessToken,
+                        tokenTypeHint = if (refreshToken != null) "refresh_token" else "access_token",
+                        policy = networkPolicy,
+                        headers = dpopHeaders("POST", endpoint, session.tokens.accessToken),
+                    )
+                }
+            }.getOrDefault(false)
+        }
+        lastSignOutRevokedValue = revoked
         val storage = AidSecureStorage(context, normalizedIssuer, clientId)
         storage.remove("session")
         storage.remove("transaction")
@@ -761,6 +1064,53 @@ class AceID @JvmOverloads constructor(
     fun restoreSessionFuture(context: Context): CompletableFuture<AidSessionState> =
         bridge.future("restoreSession") { restoreSession(context) }
 
+    /** Callback form of [requestDeviceAuthorization]. */
+    fun requestDeviceAuthorization(context: Context, callback: AidResultCallback<AidDeviceAuthorization>) =
+        bridge.callback("requestDeviceAuthorization", callback) { requestDeviceAuthorization(context) }
+
+    /** Future form of [requestDeviceAuthorization]. */
+    @RequiresApi(24)
+    fun requestDeviceAuthorizationFuture(context: Context): CompletableFuture<AidDeviceAuthorization> =
+        bridge.future("requestDeviceAuthorization") { requestDeviceAuthorization(context) }
+
+    /** Callback form of [pollDeviceToken] without poll updates. Stop it with [cancelDeviceAuthorization]. */
+    fun pollDeviceToken(
+        context: Context,
+        authorization: AidDeviceAuthorization,
+        callback: AidResultCallback<AidSession>,
+    ) = bridge.callback("pollDeviceToken", callback) { pollDeviceToken(context, authorization) }
+
+    /** Callback form of [pollDeviceToken] with poll updates. Stop it with [cancelDeviceAuthorization]. */
+    fun pollDeviceToken(
+        context: Context,
+        authorization: AidDeviceAuthorization,
+        onPoll: AidDevicePollCallback?,
+        callback: AidResultCallback<AidSession>,
+    ) = bridge.callback("pollDeviceToken", callback) { pollDeviceToken(context, authorization, onPoll) }
+
+    /**
+     * Future form of [pollDeviceToken]. Cancelling the future does not stop
+     * the poll; call [cancelDeviceAuthorization] for that.
+     */
+    @RequiresApi(24)
+    fun pollDeviceTokenFuture(
+        context: Context,
+        authorization: AidDeviceAuthorization,
+    ): CompletableFuture<AidSession> =
+        bridge.future("pollDeviceToken") { pollDeviceToken(context, authorization) }
+
+    /** Callback form of [importSession]. */
+    fun importSession(
+        context: Context,
+        tokens: AidTokens,
+        callback: AidResultCallback<AidSession>,
+    ) = bridge.callback("importSession", callback) { importSession(context, tokens) }
+
+    /** Future form of [importSession]. */
+    @RequiresApi(24)
+    fun importSessionFuture(context: Context, tokens: AidTokens): CompletableFuture<AidSession> =
+        bridge.future("importSession") { importSession(context, tokens) }
+
     /** The result is null when no usable session is stored. */
     @JvmOverloads
     fun getValidAccessTokenAsync(
@@ -846,10 +1196,13 @@ class AceID @JvmOverloads constructor(
      * called on the callback executor's thread. Close it in `onStop` or
      * `onDestroy`; an open observation keeps [observer] reachable.
      */
-    fun observeSession(observer: AidSessionObserver): Closeable = bridge.observe(
+    fun observeSession(observer: AidSessionObserver): Closeable {
+        proactiveRefreshArmed = true
+        return bridge.observe(
         AidJavaBridge.Source(sessionStateFlow, observer::onState),
-        AidJavaBridge.Source(accountState, observer::onAccount),
-    )
+            AidJavaBridge.Source(accountState, observer::onAccount),
+        )
+    }
 
     /**
      * As [observeSession], and also restores the stored session in the background.
@@ -873,8 +1226,10 @@ class AceID @JvmOverloads constructor(
     }
 
     /** Observe the signed-in account until the returned handle is closed. */
-    fun observeAccount(observer: AidAccountObserver): Closeable =
-        bridge.observe(AidJavaBridge.Source(accountState, observer::onAccount))
+    fun observeAccount(observer: AidAccountObserver): Closeable {
+        proactiveRefreshArmed = true
+        return bridge.observe(AidJavaBridge.Source(accountState, observer::onAccount))
+    }
 
     private fun readAccountCache(storage: AidSecureStorage, expectedSubject: String): AidUser? {
         val raw = storage.get("account") ?: return null

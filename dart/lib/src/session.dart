@@ -131,6 +131,13 @@ AidSessionInfo introspectSession(
     hasRefreshToken: (tokens.refreshToken ?? '').isNotEmpty,
     hasIdToken: (tokens.idToken ?? '').isNotEmpty,
     authTime: session.authTime,
+    secondsRemaining: expiresAt == null
+        ? null
+        : max(0, expiresAt - now) ~/ 1000,
+    canRefresh: (tokens.refreshToken ?? '').isNotEmpty,
+    expiringSoon: expiresAt != null &&
+        expiresAt > now &&
+        expiresAt - now <= expiryWarningSeconds * 1000,
   );
 }
 

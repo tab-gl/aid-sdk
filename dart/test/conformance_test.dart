@@ -172,4 +172,135 @@ void main() {
     expect(run,
         vector['valid']! as bool ? returnsNormally : throwsA(isA<AidError>()));
   });
+
+  final deviceFlow = vectors['device_flow']! as Vector;
+  const deviceNowMs = 1750000000000;
+
+  section('device request parse', data: deviceFlow['request_parse'],
+      (vector) {
+    final payload =
+        (vector['payload']! as Map).cast<String, Object?>();
+    final valid = vector['expectedValid'] as bool? ?? true;
+    if (!valid) {
+      expect(() => parseDeviceAuthorization(payload, nowMs: deviceNowMs),
+          throwsA(isA<AidTokenError>()));
+      return;
+    }
+    final expected = vector['expected']! as Vector;
+    final auth = parseDeviceAuthorization(payload, nowMs: deviceNowMs);
+    expect(auth.userCode, expected['userCode']);
+    expect(auth.formattedUserCode, expected['formattedUserCode']);
+    expect(auth.verificationUri, expected['verificationUri']);
+    expect(auth.verificationUriComplete, expected['verificationUriComplete']);
+    expect(auth.expiresInSeconds, expected['expiresIn']);
+    expect(auth.intervalSeconds, expected['intervalSeconds']);
+    expect(auth.expiresAt,
+        deviceNowMs + (expected['expiresIn']! as int) * 1000);
+    expect(auth.deviceCode, payload['device_code']);
+  });
+
+  section('device user code formatting',
+      data: deviceFlow['user_code_formatting'], (vector) {
+    expect(formatUserCode(vector['input']! as String), vector['expected']);
+  });
+
+  section('device poll sequence', data: deviceFlow['poll_sequence'],
+      (vector) {
+    var interval = 5.0;
+    for (final step in cases(vector['steps'])) {
+      final body = (step['body']! as Map).cast<String, Object?>();
+      switch (step['expectedState']) {
+        case 'Pending':
+          expect(deviceErrorFromPayload(body), 'authorization_pending');
+        case 'SlowDown':
+          interval += 5;
+          expect(deviceErrorFromPayload(body), 'slow_down');
+          expect(step['delaySeconds'], interval);
+          expect(AidDevicePollStatus.slowDown.value, 'SlowDown');
+        case 'ApprovedOnPhone':
+          expect(step['httpStatus'], 200);
+          final tokens = normalizeTokenResponse(body, nowMs: deviceNowMs);
+          expect(tokens.accessToken, 'device-access-token');
+        default:
+          fail('unknown expectedState ${step['expectedState']}');
+      }
+    }
+  });
+
+  section('device terminal errors', data: deviceFlow['terminal_errors'],
+      (vector) {
+    expect(vector['httpStatus'], 400);
+    final error = AidTokenError('device flow failed',
+        oauthError: vector['error']! as String);
+    expect(error.oauthError, vector['error']);
+    expect(error.code, AidErrorCode.token);
+    expect(error.category, AidErrorCategory.token);
+    expect(error.retryable, vector['retryable']);
+    expect(deviceErrorFromPayload({'error': vector['error']}),
+        vector['error']);
+  });
+
+  section('device id token audience', data: deviceFlow['id_token_audience'],
+      (vector) {
+    const now = 1750000000;
+    final payload = <String, Object?>{
+      'iss': claims['issuer'],
+      'sub': 'user-1',
+      'aud': vector['aud'],
+      'exp': now + 600,
+      'iat': now - 10,
+    };
+    void run() => validateVerifiedIdTokenClaims(
+          payload,
+          issuer: claims['issuer']! as String,
+          audience: vector['clientId']! as String,
+          nonce: null,
+          nonceRequired: false,
+          clockToleranceSeconds: claims['clockToleranceSeconds']! as int,
+          now: now,
+        );
+    expect(
+        run,
+        vector['expectedValid']! as bool
+            ? returnsNormally
+            : throwsA(isA<AidError>()));
+  });
+
+  test('device dpop proof shape', () {
+    final shape = deviceFlow['dpop_proof_shape']! as Vector;
+    final keyPair = createDpopKeyPair();
+    final proof = keyPair.createDpopProof(
+        shape['htm']! as String, shape['htu']! as String,
+        nowMs: deviceNowMs);
+    final parts = proof.split('.');
+    expect(parts.length, 3);
+    Map<String, Object?> decode(String segment) =>
+        (jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(segment))))
+                as Map)
+            .cast<String, Object?>();
+    final header = decode(parts[0]);
+    expect(header['typ'], shape['typ']);
+    expect(header['alg'], shape['alg']);
+    for (final field in strings(shape['headerFields'])) {
+      expect(header.containsKey(field), isTrue, reason: field);
+    }
+    for (final field in strings(shape['forbiddenHeaderFields'])) {
+      expect(header.containsKey(field), isFalse, reason: field);
+    }
+    final jwk = (header['jwk']! as Map).cast<String, Object?>();
+    for (final field in strings(shape['jwkFields'])) {
+      expect(jwk.containsKey(field), isTrue, reason: field);
+    }
+    expect(jwk['crv'], shape['jwkCrv']);
+    expect(jwk.containsKey('d'), isFalse);
+    expect(jwkThumbprint(jwk), keyPair.thumbprint);
+    final payload = decode(parts[1]);
+    for (final field in strings(shape['payloadFields'])) {
+      expect(payload.containsKey(field), isTrue, reason: field);
+    }
+    expect(payload['htm'], shape['htm']);
+    expect(payload['htu'], shape['htu']);
+    expect(payload['iat'], deviceNowMs ~/ 1000);
+    expect((payload['jti']! as String).isNotEmpty, isTrue);
+  });
 }

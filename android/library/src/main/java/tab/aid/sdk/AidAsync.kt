@@ -37,8 +37,33 @@ class AidAsync(private val client: AceID) {
         leewaySeconds: Long = AceID.DEFAULT_TOKEN_LEEWAY_SECONDS,
     ): String? = client.getValidAccessTokenAsync(context, leewaySeconds)
 
-    suspend fun logout(context: Context) =
-        withContext(Dispatchers.IO) { client.signOut(context) }
+    suspend fun logout(context: Context, revoke: Boolean = true) =
+        withContext(Dispatchers.IO) { client.signOut(context, revoke) }
+
+    /** Request a device authorization code for a second screen. See [AceID.requestDeviceAuthorization]. */
+    suspend fun requestDeviceAuthorization(context: Context): AidDeviceAuthorization =
+        client.requestDeviceAuthorization(context)
+
+    /** Poll until the device authorization is approved. See [AceID.pollDeviceToken]. */
+    suspend fun pollDeviceToken(
+        context: Context,
+        authorization: AidDeviceAuthorization,
+        onPoll: AidDevicePollCallback? = null,
+        intervalSeconds: Double? = null,
+    ): AidSession = client.pollDeviceToken(context, authorization, onPoll, intervalSeconds)
+
+    /** Stop an in-flight device poll. Returns whether one was running. */
+    fun cancelDeviceAuthorization(): Boolean = client.cancelDeviceAuthorization()
+
+    /** Adopt tokens obtained elsewhere as this device's session. See [AceID.importSession]. */
+    suspend fun importSession(
+        context: Context,
+        tokens: AidTokens,
+        expectedUser: AidUser? = null,
+    ): AidSession = client.importSession(context, tokens, expectedUser)
+
+    /** Credential-free expiry view of the stored session, or null when signed out. */
+    fun sessionInfo(context: Context): AidSessionInfo? = client.sessionInfo(context)
 
     suspend fun validateConfiguration(): AidConfigurationReport =
         client.validateConfiguration()

@@ -284,6 +284,9 @@ final class AidSessionInfo {
     this.hasRefreshToken = false,
     this.hasIdToken = false,
     this.authTime,
+    this.secondsRemaining,
+    this.canRefresh = false,
+    this.expiringSoon = false,
   });
 
   final AidSessionStatus status;
@@ -303,6 +306,16 @@ final class AidSessionInfo {
   /// Epoch seconds.
   final int? authTime;
 
+  /// Whole seconds until the access token expires, or null when the expiry
+  /// is unknown. Zero once the token has expired.
+  final int? secondsRemaining;
+
+  /// Whether a refresh token can renew the session without signing in again.
+  final bool canRefresh;
+
+  /// Whether the access token expires within the configured warning window.
+  final bool expiringSoon;
+
   Map<String, Object?> toJson() => {
         'status': status.value,
         'health': health.value,
@@ -318,6 +331,9 @@ final class AidSessionInfo {
         'hasRefreshToken': hasRefreshToken,
         'hasIdToken': hasIdToken,
         'authTime': authTime,
+        'secondsRemaining': secondsRemaining,
+        'canRefresh': canRefresh,
+        'expiringSoon': expiringSoon,
       };
 }
 
@@ -449,6 +465,8 @@ final class AidConfig {
     this.allowedSigningAlgorithms,
     this.storageKeyPrefix = 'aid',
     this.unknownExpiryRefreshIntervalMs = 60000,
+    this.refreshAheadSeconds = 120,
+    this.dpop = false,
   });
 
   final String issuer;
@@ -480,6 +498,14 @@ final class AidConfig {
   final String storageKeyPrefix;
   final int unknownExpiryRefreshIntervalMs;
 
+  /// Refresh this long before the access token expires when a state listener
+  /// is attached. Zero keeps the eager behavior off for sessions that expire
+  /// immediately; negative values are rejected.
+  final int refreshAheadSeconds;
+
+  /// Send RFC 9449 DPoP proofs on token and authorized requests.
+  final bool dpop;
+
   /// The same configuration with another storage.
   AidConfig withStorage(AidStorage storage) => AidConfig(
         issuer: issuer,
@@ -500,6 +526,8 @@ final class AidConfig {
         allowedSigningAlgorithms: allowedSigningAlgorithms,
         storageKeyPrefix: storageKeyPrefix,
         unknownExpiryRefreshIntervalMs: unknownExpiryRefreshIntervalMs,
+        refreshAheadSeconds: refreshAheadSeconds,
+        dpop: dpop,
       );
 }
 
@@ -515,6 +543,7 @@ final class AidServerConfig {
     this.debug = false,
     this.logger,
     this.allowedSigningAlgorithms,
+    this.dpop = false,
   });
 
   final String issuer;
@@ -526,4 +555,7 @@ final class AidServerConfig {
   final bool debug;
   final AidLogSink? logger;
   final List<String>? allowedSigningAlgorithms;
+
+  /// Send RFC 9449 DPoP proofs on token requests.
+  final bool dpop;
 }

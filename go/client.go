@@ -179,6 +179,9 @@ func ValidateConfig(cfg Config) ConfigReport {
 	if cfg.MaxRetries < 0 || cfg.MaxRetries > 5 {
 		checks = append(checks, ConfigCheck{Name: "max-retries", Status: "fail", Message: "MaxRetries must be between 0 and 5."})
 	}
+	if cfg.RefreshAheadSeconds < 0 {
+		checks = append(checks, ConfigCheck{Name: "refresh-ahead-seconds", Status: "fail", Message: "RefreshAheadSeconds must be non-negative."})
+	}
 	if cfg.ClockSkewSeconds < 0 {
 		checks = append(checks, ConfigCheck{Name: "clock-skew-seconds", Status: "fail", Message: "ClockSkewSeconds must be non-negative."})
 	} else if cfg.ClockSkewSeconds > 300 {
@@ -250,6 +253,23 @@ type Client struct {
 	verifiedClaims   map[string]any
 	inFlightRefresh  *refreshCall
 	inFlightProfile  *profileCall
+
+	refreshAheadSeconds int64
+	dpopEnabled         bool
+	dpopOnce            sync.Once
+	dpopKey             DPoPKeyPair
+	dpopKeyErr          error
+	dpopKeyMu           sync.Mutex
+
+	deviceMu       sync.Mutex
+	devicePolling  bool
+	deviceCancel   context.CancelFunc
+	deviceEpoch    uint64
+	closed         bool
+
+	proactiveMu    sync.Mutex
+	proactiveTimer *time.Timer
+	lastSignOutRevoked bool
 }
 
 // NewClient validates cfg and returns a configured public Ace ID Client.
@@ -310,6 +330,10 @@ func NewClient(cfg Config) (*Client, error) {
 	if unknownInt <= 0 {
 		unknownInt = DefaultUnknownExpiryRefreshInterval
 	}
+	refreshAhead := cfg.RefreshAheadSeconds
+	if refreshAhead == 0 {
+		refreshAhead = 120
+	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -333,6 +357,8 @@ func NewClient(cfg Config) (*Client, error) {
 		additionalOrigins:     append([]string(nil), cfg.AdditionalRedirectOrigins...),
 		allowedAlgs:           append([]string(nil), allowedAlgs...),
 		unknownExpiryInterval: unknownInt,
+		refreshAheadSeconds:   refreshAhead,
+		dpopEnabled:           cfg.DPoP,
 		httpClient:            httpClient,
 		logger:                newSDKLogger(cfg.Debug, cfg.Logger),
 		discovery:             NewDiscoveryCache(discTTL, reqTimeout, RetryPolicy{MaxRetries: maxRetries}, httpClient),
@@ -396,19 +422,34 @@ func (c *Client) CreateAuthorizationRequest(ctx context.Context, opts *Authoriza
 	if err != nil {
 		return AuthorizationRequest{}, NewError(ErrCodeDiscovery, "Invalid authorization_endpoint", WithCause(err))
 	}
-	q := authURL.Query()
-	q.Set("response_type", "code")
-	q.Set("client_id", c.clientID)
-	q.Set("redirect_uri", c.redirectURI)
-	q.Set("scope", c.scope)
-	q.Set("state", state)
-	q.Set("nonce", nonce)
-	q.Set("code_challenge", challenge)
-	q.Set("code_challenge_method", "S256")
+	params := url.Values{}
+	params.Set("response_type", "code")
+	params.Set("client_id", c.clientID)
+	params.Set("redirect_uri", c.redirectURI)
+	params.Set("scope", c.scope)
+	params.Set("state", state)
+	params.Set("nonce", nonce)
+	params.Set("code_challenge", challenge)
+	params.Set("code_challenge_method", "S256")
 	for k, v := range extraParams {
-		q.Set(k, v)
+		params.Set(k, v)
 	}
-	authURL.RawQuery = q.Encode()
+	// Pushed Authorization Requests (RFC 9126): when discovery advertises a
+	// PAR endpoint the parameters are posted there and the browser URL
+	// carries only client_id + request_uri, so nothing sensitive rides in
+	// the redirect. Without PAR the legacy query URL is used unchanged.
+	if doc.PushedAuthorizationRequestEndpoint != "" {
+		requestURI, parErr := c.pushAuthorizationRequest(ctx, doc.PushedAuthorizationRequestEndpoint, params)
+		if parErr != nil {
+			return AuthorizationRequest{}, parErr
+		}
+		q := authURL.Query()
+		q.Set("client_id", c.clientID)
+		q.Set("request_uri", requestURI)
+		authURL.RawQuery = q.Encode()
+	} else {
+		authURL.RawQuery = params.Encode()
+	}
 
 	c.logger.infof("signin.start", "Starting authorization code flow with PKCE", map[string]any{"issuer": c.issuer})
 	return AuthorizationRequest{
@@ -486,13 +527,17 @@ func (c *Client) HandleCallback(ctx context.Context, callbackURL string) (Callba
 		c.emitEvent(Event{Name: "error", Reason: "callback", Error: err})
 		return CallbackResult{}, err
 	}
+	var exchangeHeaders map[string]string
+	if proof, pErr := c.dpopProof(ctx, http.MethodPost, doc.TokenEndpoint, ""); pErr == nil && proof != "" {
+		exchangeHeaders = map[string]string{"DPoP": proof}
+	}
 	tokens, err := postTokenForm(ctx, c.httpClient, doc.TokenEndpoint, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {params.Code},
 		"redirect_uri":  {tx.RedirectURI},
 		"client_id":     {c.clientID},
 		"code_verifier": {tx.CodeVerifier},
-	}, nil, c.requestTimeout, "")
+	}, exchangeHeaders, c.requestTimeout, "")
 	if err != nil {
 		c.emitEvent(Event{Name: "error", Reason: "callback", Error: err})
 		return CallbackResult{}, err
@@ -617,11 +662,14 @@ func (c *Client) OnAuthStateChange(listener func(SessionState)) func() {
 		listener(c.GetAuthState())
 	}()
 
-	return func() {
+	unsub := func() {
 		c.mu.Lock()
 		delete(c.stateListeners, id)
 		c.mu.Unlock()
+		c.scheduleProactiveRefresh()
 	}
+	c.scheduleProactiveRefresh()
+	return unsub
 }
 
 // On subscribes to lifecycle events ("login", "logout", "refresh", "error").
@@ -768,7 +816,11 @@ func (c *Client) performRefresh(ctx context.Context) (Session, error) {
 		form.Set("scope", session.Tokens.Scope)
 	}
 
-	tokens, err := postTokenForm(ctx, c.httpClient, doc.TokenEndpoint, form, nil, c.requestTimeout, prevRT)
+	var refreshHeaders map[string]string
+	if proof, pErr := c.dpopProof(ctx, http.MethodPost, doc.TokenEndpoint, ""); pErr == nil && proof != "" {
+		refreshHeaders = map[string]string{"DPoP": proof}
+	}
+	tokens, err := postTokenForm(ctx, c.httpClient, doc.TokenEndpoint, form, refreshHeaders, c.requestTimeout, prevRT)
 	if err != nil {
 		var ae *Error
 		if errors.As(err, &ae) && ae.OAuthError == "invalid_grant" {
@@ -947,12 +999,25 @@ func (c *Client) performFetchProfile(ctx context.Context, session Session) (User
 		}
 		return User{}, NewError(ErrCodeAuthentication, "No usable access token for UserInfo request")
 	}
+	authFor := func(tok string) (string, string) {
+		if IsDPoPBoundToken(currentTokenType(c.GetSession())) && c.dpopEnabled {
+			if proof, pErr := c.dpopProof(ctx, http.MethodGet, doc.UserInfoEndpoint, tok); pErr == nil && proof != "" {
+				return "DPoP " + tok, proof
+			}
+		}
+		return AuthorizationScheme(currentTokenType(c.GetSession())) + " " + tok, ""
+	}
+	authHeader, proof := authFor(token)
+	profileHeaders := map[string]string{"Authorization": authHeader, "Accept": "application/json"}
+	if proof != "" {
+		profileHeaders["DPoP"] = proof
+	}
 	resp, err := doRequestWithRetry(
 		ctx,
 		c.httpClient,
 		http.MethodGet,
 		doc.UserInfoEndpoint,
-		map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json"},
+		profileHeaders,
 		nil,
 		c.requestTimeout,
 		DefaultMaxResponseBytes,
@@ -995,8 +1060,28 @@ func (c *Client) performFetchProfile(ctx context.Context, session Session) (User
 	return user, nil
 }
 
+// SignOutOptions customizes SignOut. Revoke defaults to true; when false
+// the refresh token is not sent to the revocation endpoint.
+type SignOutOptions struct {
+	RedirectTo string
+	Revoke     *bool
+}
+
 // SignOut clears local session state, best-effort revokes the refresh token, and returns an end-session URL if advertised.
 func (c *Client) SignOut(ctx context.Context, redirectTo string) (string, error) {
+	url, err := c.SignOutWithOptions(ctx, SignOutOptions{RedirectTo: redirectTo})
+	return url, err
+}
+
+// SignOutWithOptions signs out with options (revoke default true). The
+// revocation outcome is reported by LastSignOutRevoked.
+func (c *Client) SignOutWithOptions(ctx context.Context, opts SignOutOptions) (string, error) {
+	redirectTo := opts.RedirectTo
+	revoke := true
+	if opts.Revoke != nil {
+		revoke = *opts.Revoke
+	}
+	c.CancelDeviceAuthorization()
 	session := c.GetSession()
 	c.clearSession("local")
 	_ = c.storage.Remove(c.transactionKey)
@@ -1011,14 +1096,19 @@ func (c *Client) SignOut(ctx context.Context, redirectTo string) (string, error)
 	}
 
 	var endSession string
+	c.setLastSignOutRevoked(false)
 	if doc, err := c.discovery.Get(ctx, c.issuer, false); err == nil {
-		if doc.RevocationEndpoint != "" && session != nil && session.Tokens.RefreshToken != "" {
-			_, _ = doRequestWithRetry(
+		if revoke && doc.RevocationEndpoint != "" && session != nil && session.Tokens.RefreshToken != "" {
+			revokeHeaders := map[string]string{"Content-Type": "application/x-www-form-urlencoded"}
+			if proof, pErr := c.dpopProof(ctx, http.MethodPost, doc.RevocationEndpoint, ""); pErr == nil && proof != "" {
+				revokeHeaders["DPoP"] = proof
+			}
+			resp, rErr := doRequestWithRetry(
 				ctx,
 				c.httpClient,
 				http.MethodPost,
 				doc.RevocationEndpoint,
-				map[string]string{"Content-Type": "application/x-www-form-urlencoded"},
+				revokeHeaders,
 				[]byte(url.Values{
 					"token":           {session.Tokens.RefreshToken},
 					"client_id":       {c.clientID},
@@ -1028,6 +1118,9 @@ func (c *Client) SignOut(ctx context.Context, redirectTo string) (string, error)
 				MaxTokenResponseBytes,
 				RetryPolicy{MaxRetries: 0},
 			)
+			if rErr == nil && resp.Status >= 200 && resp.Status < 300 {
+				c.setLastSignOutRevoked(true)
+			}
 		}
 		endSession = doc.EndSessionEndpoint
 	}
@@ -1115,7 +1208,7 @@ func (a *authorizedRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 		return a.base.RoundTrip(req)
 	}
 	firstReq := req.Clone(req.Context())
-	firstReq.Header.Set("Authorization", "Bearer "+token)
+	firstReq.Header.Set("Authorization", a.client.authorizationHeader(req.Context(), firstReq, token))
 	resp, err := a.base.RoundTrip(firstReq)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		return resp, err
@@ -1137,18 +1230,173 @@ func (a *authorizedRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 		}
 		retryReq.Body = body
 	}
-	retryReq.Header.Set("Authorization", "Bearer "+refreshed.Tokens.AccessToken)
+	retryReq.Header.Set("Authorization", a.client.authorizationHeader(req.Context(), retryReq, refreshed.Tokens.AccessToken))
 	return a.base.RoundTrip(retryReq)
 }
 
-// Close clears all listeners and cached verified claims.
+// Close clears all listeners, cancels any in-flight device poll and the
+// proactive-refresh timer, and clears cached verified claims.
 func (c *Client) Close() {
+	c.CancelDeviceAuthorization()
+	c.stopProactiveTimer()
+	c.deviceMu.Lock()
+	c.closed = true
+	c.deviceMu.Unlock()
 	c.mu.Lock()
 	c.stateListeners = make(map[uint64]func(SessionState))
 	c.eventListeners = make(map[string]map[uint64]func(Event))
 	c.verifiedIDToken = ""
 	c.verifiedClaims = nil
 	c.mu.Unlock()
+}
+
+func (c *Client) setLastSignOutRevoked(v bool) {
+	c.mu.Lock()
+	c.lastSignOutRevoked = v
+	c.mu.Unlock()
+}
+
+// LastSignOutRevoked reports whether the most recent SignOut revoked the
+// refresh token at the revocation endpoint (2xx).
+func (c *Client) LastSignOutRevoked() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastSignOutRevoked
+}
+
+func (c *Client) isClosed() bool {
+	c.deviceMu.Lock()
+	defer c.deviceMu.Unlock()
+	return c.closed
+}
+
+// scheduleProactiveRefresh (re)arms the single proactive-refresh timer.
+// It arms only while a state observer is attached, mirroring the browser
+// SDK: without an observer the app polls via GetValidAccessToken anyway,
+// and a background timer in a server process would be surprising.
+func (c *Client) scheduleProactiveRefresh() {
+	if c.isClosed() {
+		return
+	}
+	c.mu.Lock()
+	hasListeners := len(c.stateListeners) > 0
+	status := c.state.Status
+	c.mu.Unlock()
+	if !hasListeners || status == StatusRefreshFailed {
+		return
+	}
+	session := c.GetSession()
+	if session == nil || session.Tokens.RefreshToken == "" || session.Tokens.ExpiresAt == nil {
+		return
+	}
+	delayMs := *session.Tokens.ExpiresAt - time.Now().UnixMilli() - c.refreshAheadSeconds*1000
+	if delayMs < 0 {
+		delayMs = 0
+	}
+	c.proactiveMu.Lock()
+	defer c.proactiveMu.Unlock()
+	if c.proactiveTimer != nil {
+		c.proactiveTimer.Stop()
+	}
+	c.proactiveTimer = time.AfterFunc(time.Duration(delayMs)*time.Millisecond, func() {
+		if c.isClosed() {
+			return
+		}
+		c.proactiveMu.Lock()
+		c.proactiveTimer = nil
+		c.proactiveMu.Unlock()
+		_, _ = c.Refresh(context.Background())
+	})
+}
+
+func (c *Client) stopProactiveTimer() {
+	c.proactiveMu.Lock()
+	defer c.proactiveMu.Unlock()
+	if c.proactiveTimer != nil {
+		c.proactiveTimer.Stop()
+		c.proactiveTimer = nil
+	}
+}
+
+// currentTokenType returns the stored session's token type, or "Bearer".
+func currentTokenType(session *Session) string {
+	if session != nil && session.Tokens.TokenType != "" {
+		return session.Tokens.TokenType
+	}
+	return "Bearer"
+}
+
+// authorizationHeader builds the Authorization header value for a
+// transport-level request, attaching a DPoP proof for bound tokens.
+func (c *Client) authorizationHeader(ctx context.Context, req *http.Request, token string) string {
+	if token == "" {
+		return ""
+	}
+	session := c.GetSession()
+	if IsDPoPBoundToken(currentTokenType(session)) && c.dpopEnabled && req != nil && req.URL != nil {
+		if proof, err := c.dpopProof(ctx, req.Method, req.URL.String(), token); err == nil && proof != "" {
+			req.Header.Set("DPoP", proof)
+		}
+	}
+	return AuthorizationScheme(currentTokenType(session)) + " " + token
+}
+
+// dpopProof mints a DPoP proof when enabled; otherwise returns "". The
+// key pair is generated lazily once and kept in memory only.
+func (c *Client) dpopProof(ctx context.Context, method, url, accessToken string) (string, error) {
+	if !c.dpopEnabled {
+		return "", nil
+	}
+	c.dpopKeyMu.Lock()
+	if c.dpopKey.private == nil && c.dpopKeyErr == nil {
+		c.dpopKey, c.dpopKeyErr = CreateDPoPKeyPair()
+	}
+	kp := c.dpopKey
+	err := c.dpopKeyErr
+	c.dpopKeyMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return kp.CreateDPoPProof(method, url, accessToken, time.Now())
+}
+
+// pushAuthorizationRequest posts the authorization parameters to the PAR
+// endpoint (RFC 9126 §2) and returns the request_uri.
+func (c *Client) pushAuthorizationRequest(ctx context.Context, parEndpoint string, params url.Values) (string, error) {
+	resp, err := doRequestWithRetry(
+		ctx,
+		c.httpClient,
+		http.MethodPost,
+		parEndpoint,
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+		[]byte(params.Encode()),
+		c.requestTimeout,
+		MaxTokenResponseBytes,
+		RetryPolicy{MaxRetries: 0},
+	)
+	if err != nil {
+		return "", NewError(ErrCodeToken, "Pushed authorization request failed", WithCause(err))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		return "", NewError(ErrCodeToken, "Pushed authorization request returned invalid JSON", WithCause(err))
+	}
+	if resp.Status < 200 || resp.Status >= 300 {
+		oauthErr, _ := payload["error"].(string)
+		msg := "Pushed authorization request error"
+		if oauthErr != "" {
+			msg += ": " + oauthErr
+		}
+		if desc, ok := payload["error_description"].(string); ok && desc != "" {
+			msg += " — " + desc
+		}
+		return "", NewError(ErrCodeToken, msg, WithOAuthError(oauthErr))
+	}
+	requestURI, _ := payload["request_uri"].(string)
+	if requestURI == "" {
+		return "", NewError(ErrCodeToken, "Pushed authorization request response is missing \"request_uri\"")
+	}
+	return requestURI, nil
 }
 
 func (c *Client) saveSession(session Session) error {
@@ -1216,6 +1464,7 @@ func (c *Client) setState(next SessionState) SessionState {
 			f(next)
 		}(fn)
 	}
+	c.scheduleProactiveRefresh()
 	return next
 }
 
@@ -1273,6 +1522,11 @@ type ServerClient struct {
 	httpClient     *http.Client
 	discovery      *DiscoveryCache
 	jwks           *JWKSCache
+
+	dpopEnabled bool
+	dpopKey     DPoPKeyPair
+	dpopKeyErr  error
+	dpopKeyMu   sync.Mutex
 }
 
 // NewServerClient constructs a confidential Ace ID ServerClient.
@@ -1320,7 +1574,34 @@ func NewServerClient(cfg ServerConfig) (*ServerClient, error) {
 		httpClient:     hc,
 		discovery:      NewDiscoveryCache(DefaultDiscoveryCacheTTL, timeout, RetryPolicy{MaxRetries: retries}, hc),
 		jwks:           NewJWKSCache(timeout, hc),
+		dpopEnabled:    cfg.DPoP,
 	}, nil
+}
+
+// dpopProof mints a server-side DPoP proof when enabled.
+func (s *ServerClient) dpopProof(method, url, accessToken string) (string, error) {
+	if !s.dpopEnabled {
+		return "", nil
+	}
+	s.dpopKeyMu.Lock()
+	if s.dpopKey.private == nil && s.dpopKeyErr == nil {
+		s.dpopKey, s.dpopKeyErr = CreateDPoPKeyPair()
+	}
+	kp := s.dpopKey
+	err := s.dpopKeyErr
+	s.dpopKeyMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return kp.CreateDPoPProof(method, url, accessToken, time.Now())
+}
+
+func (s *ServerClient) tokenHeaders(endpoint string) map[string]string {
+	headers := map[string]string{"Authorization": s.basicAuthHeader()}
+	if proof, err := s.dpopProof(http.MethodPost, endpoint, ""); err == nil && proof != "" {
+		headers["DPoP"] = proof
+	}
+	return headers
 }
 
 func (s *ServerClient) basicAuthHeader() string {
@@ -1389,7 +1670,7 @@ func (s *ServerClient) ExchangeCode(ctx context.Context, code, redirectURI, code
 	if codeVerifier != "" {
 		form.Set("code_verifier", codeVerifier)
 	}
-	return postTokenForm(ctx, s.httpClient, doc.TokenEndpoint, form, map[string]string{"Authorization": s.basicAuthHeader()}, s.requestTimeout, "")
+	return postTokenForm(ctx, s.httpClient, doc.TokenEndpoint, form, s.tokenHeaders(doc.TokenEndpoint), s.requestTimeout, "")
 }
 
 // VerifyIDToken cryptographically verifies an ID token and returns the normalized User.
@@ -1442,11 +1723,13 @@ func (s *ServerClient) Refresh(ctx context.Context, refreshToken, scope string) 
 	if scope != "" {
 		form.Set("scope", scope)
 	}
-	return postTokenForm(ctx, s.httpClient, doc.TokenEndpoint, form, map[string]string{"Authorization": s.basicAuthHeader()}, s.requestTimeout, refreshToken)
+	return postTokenForm(ctx, s.httpClient, doc.TokenEndpoint, form, s.tokenHeaders(doc.TokenEndpoint), s.requestTimeout, refreshToken)
 }
 
-// UserInfo fetches the UserInfo endpoint with a Bearer access token.
-func (s *ServerClient) UserInfo(ctx context.Context, accessToken string) (User, error) {
+// UserInfo fetches the UserInfo endpoint with an access token. tokenType
+// selects the Authorization scheme ("DPoP" for proof-bound tokens, Bearer
+// otherwise); a proof is attached when DPoP is enabled.
+func (s *ServerClient) UserInfo(ctx context.Context, accessToken string, tokenType ...string) (User, error) {
 	if accessToken == "" {
 		return User{}, NewError(ErrCodeAuthentication, "accessToken is required")
 	}
@@ -1457,12 +1740,22 @@ func (s *ServerClient) UserInfo(ctx context.Context, accessToken string) (User, 
 	if doc.UserInfoEndpoint == "" {
 		return User{}, NewError(ErrCodeDiscovery, "Discovery document is missing \"userinfo_endpoint\"")
 	}
+	tt := "Bearer"
+	if len(tokenType) > 0 && tokenType[0] != "" {
+		tt = tokenType[0]
+	}
+	userinfoHeaders := map[string]string{"Authorization": AuthorizationScheme(tt) + " " + accessToken, "Accept": "application/json"}
+	if IsDPoPBoundToken(tt) {
+		if proof, pErr := s.dpopProof(http.MethodGet, doc.UserInfoEndpoint, accessToken); pErr == nil && proof != "" {
+			userinfoHeaders["DPoP"] = proof
+		}
+	}
 	resp, err := doRequestWithRetry(
 		ctx,
 		s.httpClient,
 		http.MethodGet,
 		doc.UserInfoEndpoint,
-		map[string]string{"Authorization": "Bearer " + accessToken, "Accept": "application/json"},
+		userinfoHeaders,
 		nil,
 		s.requestTimeout,
 		DefaultMaxResponseBytes,

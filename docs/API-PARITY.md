@@ -7,18 +7,18 @@
 
 | SDK | Entry Point(s) Audited | Public Exports | Client Methods | Server Client Methods | Shared Conformance Runner |
 | --- | --- | ---: | ---: | ---: | --- |
-| **TypeScript / JS** | `src/index.ts`, `src/react/index.ts`, `src/server/index.ts`, `src/testing/oidc-mock.ts`, `src/diagnostics.ts` | 158 | 36 | 7 | `test/conformance.test.ts` |
-| **Python** | `python/src/ace_id/__init__.py`, `python/src/ace_id/client.py` | 77 | 25 | 7 | `python/tests/test_conformance.py` |
-| **Go** | `go/*.go` (excluding `*_test.go`) | 136 | 19 | 7 | `go/conformance_test.go` |
-| **Rust** | `rust/src/lib.rs`, `rust/src/client.rs` | 64 | 20 | 8 | `rust/tests/conformance.rs` |
-| **Dart** | `dart/lib/ace_id.dart` and the libraries it exports | 95 | 28 | 7 | `dart/test/conformance_test.dart` |
-| **PHP** | `php/src/` (PSR-4 classes, excluding `Internal`) | 57 | 26 | 7 | `php/tests/ConformanceTest.php` |
+| **TypeScript / JS** | `src/index.ts`, `src/react/index.ts`, `src/server/index.ts`, `src/testing/oidc-mock.ts`, `src/diagnostics.ts` | 175 | 40 | 7 | `test/conformance.test.ts` |
+| **Python** | `python/src/ace_id/__init__.py`, `python/src/ace_id/client.py` | 92 | 30 | 7 | `python/tests/test_conformance.py` |
+| **Go** | `go/*.go` (excluding `*_test.go`) | 159 | 25 | 7 | `go/conformance_test.go` |
+| **Rust** | `rust/src/lib.rs`, `rust/src/client.rs` | 80 | 26 | 9 | `rust/tests/conformance.rs` |
+| **Dart** | `dart/lib/ace_id.dart` and the libraries it exports | 106 | 33 | 7 | `dart/test/conformance_test.dart` |
+| **PHP** | `php/src/` (PSR-4 classes, excluding `Internal`) | 62 | 31 | 7 | `php/tests/ConformanceTest.php` |
 
-_Note on mobile SDKs:_ Android/Kotlin and Java (`android/`) and iOS/Swift (`Sources/AceID/`) are released on coordinated version `0.2.7` with native browser-session OIDC flows and dedicated CI workflows (`.github/workflows/android.yml`, `.github/workflows/ios.yml`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (`flutter/`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (`.github/workflows/flutter.yml`) cover the browser session, links and secure storage.
+_Note on mobile SDKs:_ Android/Kotlin and Java (`android/`) and iOS/Swift (`Sources/AceID/`) are released on coordinated version `0.2.8` with native browser-session OIDC flows and dedicated CI workflows (`.github/workflows/android.yml`, `.github/workflows/ios.yml`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (`flutter/`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (`.github/workflows/flutter.yml`) cover the browser session, links and secure storage.
 
 ## 2. Shared OIDC Conformance Vector Coverage (`conformance/oidc-vectors.json`)
 
-Every Tier-1 SDK above executes the exact same **139 protocol and security test vectors** from `conformance/oidc-vectors.json` (version `0.2.7`):
+Every Tier-1 SDK above executes the exact same **154 protocol and security test vectors** from `conformance/oidc-vectors.json` (version `0.2.8`):
 
 | Conformance Category | Vector Count | What It Proves |
 | --- | ---: | --- |
@@ -33,6 +33,7 @@ Every Tier-1 SDK above executes the exact same **139 protocol and security test 
 | Secret-Safe Redaction | 1 | Sensitive keys, standalone & embedded JWTs, Bearer headers, and URL query/fragment scrubbing |
 | Session Refresh Policy | 5 | Known-expiry leeway + unknown-expiry refresh interval gating |
 | `Retry-After` Differential Parsing | 11 | Identical delta-seconds & RFC 7231 IMF-fixdate parsing; rejects negative, NaN, Infinity, whitespace, malformed |
+| Device Authorization Grant (RFC 8628) | 15 | Device response parse, grouped user code, pending → slow_down → approved polling, denied/expired terminal errors, ID-token audience check, DPoP proof shape |
 | DNS-Rebinding / Resolved-IP SSRF | 10 | Rejects resolved metadata, RFC 1918, loopback-on-non-loopback, IPv4-mapped IPv6, NAT64, link-local, and dual-record private IPs |
 
 ## 3. Verified Capability Matrix (Symbol-Backed)

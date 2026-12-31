@@ -34,6 +34,8 @@ final class AidServerClient
     private readonly TransportInterface $transport;
     private readonly DiscoveryCache $discovery;
     private readonly JwksCache $jwksCache;
+    private ?DpopKeyPair $dpopKey = null;
+    private ?\Throwable $dpopError = null;
 
     /** @throws AidError when the configuration is invalid */
     public function __construct(
@@ -198,20 +200,27 @@ final class AidServerClient
     /**
      * Fetch the UserInfo profile. Compare its `sub` with the verified ID token.
      *
+     * A DPoP-bound token is presented with the `DPoP` scheme when $tokenType
+     * says so; the scheme defaults to `Bearer`.
+     *
      * @throws AidError
      */
-    public function userInfo(#[\SensitiveParameter] string $accessToken): AidUser
+    public function userInfo(#[\SensitiveParameter] string $accessToken, ?string $tokenType = null): AidUser
     {
         if ($accessToken === '') {
             throw new AidAuthenticationError('accessToken is required');
         }
         $endpoint = self::endpoint($this->discovery(), 'userinfo_endpoint');
+        $scheme = $tokenType !== null && strtolower($tokenType) === 'dpop' ? 'DPoP' : 'Bearer';
+        $headers = $this->dpopHeaders('GET', $endpoint, $accessToken);
+        $headers['Authorization'] = "{$scheme} {$accessToken}";
+        $headers['Accept'] = 'application/json';
         try {
             $response = Http::request(
                 $this->transport,
                 'GET',
                 $endpoint,
-                ['Authorization' => "Bearer {$accessToken}", 'Accept' => 'application/json'],
+                $headers,
                 timeoutSeconds: $this->config->requestTimeoutSeconds,
                 retry: new RetryPolicy(maxRetries: 1),
             );
@@ -247,7 +256,8 @@ final class AidServerClient
             $this->config->requestTimeoutSeconds,
             $failureMessage,
             $previousRefreshToken,
-            ['Authorization' => "Basic {$credentials}"],
+            ['Authorization' => "Basic {$credentials}"]
+                + $this->dpopHeaders('POST', self::endpoint($discovery, 'token_endpoint')),
         );
     }
 
@@ -259,5 +269,33 @@ final class AidServerClient
     {
         $value = $discovery[$name] ?? null;
         return is_string($value) ? $value : throw new AidDiscoveryError("Discovery document is missing \"{$name}\"");
+    }
+
+    /**
+     * DPoP proof headers for one request, or none when DPoP is disabled.
+     *
+     * Keys are created lazily and kept only in memory; a creation failure is
+     * remembered and rethrown as a token error on every use.
+     *
+     * @return array<string, string>
+     * @throws AidTokenError
+     */
+    private function dpopHeaders(string $method, string $url, #[\SensitiveParameter] ?string $accessToken = null): array
+    {
+        if (!$this->config->dpop) {
+            return [];
+        }
+        if ($this->dpopError !== null) {
+            throw new AidTokenError('Failed to create a DPoP proof', $this->dpopError);
+        }
+        try {
+            $key = $this->dpopKey ??= DpopKeyPair::create();
+            return ['DPoP' => $key->createProof($method, $url, $accessToken)];
+        } catch (AidTokenError) {
+            throw;
+        } catch (\Throwable $error) {
+            $this->dpopError = $error;
+            throw new AidTokenError('Failed to create a DPoP proof', $error);
+        }
     }
 }

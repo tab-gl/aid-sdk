@@ -1,11 +1,14 @@
 use ace_id::http::parse_retry_after_ms;
 use ace_id::redirect::validate_resolved_ips;
 use ace_id::{
-    assert_callback_url, create_code_challenge, is_retryable_status, normalize_issuer,
-    normalize_return_to, redact_json, redact_url, resolve_signing_algorithms,
-    should_refresh_token, validate_verified_id_token_claims, AidError, AidErrorCode, AidTokens,
-    VerifyIdTokenOptions,
+    assert_callback_url, create_code_challenge, create_dpop_key_pair, device_error_from_payload,
+    format_user_code, is_retryable_status, jwk_thumbprint, normalize_issuer, normalize_return_to,
+    normalize_token_response, parse_device_authorization, redact_json, redact_url,
+    resolve_signing_algorithms, should_refresh_token, validate_verified_id_token_claims, AidError,
+    AidErrorCategory, AidErrorCode, AidTokens, DevicePollStatus, VerifyIdTokenOptions,
 };
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::net::IpAddr;
@@ -26,6 +29,91 @@ struct ConformanceVectors {
     session_refresh_policy: Vec<RefreshPolicyCase>,
     retry_after_parsing: RetryAfterSpec,
     dns_rebinding_validation: Vec<DnsRebindingCase>,
+    device_flow: DeviceFlowSpec,
+}
+
+#[derive(Deserialize)]
+struct DeviceFlowSpec {
+    request_parse: Vec<DeviceRequestParseCase>,
+    user_code_formatting: Vec<UserCodeCase>,
+    poll_sequence: Vec<PollSequenceCase>,
+    terminal_errors: Vec<TerminalErrorCase>,
+    id_token_audience: Vec<AudienceCase>,
+    dpop_proof_shape: DpopShapeSpec,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceRequestParseCase {
+    id: String,
+    payload: Map<String, Value>,
+    expected: Option<DeviceRequestExpected>,
+    expected_valid: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceRequestExpected {
+    user_code: String,
+    formatted_user_code: String,
+    verification_uri: String,
+    verification_uri_complete: String,
+    expires_in: f64,
+    interval_seconds: f64,
+}
+
+#[derive(Deserialize)]
+struct UserCodeCase {
+    id: String,
+    input: String,
+    expected: String,
+}
+
+#[derive(Deserialize)]
+struct PollSequenceCase {
+    id: String,
+    steps: Vec<PollStepCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PollStepCase {
+    http_status: u16,
+    body: Map<String, Value>,
+    expected_state: String,
+    delay_seconds: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalErrorCase {
+    id: String,
+    error: String,
+    http_status: u16,
+    retryable: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AudienceCase {
+    id: String,
+    aud: String,
+    client_id: String,
+    expected_valid: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DpopShapeSpec {
+    typ: String,
+    alg: String,
+    htm: String,
+    htu: String,
+    header_fields: Vec<String>,
+    jwk_fields: Vec<String>,
+    jwk_crv: String,
+    payload_fields: Vec<String>,
+    forbidden_header_fields: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -368,6 +456,158 @@ fn shared_oidc_conformance_vectors() {
             "retry_after {}",
             tc.id
         );
+    }
+
+    let device_now_ms = 1_750_000_000_000i64;
+    for tc in &v.device_flow.request_parse {
+        let valid = tc.expected_valid.unwrap_or(true);
+        let res = parse_device_authorization(&tc.payload, device_now_ms);
+        if valid {
+            let auth = res.unwrap_or_else(|e| panic!("device parse {} should pass: {e:?}", tc.id));
+            let expected = tc.expected.as_ref().expect("valid case has expected");
+            assert_eq!(auth.user_code, expected.user_code, "device user_code {}", tc.id);
+            assert_eq!(
+                auth.formatted_user_code, expected.formatted_user_code,
+                "device formatted {}", tc.id
+            );
+            assert_eq!(auth.verification_uri, expected.verification_uri, "device uri {}", tc.id);
+            assert_eq!(
+                auth.verification_uri_complete, expected.verification_uri_complete,
+                "device complete uri {}", tc.id
+            );
+            assert_eq!(auth.expires_in_seconds, expected.expires_in, "device expires {}", tc.id);
+            assert_eq!(auth.interval_seconds, expected.interval_seconds, "device interval {}", tc.id);
+            assert_eq!(
+                auth.expires_at,
+                device_now_ms + (expected.expires_in * 1000.0) as i64,
+                "device expires_at {}",
+                tc.id
+            );
+            assert_eq!(
+                auth.device_code.as_str(),
+                tc.payload["device_code"].as_str().unwrap(),
+                "device code {}",
+                tc.id
+            );
+        } else {
+            assert!(res.is_err(), "device parse {} should fail", tc.id);
+        }
+    }
+
+    for tc in &v.device_flow.user_code_formatting {
+        assert_eq!(format_user_code(&tc.input), tc.expected, "user code {}", tc.id);
+    }
+
+    for seq in &v.device_flow.poll_sequence {
+        let mut interval = 5.0f64;
+        for step in &seq.steps {
+            match step.expected_state.as_str() {
+                "Pending" => {
+                    assert_eq!(
+                        device_error_from_payload(&step.body),
+                        Some("authorization_pending"),
+                        "poll {} pending",
+                        seq.id
+                    );
+                }
+                "SlowDown" => {
+                    interval += 5.0;
+                    assert_eq!(
+                        device_error_from_payload(&step.body),
+                        Some("slow_down"),
+                        "poll {} slow_down",
+                        seq.id
+                    );
+                    if let Some(delay) = step.delay_seconds {
+                        assert_eq!(interval, delay, "poll {} delay", seq.id);
+                    }
+                    assert_eq!(DevicePollStatus::SlowDown.as_str(), "SlowDown");
+                }
+                "ApprovedOnPhone" => {
+                    assert_eq!(step.http_status, 200, "poll {} approved status", seq.id);
+                    let tokens = normalize_token_response(&step.body, None, device_now_ms)
+                        .unwrap_or_else(|e| panic!("poll {} approved tokens: {e:?}", seq.id));
+                    assert_eq!(tokens.access_token, "device-access-token");
+                }
+                other => panic!("poll {} unknown expectedState {other}", seq.id),
+            }
+        }
+    }
+
+    for tc in &v.device_flow.terminal_errors {
+        assert_eq!(tc.http_status, 400, "terminal {} status", tc.id);
+        let err = AidError::token("device flow failed").with_oauth_error(tc.error.clone());
+        assert_eq!(err.oauth_error.as_deref(), Some(tc.error.as_str()), "terminal {}", tc.id);
+        assert_eq!(err.category, AidErrorCategory::Token, "terminal {} category", tc.id);
+        assert_eq!(err.retryable, tc.retryable, "terminal {} retryable", tc.id);
+        assert_eq!(device_error_from_payload(&json!({ "error": &tc.error })), Some(tc.error.as_str()), "terminal {} payload", tc.id);
+    }
+
+    for tc in &v.device_flow.id_token_audience {
+        let claims = json!({
+            "iss": v.id_token_claims.issuer,
+            "sub": "user-1",
+            "aud": tc.aud,
+            "exp": now_sec + 600,
+            "iat": now_sec - 10,
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let res = validate_verified_id_token_claims(
+            &claims,
+            &VerifyIdTokenOptions {
+                id_token: "",
+                jwks_uri: "",
+                issuer: &v.id_token_claims.issuer,
+                audience: &tc.client_id,
+                nonce: None,
+                nonce_required: false,
+                clock_tolerance_seconds: v.id_token_claims.clock_tolerance_seconds,
+                max_age_seconds: None,
+                algorithms: &[],
+            },
+            now_sec,
+        );
+        assert_eq!(res.is_ok(), tc.expected_valid, "audience {}", tc.id);
+    }
+
+    {
+        let shape = &v.device_flow.dpop_proof_shape;
+        let key_pair = create_dpop_key_pair().expect("create dpop key pair");
+        let proof = key_pair
+            .create_dpop_proof(shape.htm.as_str(), shape.htu.as_str(), "", device_now_ms)
+            .expect("create dpop proof");
+        let parts: Vec<&str> = proof.split('.').collect();
+        assert_eq!(parts.len(), 3, "dpop proof segments");
+        let decode = |segment: &str| -> Map<String, Value> {
+            let raw = URL_SAFE_NO_PAD.decode(segment).expect("b64url segment");
+            serde_json::from_slice(&raw).expect("json segment")
+        };
+        let header = decode(parts[0]);
+        assert_eq!(header["typ"], shape.typ, "dpop typ");
+        assert_eq!(header["alg"], shape.alg, "dpop alg");
+        for field in &shape.header_fields {
+            assert!(header.contains_key(field), "dpop header field {field}");
+        }
+        for field in &shape.forbidden_header_fields {
+            assert!(!header.contains_key(field), "dpop header must not contain {field}");
+        }
+        let jwk = header["jwk"].as_object().expect("dpop jwk object");
+        for field in &shape.jwk_fields {
+            assert!(jwk.contains_key(field), "dpop jwk field {field}");
+        }
+        assert_eq!(jwk["crv"], shape.jwk_crv, "dpop jwk crv");
+        assert!(!jwk.contains_key("d"), "dpop jwk must not contain private key");
+        assert_eq!(jwk_thumbprint(jwk), key_pair.thumbprint(), "dpop thumbprint");
+        let claims = decode(parts[1]);
+        for field in &shape.payload_fields {
+            assert!(claims.contains_key(field), "dpop payload field {field}");
+        }
+        assert_eq!(claims["htm"], shape.htm, "dpop htm");
+        assert_eq!(claims["htu"], shape.htu, "dpop htu");
+        assert_eq!(claims["iat"].as_i64(), Some(device_now_ms / 1000), "dpop iat");
+        assert!(claims["jti"].as_str().is_some_and(|s| !s.is_empty()), "dpop jti");
     }
 
     for tc in &v.dns_rebinding_validation {

@@ -1,6 +1,7 @@
 package aceid
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"os"
@@ -9,6 +10,52 @@ import (
 	"testing"
 	"time"
 )
+
+type deviceFlowVectors struct {
+	RequestParse []struct {
+		ID      string         `json:"id"`
+		Payload       map[string]any `json:"payload"`
+		ExpectedValid *bool          `json:"expectedValid"`
+		Error         string         `json:"error"`
+	} `json:"request_parse"`
+	UserCodeFormatting []struct {
+		ID       string `json:"id"`
+		Input    string `json:"input"`
+		Expected string `json:"expected"`
+	} `json:"user_code_formatting"`
+	PollSequence []struct {
+		ID    string `json:"id"`
+		Steps []struct {
+			HTTPStatus    int            `json:"httpStatus"`
+			Body          map[string]any `json:"body"`
+			ExpectedState string         `json:"expectedState"`
+			DelaySeconds  float64        `json:"delaySeconds"`
+		} `json:"steps"`
+	} `json:"poll_sequence"`
+	TerminalErrors []struct {
+		ID        string `json:"id"`
+		Error     string `json:"error"`
+		HTTPStatus int    `json:"httpStatus"`
+		Retryable bool   `json:"retryable"`
+	} `json:"terminal_errors"`
+	Audience []struct {
+		ID           string `json:"id"`
+		Aud          string `json:"aud"`
+		ClientID     string `json:"clientId"`
+		ExpectedValid bool  `json:"expectedValid"`
+	} `json:"id_token_audience"`
+	DPoPShape struct {
+		Typ                   string   `json:"typ"`
+		Alg                   string   `json:"alg"`
+		Htm                   string   `json:"htm"`
+		Htu                   string   `json:"htu"`
+		HeaderFields          []string `json:"headerFields"`
+		JwkFields             []string `json:"jwkFields"`
+		JwkCrv                string   `json:"jwkCrv"`
+		PayloadFields         []string `json:"payloadFields"`
+		ForbiddenHeaderFields []string `json:"forbiddenHeaderFields"`
+	} `json:"dpop_proof_shape"`
+}
 
 type conformanceVectors struct {
 	Version string `json:"version"`
@@ -66,6 +113,7 @@ type conformanceVectors struct {
 		Code     string `json:"code"`
 		Category string `json:"category"`
 	} `json:"error_categories"`
+	DeviceFlow deviceFlowVectors `json:"device_flow"`
 	Redaction struct {
 		SampleJWT           string   `json:"sampleJwt"`
 		SensitiveKeys       []string `json:"sensitiveKeys"`
@@ -314,6 +362,129 @@ func TestSharedOIDCConformanceVectors(t *testing.T) {
 			} else if !ok || got != *tc.ExpectedMs {
 				t.Errorf("%s: got (%d, %v), want (%d, true)", tc.ID, got, ok, *tc.ExpectedMs)
 			}
+		}
+	})
+
+	t.Run("DeviceFlow", func(t *testing.T) {
+		df := v.DeviceFlow
+		if len(df.RequestParse) == 0 {
+			t.Fatal("device_flow vectors missing")
+		}
+		nowMs := int64(1_750_000_000_000)
+		for _, tc := range df.RequestParse {
+			valid := tc.ExpectedValid == nil || *tc.ExpectedValid
+			auth, err := ParseDeviceAuthorization(tc.Payload, nowMs)
+			if valid {
+				if err != nil {
+					t.Errorf("%s: unexpected error: %v", tc.ID, err)
+					continue
+				}
+				if got, _ := tc.Payload["device_code"].(string); got != auth.DeviceCode {
+					t.Errorf("%s: deviceCode mismatch", tc.ID)
+				}
+				if got, _ := tc.Payload["user_code"].(string); got != auth.UserCode {
+					t.Errorf("%s: userCode mismatch", tc.ID)
+				}
+				if auth.ExpiresAt != nowMs+int64(auth.ExpiresInSeconds*1000) {
+					t.Errorf("%s: expiresAt mismatch", tc.ID)
+				}
+			} else if err == nil {
+				t.Errorf("%s: expected error, parsed ok: %+v", tc.ID, auth)
+			}
+		}
+		for _, tc := range df.UserCodeFormatting {
+			if got := FormatUserCode(tc.Input); got != tc.Expected {
+				t.Errorf("%s: FormatUserCode(%q) = %q, want %q", tc.ID, tc.Input, got, tc.Expected)
+			}
+		}
+		for _, seq := range df.PollSequence {
+			interval := 5.0
+			for _, step := range seq.Steps {
+				if step.ExpectedState == "SlowDown" {
+					interval += 5
+					if step.DelaySeconds != 0 && interval != step.DelaySeconds {
+						t.Errorf("%s slow_down: interval %v want %v", seq.ID, interval, step.DelaySeconds)
+					}
+				}
+				errStr, _ := step.Body["error"].(string)
+				switch step.ExpectedState {
+				case "Pending":
+					if errStr != "authorization_pending" {
+						t.Errorf("%s: Pending step error=%q", seq.ID, errStr)
+					}
+				case "SlowDown":
+					if errStr != "slow_down" {
+						t.Errorf("%s: SlowDown step error=%q", seq.ID, errStr)
+					}
+				case "ApprovedOnPhone":
+					if _, nErr := NormalizeTokenResponse(step.Body, "", nowMs); nErr != nil {
+						t.Errorf("%s: approved step normalize: %v", seq.ID, nErr)
+					}
+				}
+			}
+		}
+		for _, tc := range df.TerminalErrors {
+			err := NewError(ErrCodeToken, "device flow failed", WithOAuthError(tc.Error))
+			if err.OAuthError != tc.Error || string(err.Category) != "token" {
+				t.Errorf("%s: got (oauth=%s, category=%s)", tc.ID, err.OAuthError, err.Category)
+			}
+			if err.Retryable != tc.Retryable {
+				t.Errorf("%s: retryable=%v want %v", tc.ID, err.Retryable, tc.Retryable)
+			}
+		}
+		shape := df.DPoPShape
+		kp, err := CreateDPoPKeyPair()
+		if err != nil {
+			t.Fatalf("CreateDPoPKeyPair: %v", err)
+		}
+		proof, err := kp.CreateDPoPProof(shape.Htm, shape.Htu, "", time.UnixMilli(nowMs))
+		if err != nil {
+			t.Fatalf("CreateDPoPProof: %v", err)
+		}
+		parts := strings.Split(proof, ".")
+		if len(parts) != 3 {
+			t.Fatalf("proof has %d segments", len(parts))
+		}
+		decode := func(seg string) map[string]any {
+			raw, dErr := base64.RawURLEncoding.DecodeString(seg)
+			if dErr != nil {
+				t.Fatalf("decode segment: %v", dErr)
+			}
+			var m map[string]any
+			if jErr := json.Unmarshal(raw, &m); jErr != nil {
+				t.Fatalf("unmarshal segment: %v", jErr)
+			}
+			return m
+		}
+		header := decode(parts[0])
+		if header["typ"] != shape.Typ || header["alg"] != shape.Alg {
+			t.Errorf("header typ/alg mismatch: %v", header)
+		}
+		for _, forbidden := range shape.ForbiddenHeaderFields {
+			if _, present := header[forbidden]; present {
+				t.Errorf("header must not contain %q", forbidden)
+			}
+		}
+		jwk, _ := header["jwk"].(map[string]any)
+		if jwk["crv"] != shape.JwkCrv {
+			t.Errorf("jwk crv mismatch: %v", jwk)
+		}
+		for _, field := range shape.JwkFields {
+			if _, present := jwk[field]; !present {
+				t.Errorf("jwk missing field %q", field)
+			}
+		}
+		if _, hasD := jwk["d"]; hasD {
+			t.Errorf("jwk must not contain private key material")
+		}
+		claims := decode(parts[1])
+		for _, field := range shape.PayloadFields {
+			if _, present := claims[field]; !present {
+				t.Errorf("proof payload missing field %q", field)
+			}
+		}
+		if claims["htm"] != shape.Htm || claims["htu"] != shape.Htu {
+			t.Errorf("htm/htu mismatch: %v", claims)
 		}
 	})
 

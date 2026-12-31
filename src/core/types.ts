@@ -63,6 +63,23 @@ export interface AIDConfig {
    * invalidate a rotating refresh token.
    */
   unknownExpiryRefreshIntervalMs?: number;
+  /**
+   * Seconds before expiry at which a foreground observer triggers a proactive
+   * refresh. Defaults to 120. When a session observer is attached
+   * (`onAuthStateChange`), the SDK refreshes at `expiresAt - refreshAheadSeconds`
+   * through the same single-flight refresh lock, so calls never block on a
+   * refresh. Set to `0` to disable proactive refresh.
+   */
+  refreshAheadSeconds?: number;
+  /**
+   * Enable DPoP (RFC 9449) token binding. Defaults to `false`.
+   *
+   * When enabled, the SDK generates an EC P-256 key with WebCrypto (the private
+   * key is non-extractable), sends a `DPoP` proof header on token, refresh and
+   * device requests, and uses `Authorization: DPoP <token>` when the provider
+   * returns a DPoP-bound token. Opt-in because it requires provider support.
+   */
+  dpop?: boolean;
 }
 
 /** Optional OIDC hints for step-up and risk-based authorization. */

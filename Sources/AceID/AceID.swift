@@ -15,6 +15,10 @@ public enum AceIDError: Error, LocalizedError {
     case invalidIDToken(String)
     case httpFailure(Int)
     case secureStorageFailure(OSStatus)
+    /// Token-endpoint OAuth error code (e.g. `access_denied` during a device poll).
+    case tokenEndpoint(String)
+    case invalidDeviceAuthorization(String)
+    case deviceAuthorizationCancelled
 
     public var errorDescription: String? {
         switch self {
@@ -26,6 +30,9 @@ public enum AceIDError: Error, LocalizedError {
         case .invalidIDToken(let message): return message
         case .httpFailure(let status): return "The identity provider returned HTTP status \(status)."
         case .secureStorageFailure(let status): return "Secure storage operation failed (OSStatus \(status))."
+        case .tokenEndpoint(let code): return "The identity provider returned token error \(code)."
+        case .invalidDeviceAuthorization(let message): return message
+        case .deviceAuthorizationCancelled: return "Device sign-in polling was cancelled.
         }
     }
 }
@@ -35,8 +42,16 @@ public struct AceIDConfiguration: Sendable {
     public let clientID: String
     public let redirectURI: URL
     public let scopes: [String]
+    /// Opt in to RFC 9449 DPoP proofs on SDK-issued token requests.
+    public let dpop: Bool
+    /// Seconds before access-token expiry at which `validAccessToken` refreshes
+    /// proactively. `0` disables proactive refresh.
+    public let refreshAheadSeconds: TimeInterval
 
-    public init(issuer: URL, clientID: String, redirectURI: URL, scopes: [String] = ["openid", "profile", "email"]) throws {
+    public init(issuer: URL, clientID: String, redirectURI: URL, scopes: [String] = ["openid", "profile", "email"], dpop: Bool = false, refreshAheadSeconds: TimeInterval = 120) throws {
+        guard refreshAheadSeconds.isFinite && refreshAheadSeconds >= 0 else {
+            throw AceIDError.invalidConfiguration("refreshAheadSeconds must be a finite, non-negative number of seconds.")
+        }
         guard !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AceIDError.invalidConfiguration("clientID must not be empty.")
         }
@@ -58,6 +73,8 @@ public struct AceIDConfiguration: Sendable {
         self.issuer = issuer
         self.clientID = normalizedClientID
         self.redirectURI = redirectURI
+        self.dpop = dpop
+        self.refreshAheadSeconds = refreshAheadSeconds
         var uniqueScopes: [String] = []
         for rawScope in scopes {
             let scope = rawScope.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,26 +173,43 @@ public struct AceIDSession: Sendable {
     public let tokenType: String
     public let expirationDate: Date
     /// Claims from a cryptographically verified ID token. Restored synchronous sessions
-    /// leave this empty rather than exposing claims decoded from an unverified token. 
+    /// leave this empty rather than exposing claims decoded from an unverified token.
     public let claims: [String: String]
+    /// When the tokens were received, when known (device sign-in and imports).
+    public let obtainedAt: Date?
+    /// ID-token expiry from its `exp` claim, when present. Observability only;
+    /// verification never trusts this value.
+    public let idTokenExpiresAt: Date?
+    /// Refresh-token expiry when the token is a JWT with an `exp` claim.
+    public let refreshTokenExpiresAt: Date?
 
-    public init(accessToken: String, refreshToken: String?, idToken: String?, tokenType: String, expirationDate: Date, claims: [String: String]) {
+    public init(accessToken: String, refreshToken: String?, idToken: String?, tokenType: String, expirationDate: Date, claims: [String: String], obtainedAt: Date? = nil, idTokenExpiresAt: Date? = nil, refreshTokenExpiresAt: Date? = nil) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.idToken = idToken
         self.tokenType = tokenType
         self.expirationDate = expirationDate
         self.claims = claims
+        self.obtainedAt = obtainedAt
+        self.idTokenExpiresAt = idTokenExpiresAt
+        self.refreshTokenExpiresAt = refreshTokenExpiresAt
     }
 }
 
 @MainActor
 public final class AceIDClient {
     public let configuration: AceIDConfiguration
-    private let storage: AceIDStateStore
-    private var cachedAuthState: OIDAuthState?
+    let storage: AceIDStateStore
+    var cachedAuthState: OIDAuthState?
     /// Invalidates refresh and verification callbacks whenever local auth state changes.
-    private var sessionGeneration = UUID()
+    var sessionGeneration = UUID()
+    /// Whether the provider accepted the most recent sign-out revocation.
+    public private(set) var lastSignOutRevoked = false
+    let dpopKeyPair: AceIDDpopKeyPair?
+    var devicePollEpoch = 0
+    var devicePollActive = false
+    var devicePollEndpoints: AceIDDiscoveryEndpoints?
+    var lastProactiveRefreshAttempt: Date?
     #if canImport(UIKit)
     private var authorizationFlow: OIDExternalUserAgentSession?
     private var authorizationGeneration = UUID()
@@ -184,6 +218,7 @@ public final class AceIDClient {
     public init(configuration: AceIDConfiguration, storage: AceIDStateStore? = nil) {
         self.configuration = configuration
         self.storage = storage ?? AceIDKeychainStore(account: Self.storageAccount(for: configuration))
+        self.dpopKeyPair = configuration.dpop ? AceIDDpopKeyPair() : nil
     }
 
     /// Keep credentials for different issuer/client pairs in separate Keychain accounts.
@@ -246,7 +281,69 @@ public final class AceIDClient {
                     completion(.failure(AceIDError.invalidDiscoveryResponse))
                     return
                 }
-                let request = OIDAuthorizationRequest(
+                let present: (OIDAuthorizationRequest) -> Void = { request in
+                    self.authorizationFlow = OIDAuthState.authState(
+                        byPresenting: request,
+                        presenting: viewController,
+                        prefersEphemeralSession: prefersEphemeralSession
+                    ) { [weak self] state, authError in
+                        guard let self else { return }
+                        DispatchQueue.main.async {
+                            defer { self.authorizationFlow = nil }
+                            guard self.authorizationGeneration == generation else {
+                                completion(.failure(AceIDError.missingAuthorizationFlow))
+                                return
+                            }
+                            if let authError { completion(.failure(authError)); return }
+                            guard let state else {
+                                completion(.failure(AceIDError.missingSession))
+                                return
+                            }
+                            guard let idToken = state.lastTokenResponse?.idToken else {
+                                try? self.storage.clear()
+                                completion(.failure(AceIDError.invalidIDToken("The token response did not contain an ID token.")))
+                                return
+                            }
+                            guard let expectedNonce = state.lastAuthorizationResponse.request.nonce else {
+                                try? self.storage.clear()
+                                completion(.failure(AceIDError.invalidIDToken("Authorization response is missing the OIDC nonce.")))
+                                return
+                            }
+                            AceIDIDTokenVerifier.validate(
+                                token: idToken,
+                                issuer: self.configuration.issuer,
+                                clientID: self.configuration.clientID,
+                                expectedNonce: expectedNonce,
+                                maxAgeSeconds: requestedMaxAge
+                            ) { validation in
+                                DispatchQueue.main.async {
+                                    guard self.authorizationGeneration == generation else {
+                                        completion(.failure(AceIDError.missingAuthorizationFlow))
+                                        return
+                                    }
+                                    switch validation {
+                                    case .failure(let error):
+                                        try? self.storage.clear()
+                                        completion(.failure(error))
+                                    case .success(let claims):
+                                        do {
+                                            try self.persist(state)
+                                            guard let session = Self.makeSession(from: state, claims: claims) else {
+                                                try? self.storage.clear()
+                                                completion(.failure(AceIDError.missingSession))
+                                                return
+                                            }
+                                            completion(.success(session))
+                                        } catch {
+                                            completion(.failure(error))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let baseRequest = OIDAuthorizationRequest(
                     configuration: service,
                     clientId: self.configuration.clientID,
                     scopes: self.configuration.scopes,
@@ -254,63 +351,76 @@ public final class AceIDClient {
                     responseType: OIDResponseTypeCode,
                     additionalParameters: additionalParameters.isEmpty ? nil : additionalParameters
                 )
-                self.authorizationFlow = OIDAuthState.authState(
-                    byPresenting: request,
-                    presenting: viewController,
-                    prefersEphemeralSession: prefersEphemeralSession
-                ) { [weak self] state, authError in
-                    guard let self else { return }
-                    DispatchQueue.main.async {
-                        defer { self.authorizationFlow = nil }
-                        guard self.authorizationGeneration == generation else {
-                            completion(.failure(AceIDError.missingAuthorizationFlow))
-                            return
-                        }
-                        if let authError { completion(.failure(authError)); return }
-                        guard let state else {
-                            completion(.failure(AceIDError.missingSession))
-                            return
-                        }
-                        guard let idToken = state.lastTokenResponse?.idToken else {
-                            try? self.storage.clear()
-                            completion(.failure(AceIDError.invalidIDToken("The token response did not contain an ID token.")))
-                            return
-                        }
-                        guard let expectedNonce = state.lastAuthorizationResponse.request.nonce else {
-                            try? self.storage.clear()
-                            completion(.failure(AceIDError.invalidIDToken("Authorization response is missing the OIDC nonce.")))
-                            return
-                        }
-                        AceIDIDTokenVerifier.validate(
-                            token: idToken,
-                            issuer: self.configuration.issuer,
-                            clientID: self.configuration.clientID,
-                            expectedNonce: expectedNonce,
-                            maxAgeSeconds: requestedMaxAge
-                        ) { validation in
-                            DispatchQueue.main.async {
-                                guard self.authorizationGeneration == generation else {
-                                    completion(.failure(AceIDError.missingAuthorizationFlow))
-                                    return
-                                }
-                                switch validation {
-                                case .failure(let error):
-                                    try? self.storage.clear()
-                                    completion(.failure(error))
-                                case .success(let claims):
-                                    do {
-                                        try self.persist(state)
-                                        guard let session = Self.makeSession(from: state, claims: claims) else {
-                                            try? self.storage.clear()
-                                            completion(.failure(AceIDError.missingSession))
-                                            return
-                                        }
-                                        completion(.success(session))
-                                    } catch {
-                                        completion(.failure(error))
-                                    }
-                                }
+                // Pushed authorization requests (RFC 9126) when the provider
+                // advertises them: push the parameters first so the browser
+                // URL carries only request_uri. AppAuth has no PAR support, so
+                // the pushed request URI rides in the authorization endpoint
+                // of a rebuilt service configuration, reusing the state, nonce
+                // and PKCE values AppAuth generated for `baseRequest`.
+                guard self.authorizationGeneration == generation else {
+                    completion(.failure(AceIDError.missingAuthorizationFlow))
+                    return
+                }
+                self.fetchDiscoveryEndpoints { endpointsResult in
+                    guard self.authorizationGeneration == generation else {
+                        completion(.failure(AceIDError.missingAuthorizationFlow))
+                        return
+                    }
+                    guard case .success(let endpoints) = endpointsResult,
+                          let parEndpoint = endpoints.pushedAuthorizationRequestEndpoint,
+                          let stateValue = baseRequest.state,
+                          let nonce = baseRequest.nonce,
+                          let codeVerifier = baseRequest.codeVerifier,
+                          let codeChallenge = baseRequest.codeChallenge else {
+                        // No PAR endpoint (or discovery unavailable): the plain
+                        // authorize URL is the documented fallback.
+                        present(baseRequest)
+                        return
+                    }
+                    var parameters: [String: String] = [
+                        "response_type": OIDResponseTypeCode,
+                        "client_id": self.configuration.clientID,
+                        "redirect_uri": self.configuration.redirectURI.absoluteString,
+                        "scope": self.configuration.scopes.joined(separator: " "),
+                        "state": stateValue,
+                        "nonce": nonce,
+                        "code_challenge": codeChallenge,
+                        "code_challenge_method": baseRequest.codeChallengeMethod ?? "S256",
+                    ]
+                    for (key, value) in additionalParameters { parameters[key] = value }
+                    self.pushAuthorizationRequest(parameters, at: parEndpoint) { pushedResult in
+                        switch pushedResult {
+                        case .failure(let error):
+                            completion(.failure(error))
+                        case .success(let pushed):
+                            var components = URLComponents(url: service.authorizationEndpoint, resolvingAgainstBaseURL: false)
+                            components?.queryItems = [URLQueryItem(name: "request_uri", value: pushed.requestUri)]
+                            guard let parAuthorizationURL = components?.url else {
+                                completion(.failure(AceIDError.invalidDiscoveryResponse))
+                                return
                             }
+                            let parConfiguration = OIDServiceConfiguration(
+                                authorizationEndpoint: parAuthorizationURL,
+                                tokenEndpoint: service.tokenEndpoint,
+                                issuer: service.issuer,
+                                registrationEndpoint: nil,
+                                endSessionEndpoint: service.endSessionEndpoint
+                            )
+                            let parRequest = OIDAuthorizationRequest(
+                                configuration: parConfiguration,
+                                clientId: self.configuration.clientID,
+                                clientSecret: nil,
+                                scope: self.configuration.scopes.joined(separator: " "),
+                                redirectURL: self.configuration.redirectURI,
+                                responseType: OIDResponseTypeCode,
+                                state: stateValue,
+                                nonce: nonce,
+                                codeVerifier: codeVerifier,
+                                codeChallenge: codeChallenge,
+                                codeChallengeMethod: baseRequest.codeChallengeMethod ?? "S256",
+                                additionalParameters: nil
+                            )
+                            present(parRequest)
                         }
                     }
                 }
@@ -328,10 +438,15 @@ public final class AceIDClient {
 
     /// Performs provider logout in the external user agent when an end-session endpoint exists.
     /// Local credentials are cleared whether the provider redirects successfully or returns an error.
+    ///
+    /// When `revoke` is true (the default), the stored refresh/access tokens are
+    /// revoked first and the outcome recorded in `lastSignOutRevoked`; local
+    /// sign-out proceeds either way.
     public func signOut(
         presenting viewController: UIViewController,
         postLogoutRedirectURI: URL? = nil,
         additionalParameters: [String: String] = [:],
+        revoke: Bool = true,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
         guard additionalParameters.keys.allSatisfy({
@@ -356,27 +471,33 @@ public final class AceIDClient {
         cachedAuthState = nil
         authorizationFlow?.cancel()
         authorizationFlow = nil
+        cancelDeviceAuthorization()
+
+        // Capture the ID token for the browser logout hint before any clearing.
+        let idToken: String?
         do {
-            guard let state = try loadAuthState() else {
-                try storage.clear()
+            idToken = try loadAuthState()?.lastTokenResponse?.idToken
+        } catch {
+            try? storage.clear()
+            completion(.failure(error))
+            return
+        }
+
+        let finish: () -> Void = { [weak self] in
+            guard let self else { return }
+            do {
+                // Clear the local session before opening the browser so process termination
+                // cannot leave the user locally authenticated after they requested logout.
+                try self.storage.clear()
+            } catch {
+                completion(.failure(error))
+                return
+            }
+            guard let idToken, let postLogoutRedirectURI else {
                 completion(.success(()))
                 return
             }
-            guard let idToken = state.lastTokenResponse?.idToken else {
-                try storage.clear()
-                completion(.success(()))
-                return
-            }
-            // Clear the local session before opening the browser so process termination
-            // cannot leave the user locally authenticated after they requested logout.
-            try storage.clear()
-            // AppAuth requires a non-null registered post-logout redirect URI for its
-            // external-user-agent callback. Without one, complete a local-only logout.
-            guard let postLogoutRedirectURI else {
-                completion(.success(()))
-                return
-            }
-            OIDAuthorizationService.discoverConfiguration(forIssuer: configuration.issuer) { [weak self] service, discoveryError in
+            OIDAuthorizationService.discoverConfiguration(forIssuer: self.configuration.issuer) { [weak self] service, discoveryError in
                 DispatchQueue.main.async {
                     guard let self else { return }
                     if let discoveryError {
@@ -421,12 +542,22 @@ public final class AceIDClient {
                     }
                 }
             }
-        } catch {
-            try? storage.clear()
-            completion(.failure(error))
-            return
+        }
+
+        if revoke {
+            // revokeTokens clears local state and bumps the session generation;
+            // `finish` then runs the browser logout with the captured hint.
+            self.revokeTokens { [weak self] result in
+                guard let self else { return }
+                self.lastSignOutRevoked = (try? result.get()) != nil
+                finish()
+            }
+        } else {
+            lastSignOutRevoked = false
+            finish()
         }
     }
+
     #endif
 
     public func currentSession() throws -> AceIDSession? {
@@ -459,6 +590,16 @@ public final class AceIDClient {
             let previousIDToken = state.lastTokenResponse?.idToken
             if let expiry = state.lastTokenResponse?.accessTokenExpirationDate,
                expiry.timeIntervalSinceNow <= leeway {
+                state.setNeedsTokenRefresh()
+            } else if configuration.refreshAheadSeconds > 0,
+                      let expiry = state.lastTokenResponse?.accessTokenExpirationDate,
+                      expiry.timeIntervalSinceNow <= configuration.refreshAheadSeconds,
+                      state.lastTokenResponse?.refreshToken != nil,
+                      lastProactiveRefreshAttempt.map({ Date().timeIntervalSince($0) >= 30 }) ?? true {
+                // Refresh ahead of expiry while the token is still usable. The
+                // 30-second guard bounds retries against a failing provider;
+                // AppAuth coalesces concurrent refreshes into one request.
+                lastProactiveRefreshAttempt = Date()
                 state.setNeedsTokenRefresh()
             }
             state.performAction() { [weak self] accessToken, freshIDToken, error in
@@ -560,7 +701,7 @@ public final class AceIDClient {
                 case .failure(let error):
                     completion(.failure(error))
                 case .success(let endpoint):
-                    self.revoke(tokens, at: endpoint, index: 0, completion: completion)
+                    self.revoke(tokens, at: endpoint, index: 0, accessToken: response.accessToken, completion: completion)
                 }
             }
         } catch {
@@ -568,8 +709,42 @@ public final class AceIDClient {
         }
     }
 
+    /// Signs out locally, revoking tokens first when `revoke` is true (the default).
+    ///
+    /// Local state is always cleared and any in-flight device poll cancelled;
+    /// the completion succeeds even when revocation fails — read
+    /// `lastSignOutRevoked` for the provider's answer. With `revoke` false this
+    /// is equivalent to `clearSession()` without contacting the provider.
+    public func signOut(revoke: Bool = true, completion: @escaping (Result<Void, Error>) -> Void) {
+        cancelDeviceAuthorization()
+        #if canImport(UIKit)
+        authorizationGeneration = UUID()
+        authorizationFlow?.cancel()
+        authorizationFlow = nil
+        #endif
+        if revoke {
+            revokeTokens { [weak self] result in
+                guard let self else {
+                    completion(.success(()))
+                    return
+                }
+                self.lastSignOutRevoked = (try? result.get()) != nil
+                completion(.success(()))
+            }
+        } else {
+            lastSignOutRevoked = false
+            do {
+                try clearSession()
+                completion(.success(()))
+            } catch {
+                completion(.failure(error))
+            }
+        }
+    }
+
     /// Clears local session state without contacting the provider.
     public func clearSession() throws {
+        cancelDeviceAuthorization()
         sessionGeneration = UUID()
         cachedAuthState = nil
         #if canImport(UIKit)
@@ -594,13 +769,13 @@ public final class AceIDClient {
         }
     }
 
-    private func persist(_ state: OIDAuthState) throws {
+    func persist(_ state: OIDAuthState) throws {
         let data = try NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: true)
         try storage.write(data)
         cachedAuthState = state
     }
 
-    nonisolated private static func normalizedIssuer(_ url: URL) -> String {
+    nonisolated static func normalizedIssuer(_ url: URL) -> String {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         while let path = components?.path, path.hasSuffix("/"), !path.isEmpty {
             components?.path = String(path.dropLast())
@@ -608,7 +783,7 @@ public final class AceIDClient {
         return components?.string ?? url.absoluteString
     }
 
-    nonisolated private static func isSafeEndpoint(_ endpoint: URL, issuer: URL) -> Bool {
+    nonisolated static func isSafeEndpoint(_ endpoint: URL, issuer: URL) -> Bool {
         // OAuth endpoint URLs may legitimately include a fixed query component.
         guard endpoint.host != nil, endpoint.user == nil, endpoint.password == nil,
               endpoint.fragment == nil else { return false }
@@ -616,7 +791,7 @@ public final class AceIDClient {
         return isLoopbackIssuer(issuer) && isLoopbackHTTP(endpoint)
     }
 
-    nonisolated private static func isValidServiceConfiguration(
+    nonisolated static func isValidServiceConfiguration(
         _ service: OIDServiceConfiguration,
         expectedIssuer: URL
     ) -> Bool {
@@ -627,7 +802,7 @@ public final class AceIDClient {
             && (service.endSessionEndpoint.map { isSafeEndpoint($0, issuer: expectedIssuer) } ?? true)
     }
 
-    private static func makeSession(from state: OIDAuthState, claims: [String: String]? = nil) -> AceIDSession? {
+    static func makeSession(from state: OIDAuthState, claims: [String: String]? = nil) -> AceIDSession? {
         guard let response = state.lastTokenResponse,
               let accessToken = response.accessToken,
               let expiry = response.accessTokenExpirationDate else { return nil }
@@ -637,47 +812,34 @@ public final class AceIDClient {
             idToken: response.idToken,
             tokenType: response.tokenType ?? "Bearer",
             expirationDate: expiry,
-            claims: claims ?? [:]
+            claims: claims ?? [:],
+            idTokenExpiresAt: AceIDDeviceFlow.jwtExp(response.idToken),
+            refreshTokenExpiresAt: AceIDDeviceFlow.jwtExp(response.refreshToken)
         )
     }
 
     private func discoverRevocationEndpoint(completion: @escaping (Result<URL, Error>) -> Void) {
-        let issuer = configuration.issuer
-        var discoveryURL = issuer
-        discoveryURL.appendPathComponent(".well-known")
-        discoveryURL.appendPathComponent("openid-configuration")
-        var request = URLRequest(
-            url: discoveryURL,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: 10
-        )
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            let result: Result<URL, Error>
-            if let error {
-                result = .failure(error)
-            } else if let response = response as? HTTPURLResponse,
-                      (200...299).contains(response.statusCode),
-                      let data, data.count <= 1_000_000,
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let issuerString = json["issuer"] as? String,
-                      URL(string: issuerString).map({ Self.normalizedIssuer($0) == Self.normalizedIssuer(issuer) }) == true,
-                      let endpointString = json["revocation_endpoint"] as? String,
-                      let endpoint = URL(string: endpointString),
-                      endpoint.host != nil,
-                      Self.isSafeEndpoint(endpoint, issuer: issuer) {
-                result = .success(endpoint)
-            } else {
-                result = .failure(AceIDError.revocationEndpointUnavailable)
+        fetchDiscoveryEndpoints { result in
+            switch result {
+            case .success(let endpoints):
+                if let endpoint = endpoints.revocationEndpoint {
+                    completion(.success(endpoint))
+                } else {
+                    completion(.failure(AceIDError.revocationEndpointUnavailable))
+                }
+            case .failure:
+                // Preserve the historical revocation error surface: any failed
+                // discovery means "no usable revocation endpoint".
+                completion(.failure(AceIDError.revocationEndpointUnavailable))
             }
-            DispatchQueue.main.async { completion(result) }
-        }.resume()
+        }
     }
 
-    private func revoke(
+    func revoke(
         _ tokens: [(String, String)],
         at endpoint: URL,
         index: Int,
+        accessToken: String? = nil,
         firstError: Error? = nil,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
@@ -690,6 +852,9 @@ public final class AceIDClient {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let proof = dpopProofHeader(method: "POST", url: endpoint, accessToken: accessToken) {
+            request.setValue(proof, forHTTPHeaderField: "DPoP")
+        }
         let (token, hint) = tokens[index]
         let fields = [
             "token": token,
@@ -718,6 +883,7 @@ public final class AceIDClient {
                         tokens,
                         at: endpoint,
                         index: index + 1,
+                        accessToken: accessToken,
                         firstError: firstError ?? error,
                         completion: completion
                     )
@@ -726,6 +892,7 @@ public final class AceIDClient {
                         tokens,
                         at: endpoint,
                         index: index + 1,
+                        accessToken: accessToken,
                         firstError: firstError,
                         completion: completion
                     )
@@ -734,18 +901,18 @@ public final class AceIDClient {
         }.resume()
     }
 
-    nonisolated private static func formEscape(_ value: String) -> String {
+    nonisolated static func formEscape(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._*")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
 
-    nonisolated private static func isLoopbackIssuer(_ issuer: URL) -> Bool {
+    nonisolated static func isLoopbackIssuer(_ issuer: URL) -> Bool {
         issuer.scheme?.lowercased() == "http" &&
         ["localhost", "127.0.0.1", "::1"].contains(issuer.host?.lowercased() ?? "")
     }
 
-    nonisolated private static func isLoopbackHTTP(_ url: URL) -> Bool {
+    nonisolated static func isLoopbackHTTP(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "http" &&
         ["localhost", "127.0.0.1", "::1"].contains(url.host?.lowercased() ?? "")
     }

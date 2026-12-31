@@ -9,6 +9,8 @@ internal object AidAccountClient {
         configuration: OidcConfiguration,
         accessToken: String,
         policy: AidNetworkPolicy = AidNetworkPolicy.standard(),
+        authorizationScheme: String = "Bearer",
+        headers: Map<String, String> = emptyMap(),
     ): AidUser {
         val endpoint = configuration.userInfoEndpoint
             ?: throw AidDiscoveryException("OIDC discovery document is missing userinfo_endpoint")
@@ -18,8 +20,8 @@ internal object AidAccountClient {
                 endpoint = endpoint,
                 headers = mapOf(
                     "Accept" to "application/json",
-                    "Authorization" to "Bearer " + accessToken,
-                ),
+                    "Authorization" to authorizationScheme + " " + accessToken,
+                ) + headers,
                 policy = policy,
                 retryable = true,
             )

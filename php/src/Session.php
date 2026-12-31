@@ -131,6 +131,11 @@ final class Session
             hasRefreshToken: ($tokens->refreshToken ?? '') !== '',
             hasIdToken: ($tokens->idToken ?? '') !== '',
             authTime: $session->authTime,
+            secondsRemaining: $expiresAt === null ? null : (int) (max(0, $expiresAt - $nowMs) / 1000),
+            canRefresh: ($tokens->refreshToken ?? '') !== '',
+            expiringSoon: $expiresAt !== null
+                && $expiresAt > $nowMs
+                && $expiresAt - $nowMs <= $expiryWarningSeconds * 1000,
         );
     }
 

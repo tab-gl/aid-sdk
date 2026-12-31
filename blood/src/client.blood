@@ -323,7 +323,7 @@ pub fn Client.discovery(mut client: Client) -> Discovery needs { http.Client, st
 }
 
 priv fn Client.signing_algs_for(client: Client, doc: Discovery) -> Vec<str> fails { AidError } {
-    resolve_signing_algorithms(doc.signing_algs.clone(), client.config.signing_algorithms.clone())
+    resolve_signing_algorithms(doc.signing_algs.clone(), client.config.signing_algorithms.clone())?
 }
 
 /// Verifies an ID token against the provider JWKS; `.None` on any failure
@@ -402,7 +402,7 @@ priv fn Client.token_post(
     if resp.status < 200u16 || resp.status >= 300u16 {
         fail token_error_from(resp.status, resp.body.clone(), "Token request")
     }
-    normalize_token_response(resp.body.clone(), previous_refresh_token.clone(), now_ms())
+    normalize_token_response(resp.body.clone(), previous_refresh_token.clone(), now_ms())?
 }
 
 priv fn Client.load_transaction(client: Client) -> Option<TxData> needs { std.sys.Clock } {
@@ -950,7 +950,7 @@ pub fn Client.request_device_authorization(mut client: Client) -> DeviceAuthoriz
     if resp.status < 200u16 || resp.status >= 300u16 {
         fail token_error_from(resp.status, resp.body.clone(), "Device authorization request")
     }
-    parse_device_authorization(resp.body.clone(), now_ms())
+    parse_device_authorization(resp.body.clone(), now_ms())?
 }
 
 /// Polls the token endpoint until the person approves/denies, the device
@@ -1183,7 +1183,7 @@ priv fn ServerClient.token_form(
     if resp.status < 200u16 || resp.status >= 300u16 {
         fail token_error_from(resp.status, resp.body.clone(), "Token request")
     }
-    normalize_token_response(resp.body.clone(), previous_refresh_token.clone(), now_ms())
+    normalize_token_response(resp.body.clone(), previous_refresh_token.clone(), now_ms())?
 }
 
 /// The authorize URL for the authorization code flow (stateless: the

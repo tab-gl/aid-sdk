@@ -80,7 +80,10 @@ jobs:
                       if len(frames) >= 3:
                           break
                   out.append('  alloc: ' + ' <- '.join(frames))
-          pathlib.Path('/tmp/zig-ctx.txt').write_text('\n'.join(out)[:3200])
+          text = '\n'.join(out)
+          if lines[-14:]:
+              text += '\n--- tail ---\n' + '\n'.join(lines[-14:])
+          pathlib.Path('/tmp/zig-ctx.txt').write_text(text[:3200])
           PY
             encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
             echo "::error title=Zig-test::$encoded"

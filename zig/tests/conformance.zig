@@ -475,7 +475,14 @@ fn runDeviceFlow(allocator: std.mem.Allocator, root: jsonx.Value) void {
         const status: u16 = @intCast(jsonx.getInt(case, "httpStatus") orelse 400);
         const result = device.classifyPollResponse(allocator, &detail, status, body_text, 5, now_ms);
         const expected_retryable = jsonx.getBool(case, "retryable") orelse false;
-        check(result != null and std.mem.eql(u8, detail.oauth_error, code) and detail.retryable == expected_retryable, "device_flow.terminal_errors", code);
+        const failed_call = blk: {
+            if (result) |_| {
+                break :blk false;
+            } else |_| {
+                break :blk true;
+            }
+        };
+        check(failed_call and std.mem.eql(u8, detail.oauth_error, code) and detail.retryable == expected_retryable, "device_flow.terminal_errors", code);
         detail.reset();
     }
 

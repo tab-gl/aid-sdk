@@ -250,13 +250,17 @@ static bool curl_perform(void *ctx, const char *method, const char *url,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
                      (curl_off_t)body_len);
   }
-  if (connect_to) curl_easy_setopt(curl, CURLOPT_CONNECT_TO, connect_to);
+  struct curl_slist *connect_list = NULL;
+  if (connect_to) connect_list = curl_slist_append(NULL, connect_to);
+  if (connect_list)
+    curl_easy_setopt(curl, CURLOPT_CONNECT_TO, connect_list);
 
   CURLcode result = curl_easy_perform(curl);
   long status = 0;
   if (result == CURLE_OK)
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
   curl_easy_cleanup(curl);
+  if (connect_list) curl_slist_free_all(connect_list);
   curl_slist_free_all(slist);
   free(connect_to);
 

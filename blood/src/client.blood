@@ -699,6 +699,9 @@ priv fn Client.refresh_attempt(
                 }
             }
         }
+        if tokens.id_token.len() == 0u64 && session.tokens.id_token.len() > 0u64 {
+            tokens.id_token = session.tokens.id_token.clone()
+        }
         let refreshed: Session = Session {
             user: user,
             tokens: tokens.clone(),

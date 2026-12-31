@@ -45,18 +45,23 @@ jobs:
           code=$?
           tail -n 160 /tmp/blood-out.txt
           if [ $code -ne 0 ]; then
-            first=$(grep -nE 'refused|rejected' /tmp/blood-out.txt | head -n 1 | cut -d: -f1)
-            {
-              sed -n '1,12p' /tmp/blood-out.txt
-              echo '--- first refusal context ---'
-              if [ -n "$first" ]; then
-                lo=$((first > 10 ? first - 10 : 1))
-                hi=$((first + 6))
-                sed -n "${lo},${hi}p" /tmp/blood-out.txt
-              fi
-              echo '--- summary ---'
-              grep -E 'passed=|failed=' /tmp/blood-out.txt | head -n 1
-            } > /tmp/blood-ctx.txt
+            total=$(wc -l < /tmp/blood-out.txt)
+            if [ "$total" -le 80 ]; then
+              cp /tmp/blood-out.txt /tmp/blood-ctx.txt
+            else
+              first=$(grep -nE 'refused|rejected' /tmp/blood-out.txt | head -n 1 | cut -d: -f1)
+              {
+                sed -n '1,12p' /tmp/blood-out.txt
+                echo '--- first refusal context ---'
+                if [ -n "$first" ]; then
+                  lo=$((first > 10 ? first - 10 : 1))
+                  hi=$((first + 6))
+                  sed -n "${lo},${hi}p" /tmp/blood-out.txt
+                fi
+                echo '--- summary ---'
+                grep -E 'passed=|failed=' /tmp/blood-out.txt | head -n 1
+              } > /tmp/blood-ctx.txt
+            fi
             encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/blood-ctx.txt | tr -d '\n')
             echo "::error title=Blood-context::$encoded"
             echo "::error title=Blood-count::unprepared=$(grep -c unprepared /tmp/blood-out.txt) lines=$(wc -l < /tmp/blood-out.txt)"

@@ -115,9 +115,9 @@ priv fn key_at(bytes: [u8], i: u64, key: str) -> bool {
     true
 }
 
-priv const SENSITIVE_KEYS: [str; 11] = [
+priv const SENSITIVE_KEYS: [str; 12] = [
     "access_token", "refresh_token", "id_token", "client_secret", "code_verifier",
-    "authorization", "code", "state", "nonce", "token", "assertion",
+    "authorization", "code", "state", "nonce", "token", "assertion", "jwt",
 ]
 
 /// If a sensitive `key` starts at `i` (with a parameter boundary before it),

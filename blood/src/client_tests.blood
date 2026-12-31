@@ -178,7 +178,7 @@ test "device polling expires before approval" {
         register_discovery(FLOW_DISCOVERY_JSON.clone())
         http.ClientStubCtrl.on_post("/token", 400u16, FLOW_DEVICE_PENDING_JSON.clone())
         let client: Client = Client.new(test_config())?
-        let auth: DeviceAuthorization = parse_device_authorization("{\"device_code\":\"dc-1\",\"user_code\":\"ABCD1234\",\"verification_uri\":\"https://id.example.test/device\",\"expires_in\":1,\"interval\":5}", now_ms())?
+        let auth: DeviceAuthorization = parse_device_authorization("{\"device_code\":\"dc-1\",\"user_code\":\"ABCD1234\",\"verification_uri\":\"https://id.example.test/device\",\"verification_uri_complete\":\"https://id.example.test/device?user_code=ABCD-1234\",\"expires_in\":1,\"interval\":5}", now_ms())?
         assert try {
             let _ = client.poll_device_token(auth)?
             false

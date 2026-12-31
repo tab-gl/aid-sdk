@@ -24,8 +24,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    const run_unit_tests = b.addRunStep();
-    run_unit_tests.step.dependOn(&unit_tests.step);
+    const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit and flow tests");
     test_step.dependOn(&run_unit_tests.step);
 
@@ -38,8 +37,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     conformance.root_module.addImport("ace_id", mod);
-    const run_conformance = b.addRunStep();
-    run_conformance.step.dependOn(&conformance.step);
+    const run_conformance = b.addRunArtifact(conformance);
     run_conformance.addFileArg(b.path("../conformance/oidc-vectors.json"));
     const conformance_step = b.step("conformance", "Run shared conformance vectors");
     conformance_step.dependOn(&run_conformance.step);

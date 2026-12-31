@@ -60,11 +60,15 @@ jobs:
           lines = pathlib.Path('/tmp/zig-test-out.txt').read_text(errors='replace').splitlines()
           out = [l for l in lines if 'run test' in l and 'passed,' in l][:1]
           idx = [i for i, l in enumerate(lines) if re.match(r"error: '[^']+' (failed|leaked)", l)]
+          first_leak = True
           for n, i in enumerate(idx):
               out.append(lines[i][:150])
               end = idx[n + 1] if n + 1 < len(idx) else len(lines)
               block = lines[i + 1:end]
-              if 'failed:' in lines[i]:
+              if 'leaked:' in lines[i] and first_leak:
+                  first_leak = False
+                  out.extend('  ' + l[:140] for l in block[:16])
+              elif 'failed:' in lines[i]:
                   keep = [l for l in block if 'expected this' in l or 'instead found' in l or re.search(r'src/[\w.]+\.zig:\d+', l)]
                   out.extend('  ' + l[:150] for l in keep[:6])
               else:

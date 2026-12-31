@@ -585,6 +585,7 @@ const ResolvedUrl = struct {
     port_raw: ?[]const u8,
     has_authority: bool,
     path: []const u8,
+    path_owned: bool = false,
     query: ?[]const u8,
     fragment: ?[]const u8,
 
@@ -614,10 +615,7 @@ pub fn normalizeReturnTo(allocator: std.mem.Allocator, return_to: []const u8, re
     const reference = parse(trimmed) orelse return detail.set(.configuration, "Invalid returnTo URL");
 
     const resolved = try resolveReference(allocator, base, reference);
-    // Not freed individually: allocator is expected to outlive the call
-    // (arena) or the caller frees the result only. Slices borrow from
-    // `trimmed`/redirect_uri and from removeDotSegments allocations owned
-    // by the same allocator.
+    defer if (resolved.path_owned) allocator.free(resolved.path);
     const resolved_url = resolved.toUrl();
     if (!resolved_url.isSecure()) {
         return detail.setf(.configuration, "returnTo must be a valid HTTPS (or loopback) URL: {s}", .{return_to});
@@ -644,7 +642,9 @@ pub fn normalizeReturnTo(allocator: std.mem.Allocator, return_to: []const u8, re
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, resolved.scheme);
     try out.appendSlice(allocator, "://");
-    try out.appendSlice(allocator, try resolved_url.rawAuthority(allocator));
+    const authority = try resolved_url.rawAuthority(allocator);
+    defer allocator.free(authority);
+    try out.appendSlice(allocator, authority);
     try appendEscapedPath(allocator, &out, resolved.path);
     if (resolved.query) |q| {
         try out.append(allocator, '?');
@@ -687,9 +687,11 @@ fn resolveReference(allocator: std.mem.Allocator, base: Url, reference: Url) !Re
         resolved.host = reference.host orelse "";
         resolved.port_raw = reference.port_raw;
         resolved.path = try removeDotSegments(allocator, reference.path);
+        resolved.path_owned = true;
         resolved.query = reference.query;
     } else if (reference.path.len > 0 and reference.path[0] == '/') {
         resolved.path = try removeDotSegments(allocator, reference.path);
+        resolved.path_owned = true;
         resolved.query = reference.query;
     } else if (reference.path.len == 0 and reference.query != null) {
         resolved.query = reference.query;
@@ -699,6 +701,7 @@ fn resolveReference(allocator: std.mem.Allocator, base: Url, reference: Url) !Re
         const slash = std.mem.lastIndexOfScalar(u8, base.path, '/');
         const merged = if (slash) |s| try std.fmt.allocPrint(allocator, "{s}{s}", .{ base.path[0 .. s + 1], reference.path }) else try allocator.dupe(u8, reference.path);
         resolved.path = try removeDotSegments(allocator, merged);
+        resolved.path_owned = true;
         allocator.free(merged);
         resolved.query = reference.query;
     }

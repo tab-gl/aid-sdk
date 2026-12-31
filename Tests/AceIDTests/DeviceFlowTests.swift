@@ -151,7 +151,7 @@ final class DeviceFlowTests: XCTestCase {
         let publicKey = try P256.Signing.PublicKey(rawRepresentation: rawPoint)
         let signatureData = try XCTUnwrap(AceIDDeviceFlow.decodeBase64URL(parts[2]))
         XCTAssertEqual(signatureData.count, 64)
-        let signature = P256.Signing.ECDSASignature(rawRepresentation: signatureData)
+        let signature = try P256.Signing.ECDSASignature(rawRepresentation: signatureData)
         XCTAssertTrue(try publicKey.isValidSignature(signature, for: Data("\(parts[0]).\(parts[1])".utf8)))
 
         // Thumbprint recomputation (RFC 7636 canonical member order).

@@ -1,0 +1,134 @@
+/// Big-integer helpers over `std.bigint.BigInt` for the pure-Blood
+/// signature verification in `verify_sig.blood` (`pkg/crypto` offers no
+/// RSA/ECDSA, and `pkg/jwt` leaves RS*/PS*/ES* to caller callbacks).
+/// All helpers fail with `AidError` so callers can map to a token error.
+namespace ace_id
+
+/// Parses a hex string (any length) into a big integer.
+pub fn big_from_hex(s: str) -> std.bigint.BigInt fails { AidError } {
+    let parsed: std.bigint.BigInt = try {
+        std.bigint.BigInt.parse_radix(s, 16u32)?
+    } catch {
+        e => fail AidError.new(.Token, "invalid big integer"),
+    }
+    parsed
+}
+
+/// The big integer value of big-endian bytes.
+pub fn big_from_bytes_be(bytes: [u8]) -> std.bigint.BigInt fails { AidError } {
+    if bytes.len() == 0u64 { return std.bigint.BigInt.zero() }
+    big_from_hex(hex_encode(bytes))
+}
+
+/// Big-endian bytes of `x` padded/truncated to `len` (value must fit).
+pub fn big_to_bytes_be(x: std.bigint.BigInt, len: u64) -> Vec<u8> {
+    let zeros: Vec<u8> = []
+    for _i in 0..len {
+        zeros.push(0u8)
+    }
+    if x.is_neg() { return zeros }
+    let hex: str = x.to_str_radix(16u32)
+    let want: u64 = len * 2u64
+    if want == 0u64 { return [] }
+    while hex.len() < want {
+        hex = "0${hex}"
+    }
+    if hex.len() > want {
+        hex = hex[hex.len() - want..hex.len()].clone()
+    }
+    let decoded: Option<Vec<u8>> = hex_decode(hex.clone())
+    if decoded is .Some(bytes) { return bytes }
+    zeros
+}
+
+/// `a` reduced into `[0, m)` (Euclidean remainder).
+pub fn big_mod(a: std.bigint.BigInt, m: std.bigint.BigInt) -> std.bigint.BigInt fails { AidError } {
+    if m.is_zero() {
+        fail AidError.new(.Token, "modulus is zero")
+    }
+    let pair: (std.bigint.BigInt, std.bigint.BigInt) = try {
+        a.clone().div_rem(m.clone())?
+    } catch {
+        e => fail AidError.new(.Token, "division by zero"),
+    }
+    let (_q, r): (std.bigint.BigInt, std.bigint.BigInt) = pair
+    if r.is_neg() {
+        return r.add(m)
+    }
+    r
+}
+
+/// `(a * b) mod m`.
+pub fn big_mul_mod(
+    a: std.bigint.BigInt,
+    b: std.bigint.BigInt,
+    m: std.bigint.BigInt,
+) -> std.bigint.BigInt fails { AidError } {
+    big_mod(a.mul(b), m)
+}
+
+/// `base ^ exp mod m` by square-and-multiply (exponent halving).
+pub fn big_modexp(
+    base: std.bigint.BigInt,
+    exp: std.bigint.BigInt,
+    modulus: std.bigint.BigInt,
+) -> std.bigint.BigInt fails { AidError } {
+    if modulus.is_zero() {
+        fail AidError.new(.Token, "modulus is zero")
+    }
+    let result: std.bigint.BigInt = big_mod(std.bigint.BigInt.one(), modulus.clone())?
+    let b: std.bigint.BigInt = big_mod(base, modulus.clone())?
+    let e: std.bigint.BigInt = exp
+    let one: std.bigint.BigInt = std.bigint.BigInt.one()
+    while !e.is_zero() {
+        let odd: bool = !e.clone().bit_and(one.clone()).is_zero()
+        if odd {
+            result = big_mul_mod(result.clone(), b.clone(), modulus.clone())?
+        }
+        e = e.shr(1u64)
+        if !e.is_zero() {
+            b = big_mul_mod(b.clone(), b.clone(), modulus.clone())?
+        }
+    }
+    result
+}
+
+/// Modular inverse modulo a prime `p` via Fermat's little theorem.
+pub fn big_modinv_prime(a: std.bigint.BigInt, p: std.bigint.BigInt) -> std.bigint.BigInt fails { AidError } {
+    let reduced: std.bigint.BigInt = big_mod(a, p.clone())?
+    if reduced.is_zero() {
+        fail AidError.new(.Token, "inverse of zero")
+    }
+    let exponent: std.bigint.BigInt = p.sub(std.bigint.BigInt.from_u64(2u64))
+    big_modexp(reduced, exponent, p)
+}
+
+/// Three-way comparison: -1, 0, or 1.
+pub fn big_cmp(a: std.bigint.BigInt, b: std.bigint.BigInt) -> i64 {
+    let diff: std.bigint.BigInt = a.sub(b)
+    if diff.is_neg() { return -1i64 }
+    if diff.is_zero() { return 0i64 }
+    1i64
+}
+
+/// Bit length of a non-negative integer.
+pub fn big_bit_len(x: std.bigint.BigInt) -> u64 {
+    x.bit_len()
+}
+
+/// The digest bytes of `data` under `alg`'s hash (RS256/384/512, PS*,
+/// ES256/384/512 share the mapping). Empty for unknown algorithms.
+pub fn digest_for_alg(alg: str, data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if alg == "RS256" || alg == "PS256" || alg == "ES256" {
+        let d: [u8; 32] = std.crypto.sha256(data)
+        for i in 0..32u64 { out.push(d[i]) }
+    } else if alg == "RS384" || alg == "PS384" || alg == "ES384" {
+        let d: [u8; 48] = std.crypto.sha384(data)
+        for i in 0..48u64 { out.push(d[i]) }
+    } else if alg == "RS512" || alg == "PS512" || alg == "ES512" {
+        let d: [u8; 64] = std.crypto.sha512(data)
+        for i in 0..64u64 { out.push(d[i]) }
+    }
+    out
+}

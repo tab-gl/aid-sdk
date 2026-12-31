@@ -1,0 +1,31 @@
+name: Blood SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'blood/**'
+      - 'conformance/**'
+      - '.github/workflows/blood.yml'
+  pull_request:
+    paths:
+      - 'blood/**'
+      - 'conformance/**'
+      - '.github/workflows/blood.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Blood, pinned toolchain)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.28
+        with:
+          working-directory: blood
+      - name: Tests (unit, flows, conformance)
+        working-directory: blood
+        run: blood test

@@ -1,0 +1,414 @@
+/// Pure-Blood signature verification for asymmetric JWS algorithms:
+/// RSASSA-PKCS1-v1_5 and RSASSA-PSS (RSA), ECDSA over P-256/P-384/P-521
+/// (affine EC arithmetic over `std.bigint`), and Ed25519 (via
+/// `std.crypto`). Curve parameters are the SEC2/FIPS 186-4 constants.
+/// These plug into `pkg/jwt`'s `verify_with` callback; every public
+/// verifier fails closed (`false`) on any malformed input.
+namespace ace_id
+
+/// An elliptic curve over a prime field, parameters as big integers.
+pub struct EcCurve {
+    pub p: std.bigint.BigInt,
+    pub a: std.bigint.BigInt,
+    pub b: std.bigint.BigInt,
+    pub gx: std.bigint.BigInt,
+    pub gy: std.bigint.BigInt,
+    pub n: std.bigint.BigInt,
+    pub coord_len: u64,
+}
+
+/// An EC point; `infinity` marks the point at infinity.
+pub struct EcPoint {
+    pub x: std.bigint.BigInt,
+    pub y: std.bigint.BigInt,
+    pub infinity: bool = false,
+}
+
+pub fn p256_curve() -> EcCurve fails { AidError } {
+    EcCurve {
+        p: big_from_hex("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")?,
+        a: big_from_hex("ffffffff00000001000000000000000000000000fffffffffffffffffffffffc")?,
+        b: big_from_hex("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b")?,
+        gx: big_from_hex("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")?,
+        gy: big_from_hex("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")?,
+        n: big_from_hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")?,
+        coord_len: 32u64,
+    }
+}
+
+pub fn p384_curve() -> EcCurve fails { AidError } {
+    EcCurve {
+        p: big_from_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff")?,
+        a: big_from_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000fffffffc")?,
+        b: big_from_hex("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef")?,
+        gx: big_from_hex("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7")?,
+        gy: big_from_hex("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f")?,
+        n: big_from_hex("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973")?,
+        coord_len: 48u64,
+    }
+}
+
+pub fn p521_curve() -> EcCurve fails { AidError } {
+    EcCurve {
+        p: big_from_hex("1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")?,
+        a: big_from_hex("1fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc")?,
+        b: big_from_hex("51953eb9618e1c9a1f929a21a0b68540eea2da725b99b315f3b8b489918ef109e156193951ec7e937b1652c0bd3bb1bf073573df883d2c34f1ef451fd46b503f00")?,
+        gx: big_from_hex("c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66")?,
+        gy: big_from_hex("11839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650")?,
+        n: big_from_hex("1fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409")?,
+        coord_len: 66u64,
+    }
+}
+
+pub fn ec_generator(curve: EcCurve) -> EcPoint {
+    EcPoint { x: curve.gx.clone(), y: curve.gy.clone(), infinity: false }
+}
+
+pub fn ec_infinity() -> EcPoint {
+    EcPoint { x: std.bigint.BigInt.zero(), y: std.bigint.BigInt.zero(), infinity: true }
+}
+
+/// Whether the point satisfies the curve equation.
+pub fn ec_on_curve(curve: EcCurve, pt: EcPoint) -> bool fails { AidError } {
+    if pt.infinity { return false }
+    let lhs: std.bigint.BigInt = big_mod(pt.y.clone().mul(pt.y.clone()), curve.p.clone())?
+    let x3: std.bigint.BigInt = big_mod(pt.x.clone().mul(pt.x.clone()).mul(pt.x.clone()), curve.p.clone())?
+    let ax: std.bigint.BigInt = big_mul_mod(curve.a.clone(), pt.x.clone(), curve.p.clone())?
+    let rhs: std.bigint.BigInt = big_mod(x3.add(ax).add(curve.b.clone()), curve.p.clone())?
+    lhs == rhs
+}
+
+priv fn ec_double(curve: EcCurve, pt: EcPoint) -> EcPoint fails { AidError } {
+    if pt.infinity || pt.y.is_zero() { return ec_infinity() }
+    let num: std.bigint.BigInt = big_mod(
+        pt.x.clone().mul(pt.x.clone()).mul(std.bigint.BigInt.from_u64(3u64)).add(curve.a.clone()),
+        curve.p.clone(),
+    )?
+    let den: std.bigint.BigInt = big_mod(pt.y.clone().mul(std.bigint.BigInt.from_u64(2u64)), curve.p.clone())?
+    let slope: std.bigint.BigInt = big_mul_mod(num, big_modinv_prime(den, curve.p.clone())?, curve.p.clone())?
+    let x3: std.bigint.BigInt = big_mod(
+        slope.clone().mul(slope.clone()).sub(pt.x.clone()).sub(pt.x.clone()),
+        curve.p.clone(),
+    )?
+    let y3: std.bigint.BigInt = big_mod(
+        slope.mul(pt.x.clone().sub(x3.clone())).sub(pt.y.clone()),
+        curve.p.clone(),
+    )?
+    EcPoint { x: x3, y: y3, infinity: false }
+}
+
+/// Affine point addition (distinct-point and doubling cases).
+pub fn ec_add(curve: EcCurve, p1: EcPoint, p2: EcPoint) -> EcPoint fails { AidError } {
+    if p1.infinity { return p2 }
+    if p2.infinity { return p1 }
+    if p1.x == p2.x {
+        let sum_zero: bool = big_mod(p1.y.clone().add(p2.y.clone()), curve.p.clone())?.is_zero()
+        if sum_zero { return ec_infinity() }
+        return ec_double(curve.clone(), p1)?
+    }
+    let num: std.bigint.BigInt = big_mod(p2.y.clone().sub(p1.y.clone()), curve.p.clone())?
+    let den: std.bigint.BigInt = big_mod(p2.x.clone().sub(p1.x.clone()), curve.p.clone())?
+    let slope: std.bigint.BigInt = big_mul_mod(num, big_modinv_prime(den, curve.p.clone())?, curve.p.clone())?
+    let x3: std.bigint.BigInt = big_mod(
+        slope.clone().mul(slope.clone()).sub(p1.x.clone()).sub(p2.x.clone()),
+        curve.p.clone(),
+    )?
+    let y3: std.bigint.BigInt = big_mod(
+        slope.mul(p1.x.clone().sub(x3.clone())).sub(p1.y.clone()),
+        curve.p.clone(),
+    )?
+    EcPoint { x: x3, y: y3, infinity: false }
+}
+
+/// Double-and-add scalar multiplication (LSB first).
+pub fn ec_scalar_mul(curve: EcCurve, scalar: std.bigint.BigInt, pt: EcPoint) -> EcPoint fails { AidError } {
+    let result: EcPoint = ec_infinity()
+    let addend: EcPoint = pt
+    let k: std.bigint.BigInt = scalar
+    let one: std.bigint.BigInt = std.bigint.BigInt.one()
+    while !k.is_zero() {
+        let odd: bool = !k.clone().bit_and(one.clone()).is_zero()
+        if odd {
+            result = ec_add(curve.clone(), result.clone(), addend.clone())?
+        }
+        k = k.shr(1u64)
+        if !k.is_zero() {
+            addend = ec_double(curve.clone(), addend)?
+        }
+    }
+    result
+}
+
+priv fn ecdsa_verify_digest(
+    curve: EcCurve,
+    qx_bytes: [u8],
+    qy_bytes: [u8],
+    signature: [u8],
+    digest: [u8],
+) -> bool fails { AidError } {
+    let coord_len: u64 = curve.coord_len
+    if qx_bytes.len() != coord_len || qy_bytes.len() != coord_len { return false }
+    if signature.len() != coord_len * 2u64 { return false }
+    let qx: std.bigint.BigInt = big_from_bytes_be(qx_bytes)?
+    let qy: std.bigint.BigInt = big_from_bytes_be(qy_bytes)?
+    if big_cmp(qx.clone(), curve.p.clone()) >= 0i64 || big_cmp(qy.clone(), curve.p.clone()) >= 0i64 {
+        return false
+    }
+    let public_point: EcPoint = EcPoint { x: qx, y: qy, infinity: false }
+    if !ec_on_curve(curve.clone(), public_point.clone())? { return false }
+    let half: u64 = coord_len
+    let r_bytes: Vec<u8> = []
+    for i in 0..half { r_bytes.push(signature[i]) }
+    let s_bytes: Vec<u8> = []
+    for i in 0..half { s_bytes.push(signature[half + i]) }
+    let r: std.bigint.BigInt = big_from_bytes_be(r_bytes.view_of())?
+    let s: std.bigint.BigInt = big_from_bytes_be(s_bytes.view_of())?
+    if r.is_zero() || s.is_zero() { return false }
+    if big_cmp(r.clone(), curve.n.clone()) >= 0i64 || big_cmp(s.clone(), curve.n.clone()) >= 0i64 {
+        return false
+    }
+    // e = leftmost bitlen(n) bits of the digest.
+    let e: std.bigint.BigInt = big_from_bytes_be(digest)?
+    let digest_bits: u64 = (digest.len() * 8u64)
+    let n_bits: u64 = curve.n.bit_len()
+    if digest_bits > n_bits {
+        e = e.shr(digest_bits - n_bits)
+    }
+    let w: std.bigint.BigInt = big_modinv_prime(s, curve.n.clone())?
+    let u1: std.bigint.BigInt = big_mul_mod(e, w.clone(), curve.n.clone())?
+    let u2: std.bigint.BigInt = big_mul_mod(r.clone(), w, curve.n.clone())?
+    let p1: EcPoint = ec_scalar_mul(curve.clone(), u1, ec_generator(curve.clone()))?
+    let p2: EcPoint = ec_scalar_mul(curve.clone(), u2, public_point)?
+    let sum: EcPoint = ec_add(curve.clone(), p1, p2)?
+    if sum.infinity { return false }
+    let v: std.bigint.BigInt = big_mod(sum.x, curve.n.clone())?
+    v == r
+}
+
+priv fn ecdsa_verify_with_curve(
+    curve: EcCurve,
+    alg: str,
+    x_bytes: [u8],
+    y_bytes: [u8],
+    signature: [u8],
+    signing_input: [u8],
+) -> bool {
+    let digest: Vec<u8> = digest_for_alg(alg.clone(), signing_input)
+    if digest.len() == 0u64 { return false }
+    let outcome: bool = try {
+        ecdsa_verify_digest(curve, x_bytes, y_bytes, signature, digest.view_of())?
+    } catch {
+        e => false,
+    }
+    outcome
+}
+
+/// ECDSA P-256 (`ES256`) verification. Fails closed on any malformed input.
+pub fn ecdsa_verify_p256(x_bytes: [u8], y_bytes: [u8], signature: [u8], signing_input: [u8]) -> bool {
+    let curve: Option<EcCurve> = try { .Some(p256_curve()?) } catch { e => .None }
+    if curve is .Some(c) {
+        return ecdsa_verify_with_curve(c, "ES256", x_bytes, y_bytes, signature, signing_input)
+    }
+    false
+}
+
+/// ECDSA P-384 (`ES384`) verification.
+pub fn ecdsa_verify_p384(x_bytes: [u8], y_bytes: [u8], signature: [u8], signing_input: [u8]) -> bool {
+    let curve: Option<EcCurve> = try { .Some(p384_curve()?) } catch { e => .None }
+    if curve is .Some(c) {
+        return ecdsa_verify_with_curve(c, "ES384", x_bytes, y_bytes, signature, signing_input)
+    }
+    false
+}
+
+/// ECDSA P-521 (`ES512`) verification.
+pub fn ecdsa_verify_p521(x_bytes: [u8], y_bytes: [u8], signature: [u8], signing_input: [u8]) -> bool {
+    let curve: Option<EcCurve> = try { .Some(p521_curve()?) } catch { e => .None }
+    if curve is .Some(c) {
+        return ecdsa_verify_with_curve(c, "ES512", x_bytes, y_bytes, signature, signing_input)
+    }
+    false
+}
+
+/// Ed25519 verification via `std.crypto` (RFC 8032).
+pub fn ed25519_verify(public_key: [u8], signature: [u8], message: [u8]) -> bool {
+    if public_key.len() != 32u64 || signature.len() != 64u64 { return false }
+    let key: [u8; 32] = [0u8; 32]
+    let sig: [u8; 64] = [0u8; 64]
+    for i in 0..32u64 { key[i] = public_key[i] }
+    for i in 0..64u64 { sig[i] = signature[i] }
+    std.crypto.ed25519_verify_bytes(key, message, sig) == .Valid
+}
+
+priv fn rsa_public_op(
+    n_bytes: [u8],
+    e_bytes: [u8],
+    signature: [u8],
+    modulus: std.bigint.BigInt,
+) -> Option<Vec<u8>> fails { AidError } {
+    if n_bytes.len() == 0u64 || signature.len() == 0u64 { return .None }
+    let e: std.bigint.BigInt = big_from_bytes_be(e_bytes)?
+    let s: std.bigint.BigInt = big_from_bytes_be(signature)?
+    if big_cmp(s.clone(), modulus.clone()) >= 0i64 { return .None }
+    if e.is_zero() { return .None }
+    let m: std.bigint.BigInt = big_modexp(s, e, modulus)?
+    let k: u64 = (modulus.bit_len() + 7u64) / 8u64
+    .Some(big_to_bytes_be(m, k))
+}
+
+priv fn digest_info_prefix(alg: str) -> str {
+    if alg == "RS384" || alg == "PS384" { return "3041300d060960864801650304020205000430" }
+    if alg == "RS512" || alg == "PS512" { return "3051300d060960864801650304020305000440" }
+    "3031300d060960864801650304020105000420"
+}
+
+/// RSASSA-PKCS1-v1_5 verification (`RS256`/`RS384`/`RS512`).
+pub fn rsa_verify_pkcs1(
+    alg: str,
+    n_bytes: [u8],
+    e_bytes: [u8],
+    signature: [u8],
+    signing_input: [u8],
+) -> bool {
+    let outcome: bool = try {
+        rsa_verify_pkcs1_inner(alg.clone(), n_bytes, e_bytes, signature, signing_input)?
+    } catch {
+        e => false,
+    }
+    outcome
+}
+
+priv fn rsa_verify_pkcs1_inner(
+    alg: str,
+    n_bytes: [u8],
+    e_bytes: [u8],
+    signature: [u8],
+    signing_input: [u8],
+) -> bool fails { AidError } {
+    if n_bytes.len() == 0u64 || signature.len() == 0u64 { return false }
+    let modulus: std.bigint.BigInt = big_from_bytes_be(n_bytes)?
+    let em: Option<Vec<u8>> = rsa_public_op(n_bytes, e_bytes, signature, modulus)?
+    if em is .None { return false }
+    if em is .Some(encoded) {
+        let prefix: Option<Vec<u8>> = hex_decode(digest_info_prefix(alg.clone()))
+        if prefix is .None { return false }
+        if prefix is .Some(prefix_bytes) {
+            let digest: Vec<u8> = digest_for_alg(alg.clone(), signing_input)
+            if digest.len() == 0u64 { return false }
+            let t_len: u64 = prefix_bytes.len() + digest.len()
+            if encoded.len() < t_len + 11u64 { return false }
+            let expected: Vec<u8> = []
+            expected.push(0u8)
+            expected.push(1u8)
+            let pad: u64 = encoded.len() - t_len - 3u64
+            while pad > 0u64 {
+                expected.push(0xffu8)
+                pad -= 1u64
+            }
+            expected.push(0u8)
+            expected.push_bytes(prefix_bytes.view_of())
+            expected.push_bytes(digest.view_of())
+            return ct_equal(encoded.view_of(), expected.view_of())
+        }
+    }
+    false
+}
+
+priv fn mgf1(seed: [u8], mask_len: u64, alg: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let counter: u64 = 0u64
+    while out.len() < mask_len {
+        let input: Vec<u8> = []
+        input.push_bytes(seed)
+        input.push((counter >> 24u64).to_u8())
+        input.push((counter >> 16u64).to_u8())
+        input.push((counter >> 8u64).to_u8())
+        input.push(counter.to_u8())
+        let block: Vec<u8> = digest_for_alg(alg.clone(), input.view_of())
+        out.push_bytes(block.view_of())
+        counter += 1u64
+    }
+    let trimmed: Vec<u8> = []
+    for i in 0..mask_len {
+        trimmed.push(out[i])
+    }
+    trimmed
+}
+
+/// RSASSA-PSS verification (`PS256`/`PS384`/`PS512`, MGF1 with the same
+/// hash, salt length recovered from the padding scan).
+pub fn rsa_verify_pss(
+    alg: str,
+    n_bytes: [u8],
+    e_bytes: [u8],
+    signature: [u8],
+    signing_input: [u8],
+) -> bool {
+    let outcome: bool = try {
+        rsa_verify_pss_inner(alg.clone(), n_bytes, e_bytes, signature, signing_input)?
+    } catch {
+        e => false,
+    }
+    outcome
+}
+
+priv fn rsa_verify_pss_inner(
+    alg: str,
+    n_bytes: [u8],
+    e_bytes: [u8],
+    signature: [u8],
+    signing_input: [u8],
+) -> bool fails { AidError } {
+    if n_bytes.len() == 0u64 || signature.len() == 0u64 { return false }
+    let modulus: std.bigint.BigInt = big_from_bytes_be(n_bytes)?
+    let em: Option<Vec<u8>> = rsa_public_op(n_bytes, e_bytes, signature, modulus.clone())?
+    if em is .None { return false }
+    if em is .Some(encoded0) {
+        let digest: Vec<u8> = digest_for_alg(alg.clone(), signing_input)
+        if digest.len() == 0u64 { return false }
+        let hlen: u64 = digest.len()
+        let mod_bits: u64 = modulus.bit_len()
+        let em_bits: u64 = mod_bits - 1u64
+        let em_len: u64 = (em_bits + 7u64) / 8u64
+        if em_len < hlen + 2u64 { return false }
+        let encoded: Vec<u8> = encoded0.clone()
+        if encoded.len() == em_len + 1u64 && encoded[0] == 0u8 {
+            let stripped: Vec<u8> = []
+            for i in 1..encoded.len() { stripped.push(encoded[i]) }
+            encoded = stripped
+        }
+        if encoded.len() != em_len { return false }
+        if encoded[em_len - 1u64] != 0xbcu8 { return false }
+        let db_len: u64 = em_len - hlen - 1u64
+        let masked_db: Vec<u8> = []
+        for i in 0..db_len { masked_db.push(encoded[i]) }
+        let h_part: Vec<u8> = []
+        for i in 0..hlen { h_part.push(encoded[db_len + i]) }
+        let top_bits: u64 = 8u64 * em_len - em_bits
+        let top_mask: u8 = (0xffu64 >> top_bits).to_u8()
+        if masked_db[0] & top_mask != 0u8 { return false }
+        let mask: Vec<u8> = mgf1(h_part.view_of(), db_len, alg.clone())
+        let db: Vec<u8> = []
+        for i in 0..db_len { db.push(masked_db[i] ^ mask[i]) }
+        if db.len() > 0u64 {
+            let first: Vec<u8> = []
+            first.push(db[0] & (0xffu64 >> top_bits).to_u8())
+            for i in 1..db.len() { first.push(db[i]) }
+            let scan: u64 = 0u64
+            while scan < first.len() && first[scan] == 0u8 {
+                scan += 1u64
+            }
+            if scan >= first.len() || first[scan] != 1u8 { return false }
+            let salt: Vec<u8> = []
+            for i in scan + 1u64..first.len() { salt.push(first[i]) }
+            let m_prime: Vec<u8> = []
+            for _i in 0..8u64 { m_prime.push(0u8) }
+            m_prime.push_bytes(digest.view_of())
+            m_prime.push_bytes(salt.view_of())
+            let h_prime: Vec<u8> = digest_for_alg(alg.clone(), m_prime.view_of())
+            return ct_equal(h_part.view_of(), h_prime.view_of())
+        }
+        return false
+    }
+    false
+}

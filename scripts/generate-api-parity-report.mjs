@@ -312,6 +312,30 @@ function extractCSymbols() {
   return { exported, clientMethods, serverMethods };
 }
 
+function extractBloodSymbols() {
+  const exported = new Set();
+  const clientMethods = new Set();
+  const serverMethods = new Set();
+  const files = readdirSync(resolve(ROOT, 'blood/src'))
+    .filter((f) => f.endsWith('.blood') && !f.endsWith('_tests.blood'))
+    .sort();
+  for (const file of files) {
+    const src = read(`blood/src/${file}`);
+    for (const m of src.matchAll(/^pub\s+(?:struct|enum|const)\s+([A-Z][A-Za-z0-9_]*)/gm)) {
+      exported.add(m[1]);
+    }
+    for (const m of src.matchAll(/^pub\s+fn\s+([a-z][A-Za-z0-9_]*)\s*\(/gm)) {
+      exported.add(m[1]);
+    }
+    for (const m of src.matchAll(/^pub\s+fn\s+([A-Z][A-Za-z0-9_]*)\.([a-z][A-Za-z0-9_]*)\s*\(/gm)) {
+      exported.add(`${m[1]}.${m[2]}`);
+      if (m[1] === 'Client') clientMethods.add(m[2]);
+      if (m[1] === 'ServerClient') serverMethods.add(m[2]);
+    }
+  }
+  return { exported, clientMethods, serverMethods };
+}
+
 const tsRoot = extractTsExports('src/index.ts');
 const tsReact = extractTsExports('src/react/index.ts');
 const tsServer = extractTsExports('src/server/index.ts');
@@ -368,6 +392,8 @@ const zigSyms = extractZigSymbols();
 const zigAll = zigSyms.exported;
 const cSyms = extractCSymbols();
 const cAll = cSyms.exported;
+const bloodSyms = extractBloodSymbols();
+const bloodAll = bloodSyms.exported;
 
 const vectors = JSON.parse(read('conformance/oidc-vectors.json'));
 const vectorCounts = {
@@ -409,6 +435,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Pkce.createCodeVerifier', 'Pkce.createCodeChallenge']),
     zig: verify(zigAll, ['createCodeVerifier', 'pkceChallenge']),
     c: verify(cAll, ['aid_create_code_verifier', 'aid_create_code_challenge']),
+    blood: verify(bloodAll, ['create_code_verifier', 'pkce_challenge']),
   },
   {
     area: 'OIDC Discovery + SSRF + Bounded Cache',
@@ -420,6 +447,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Discovery.fetchDiscovery', 'DiscoveryCache', 'AidClient.clearDiscoveryCache']),
     zig: verify(zigAll, ['fetchDiscovery', 'DiscoveryCache', 'Client.invalidateDiscovery']),
     c: verify(cAll, ['aid_fetch_discovery', 'aid_client_clear_discovery_cache']),
+    blood: verify(bloodAll, ['fetch_discovery', 'discovery_ttl_from_headers', 'Client.discovery']),
   },
   {
     area: 'Asymmetric JWT / JWKS Verification',
@@ -431,6 +459,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['IdToken.verifyIdToken', 'IdToken.resolveSigningAlgorithms', 'JwksCache', 'AidClient.getVerifiedIdTokenClaims']),
     zig: verify(zigAll, ['verifyIdToken', 'resolveSigningAlgorithms', 'JwksCache']),
     c: verify(cAll, ['aid_verify_id_token', 'aid_resolve_signing_algorithms']),
+    blood: verify(bloodAll, ['verify_id_token_with_jwks', 'resolve_signing_algorithms', 'ServerClient.verify_id_token']),
   },
   {
     area: 'Callback & Open-Redirect Hardening',
@@ -442,6 +471,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Redirect.assertCallbackUrl', 'Redirect.normalizeReturnTo', 'Redirect.validatePostLogoutRedirect', 'AidClient.handleCallback']),
     zig: verify(zigAll, ['assertCallbackUrl', 'normalizeReturnTo', 'validatePostLogoutRedirect', 'Client.handleCallback']),
     c: verify(cAll, ['aid_assert_callback_url', 'aid_normalize_return_to', 'aid_validate_post_logout_redirect', 'aid_client_handle_callback']),
+    blood: verify(bloodAll, ['parse_callback', 'normalize_return_to', 'Client.handle_callback']),
   },
   {
     area: 'Single-Flight Refresh & Rotation Safety',
@@ -453,6 +483,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['AidClient.refresh', 'AidClient.getValidAccessToken', 'AidClient.recoverSession']),
     zig: verify(zigAll, ['Client.refreshSession', 'Client.getValidAccessToken', 'Client.recoverSession']),
     c: verify(cAll, ['aid_client_refresh', 'aid_client_get_valid_access_token', 'aid_client_recover_session']),
+    blood: verify(bloodAll, ['Client.refresh_session', 'Client.get_valid_access_token', 'Client.recover_session']),
   },
   {
     area: 'Session State & Health Introspection',
@@ -464,6 +495,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Session.deriveSessionState', 'Session.deriveSessionHealth', 'Session.introspectSession', 'AidClient.introspectSession']),
     zig: verify(zigAll, ['deriveSessionState', 'introspectSession', 'Client.introspectSession']),
     c: verify(cAll, ['aid_derive_session_state', 'aid_derive_session_health', 'aid_introspect_session', 'aid_client_introspect_session']),
+    blood: verify(bloodAll, ['derive_session_state', 'introspect_session', 'SessionInfo']),
   },
   {
     area: 'Authorized HTTP Transport / Fetch',
@@ -475,6 +507,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['AidClient.authorizedRequest']),
     zig: verify(zigAll, ['Client.authorizedRequest']),
     c: verify(cAll, ['aid_client_authorized_request']),
+    blood: verify(bloodAll, ['Client.authorized_request']),
   },
   {
     area: 'Confidential Server Client + AES-GCM Sealing',
@@ -486,6 +519,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['AidServerClient', 'Session.sealPayload', 'Session.openPayload']),
     zig: verify(zigAll, ['ServerClient', 'sealPayload', 'openPayload']),
     c: verify(cAll, ['AidServerClient', 'aid_seal_payload', 'aid_open_payload']),
+    blood: verify(bloodAll, ['ServerClient', 'seal_payload', 'open_payload']),
   },
   {
     area: 'Storage Adapters & Tenant Isolation',
@@ -497,6 +531,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
     zig: verify(zigAll, ['MemoryStorage', 'FileStorage', 'PrefixedStorage']),
     c: verify(cAll, ['AidMemoryStorage', 'AidFileStorage', 'AidPrefixedStorage']),
+    blood: verify(bloodAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
   },
   {
     area: 'Canonical 9-Category Error Spec',
@@ -508,6 +543,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['AidError', 'AidErrorCode', 'AidErrorCategory', 'AidError.recovery', 'AidError.isRetryable']),
     zig: verify(zigAll, ['AidError', 'Code', 'recoveryHint']),
     c: verify(cAll, ['AidError', 'aid_error_code_string', 'aid_error_category', 'aid_error_recovery']),
+    blood: verify(bloodAll, ['AidError', 'Code', 'code_from_name', 'recovery_hint']),
   },
   {
     area: 'Secret-Safe Logging & Redaction',
@@ -519,6 +555,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Redactor.redact', 'Redactor.redactUrl', 'AidLogger']),
     zig: verify(zigAll, ['sanitizeMessage', 'redactUrl', 'redactJson']),
     c: verify(cAll, ['aid_redact_json', 'aid_redact_url']),
+    blood: verify(bloodAll, ['sanitize_message']),
   },
   {
     area: 'Configuration Diagnostics',
@@ -530,6 +567,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Oidc.validateConfig', 'AidClient.validateConfiguration']),
     zig: verify(zigAll, ['Client.validateConfiguration', 'ConfigReport']),
     c: verify(cAll, ['aid_validate_config', 'aid_client_validate_configuration']),
+    blood: verify(bloodAll, ['check_config', 'ConfigReport']),
   },
   {
     area: 'Testing Fixtures',
@@ -541,6 +579,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Testing.createMockSession', 'Testing.createMockStorage']),
     zig: verify(zigAll, ['createMockSession', 'createMockStorage']),
     c: verify(cAll, ['TestEnv', 'Stub']),
+    blood: verify(bloodAll, ['mock_session', 'mock_storage']),
   },
   {
     area: 'Retryable HTTP Policy + Jitter',
@@ -552,6 +591,7 @@ const CAPABILITIES = [
     php: verify(phpAll, ['Http.isRetryableStatus', 'RetryPolicy']),
     zig: verify(zigAll, ['isRetryableStatus', 'parseRetryAfterMs']),
     c: verify(cAll, ['aid_is_retryable_status', 'aid_parse_retry_after_ms']),
+    blood: verify(bloodAll, ['is_retryable_status', 'parse_retry_after_ms']),
   },
 ];
 
@@ -564,6 +604,7 @@ const RUNNERS = [
   { sdk: 'PHP', runner: 'php/tests/ConformanceTest.php', ci: '.github/workflows/php.yml' },
   { sdk: 'Zig', runner: 'zig/tests/conformance.zig', ci: '.github/workflows/zig.yml' },
   { sdk: 'C', runner: 'c/tests/sdk_test.c', ci: '.github/workflows/c.yml' },
+  { sdk: 'Blood', runner: 'blood/src/conformance_tests.blood', ci: '.github/workflows/blood.yml' },
 ];
 
 const missingFailures = [];
@@ -577,6 +618,7 @@ for (const cap of CAPABILITIES) {
     ['PHP', cap.php],
     ['Zig', cap.zig],
     ['C', cap.c],
+    ['Blood', cap.blood],
   ]) {
     if (!res.ok) {
       missingFailures.push(`${lang} missing for "${cap.area}": ${res.missing.join(', ')}`);
@@ -617,6 +659,7 @@ const lines = [
   `| **PHP** | \`php/src/\` (PSR-4 classes, excluding \`Internal\`) | ${phpSyms.classes.size} | ${phpClientMethods.size} | ${phpServerMethods.size} | \`php/tests/ConformanceTest.php\` |`,
   `| **Zig** | \`zig/src/*.zig\` (module \`ace_id\`) | ${zigSyms.exported.size} | ${zigSyms.clientMethods.size} | ${zigSyms.serverMethods.size} | \`zig/tests/conformance.zig\` |`,
   `| **C** | \`c/include/ace_id.h\` | ${cSyms.exported.size} | ${cSyms.clientMethods.size} | ${cSyms.serverMethods.size} | \`c/tests/sdk_test.c\` |`,
+  `| **Blood** | \`blood/src/*.blood\` (package \`ace_id\`) | ${bloodSyms.exported.size} | ${bloodSyms.clientMethods.size} | ${bloodSyms.serverMethods.size} | \`blood/src/conformance_tests.blood\` |`,
   '',
   `_Note on mobile SDKs:_ Android/Kotlin and Java (\`android/\`) and iOS/Swift (\`Sources/AceID/\`) are released on coordinated version \`${vectors.version}\` with native browser-session OIDC flows and dedicated CI workflows (\`.github/workflows/android.yml\`, \`.github/workflows/ios.yml\`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (\`flutter/\`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (\`.github/workflows/flutter.yml\`) cover the browser session, links and secure storage.`,
   '',
@@ -642,10 +685,10 @@ const lines = [
   '',
   '## 3. Verified Capability Matrix (Symbol-Backed)',
   '',
-  '| Capability | TypeScript / JS | Python | Go | Rust | Dart | PHP | Zig | C |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| Capability | TypeScript / JS | Python | Go | Rust | Dart | PHP | Zig | C | Blood |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ...CAPABILITIES.map(
-    (c) => `| **${c.area}** | ${fmtCell(c.ts)} | ${fmtCell(c.py)} | ${fmtCell(c.go)} | ${fmtCell(c.rs)} | ${fmtCell(c.dart)} | ${fmtCell(c.php)} | ${fmtCell(c.zig)} | ${fmtCell(c.c)} |`,
+    (c) => `| **${c.area}** | ${fmtCell(c.ts)} | ${fmtCell(c.py)} | ${fmtCell(c.go)} | ${fmtCell(c.rs)} | ${fmtCell(c.dart)} | ${fmtCell(c.php)} | ${fmtCell(c.zig)} | ${fmtCell(c.c)} | ${fmtCell(c.blood)} |`,
   ),
   '',
   '## 4. Platform-Specific Capabilities (By Design)',

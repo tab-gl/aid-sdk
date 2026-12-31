@@ -1,0 +1,418 @@
+/// Byte/string helpers shared by the SDK: trimming, case-insensitive
+/// matching, hex and base64url codecs, form encoding, constant-time
+/// comparison, and the injectable clock/randomness seams (the `std.sys.Clock`
+/// and `std.sys.Random` services, whose live layers are the defaults).
+namespace ace_id
+
+/// Trims ASCII whitespace (space, tab, CR, LF) from both ends.
+pub fn trim(s: str) -> str {
+    let b: [u8] = s
+    let start: u64 = 0u64
+    let end: u64 = b.len()
+    while start < end && (b[start] == 32u8 || b[start] == 9u8 || b[start] == 13u8 || b[start] == 10u8) {
+        start += 1u64
+    }
+    while end > start && (b[end - 1u64] == 32u8 || b[end - 1u64] == 9u8 || b[end - 1u64] == 13u8 || b[end - 1u64] == 10u8) {
+        end -= 1u64
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+/// Lowercases ASCII letters A-Z.
+pub fn lower_ascii(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        if c >= 65u8 && c <= 90u8 { c += 32u8 }
+        out.push(c)
+    }
+    out.into_str_lossy()
+}
+
+/// Uppercases ASCII letters a-z.
+pub fn upper_ascii(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        if c >= 97u8 && c <= 122u8 { c -= 32u8 }
+        out.push(c)
+    }
+    out.into_str_lossy()
+}
+
+priv fn lower_byte_of(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+/// ASCII case-insensitive equality.
+pub fn eq_ignore_case(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    if ab.len() != bb.len() { return false }
+    for i in 0..ab.len() {
+        if lower_byte_of(ab[i]) != lower_byte_of(bb[i]) { return false }
+    }
+    true
+}
+
+/// First index of `needle` in `haystack` (byte-wise), if present.
+pub fn index_of(haystack: str, needle: str) -> Option<u64> {
+    let hb: [u8] = haystack
+    let nb: [u8] = needle
+    if nb.len() == 0u64 { return .Some(0u64) }
+    if nb.len() > hb.len() { return .None }
+    let i: u64 = 0u64
+    while i + nb.len() <= hb.len() {
+        let matched: bool = true
+        for j in 0..nb.len() {
+            if hb[i + j] != nb[j] { matched = false; break }
+        }
+        if matched { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Case-insensitive substring search.
+pub fn contains_ci(haystack: str, needle: str) -> bool {
+    let hb: [u8] = haystack
+    let nb: [u8] = needle
+    if nb.len() == 0u64 { return true }
+    if nb.len() > hb.len() { return false }
+    let i: u64 = 0u64
+    while i + nb.len() <= hb.len() {
+        let matched: bool = true
+        for j in 0..nb.len() {
+            if lower_byte_of(hb[i + j]) != lower_byte_of(nb[j]) { matched = false; break }
+        }
+        if matched { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Whether `s` starts with `prefix` (byte-wise).
+pub fn starts_with(s: str, prefix: str) -> bool {
+    let sb: [u8] = s
+    let pb: [u8] = prefix
+    if pb.len() > sb.len() { return false }
+    for i in 0..pb.len() {
+        if sb[i] != pb[i] { return false }
+    }
+    true
+}
+
+/// Whether `s` ends with `suffix` (byte-wise).
+pub fn ends_with(s: str, suffix: str) -> bool {
+    let sb: [u8] = s
+    let pb: [u8] = suffix
+    if pb.len() > sb.len() { return false }
+    let offset: u64 = sb.len() - pb.len()
+    for i in 0..pb.len() {
+        if sb[offset + i] != pb[i] { return false }
+    }
+    true
+}
+
+/// Whether any byte is a C0 control or DEL.
+pub fn has_controls(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if b[i] < 32u8 || b[i] == 127u8 { return true }
+    }
+    false
+}
+
+/// Constant-time-ish equality for byte strings (length check first).
+pub fn ct_equal(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let acc: u64 = 0u64
+    for i in 0..a.len() {
+        acc |= (a[i] ^ b[i]).to_u64()
+    }
+    acc == 0u64
+}
+
+/// Lowercase hex encoding.
+pub fn hex_encode(bytes: [u8]) -> str {
+    let digits: str = "0123456789abcdef"
+    let db: [u8] = digits
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() {
+        out.push(db[(bytes[i] >> 4u8).to_u64()])
+        out.push(db[(bytes[i] & 15u8).to_u64()])
+    }
+    out.into_str_lossy()
+}
+
+priv fn hex_val(b: u8) -> Option<u64> {
+    if b >= 48u8 && b <= 57u8 { return .Some((b - 48u8).to_u64()) }
+    if b >= 97u8 && b <= 102u8 { return .Some((b - 87u8).to_u64()) }
+    if b >= 65u8 && b <= 70u8 { return .Some((b - 55u8).to_u64()) }
+    .None
+}
+
+/// Hex decoding; odd length or non-hex input yields `.None`.
+pub fn hex_decode(s: str) -> Option<Vec<u8>> {
+    let b: [u8] = s
+    if b.len() % 2u64 != 0u64 { return .None }
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < b.len() {
+        let hi = hex_val(b[i])
+        let lo = hex_val(b[i + 1u64])
+        if hi is .Some(h) {
+            if lo is .Some(l) {
+                out.push(((h << 4u64) | l).to_u8())
+                i += 2u64
+                continue
+            }
+        }
+        return .None
+    }
+    .Some(out)
+}
+
+/// Unpadded base64url encoding (RFC 4648 §5), as used for JWK/JWT material.
+pub fn b64url_encode(bytes: [u8]) -> str {
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+/// Strict unpadded base64url decoding. Padding, standard-alphabet characters,
+/// whitespace, and impossible lengths are rejected.
+pub fn b64url_decode(s: str) -> Option<Vec<u8>> {
+    let b: [u8] = s
+    if b.len() % 4u64 == 1u64 { return .None }
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        let ok: bool = (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8)
+            || (c >= 48u8 && c <= 57u8) || c == 45u8 || c == 95u8
+        if !ok { return .None }
+    }
+    let decoded: Option<Vec<u8>> = try {
+        .Some(std.enc.base64_decode_vec(b, .UrlNoPad)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    decoded
+}
+
+/// `application/x-www-form-urlencoded` escaping: `[A-Za-z0-9-._~]` pass
+/// through, space becomes `+`, everything else is `%XX`.
+pub fn form_escape(s: str) -> str {
+    let b: [u8] = s
+    let hexd: str = "0123456789ABCDEF"
+    let hb: [u8] = hexd
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        let unreserved: bool = (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8)
+            || (c >= 48u8 && c <= 57u8) || c == 45u8 || c == 46u8 || c == 95u8 || c == 126u8
+        if unreserved {
+            out.push(c)
+        } else if c == 32u8 {
+            out.push(43u8)
+        } else {
+            out.push(37u8)
+            out.push(hb[(c >> 4u8).to_u64()])
+            out.push(hb[(c & 15u8).to_u64()])
+        }
+    }
+    out.into_str_lossy()
+}
+
+/// Percent-decoding. `+` decodes to space only when `plus_as_space` holds
+/// (form data); malformed escapes yield `.None`.
+pub fn percent_decode(s: str, plus_as_space: bool) -> Option<str> {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c: u8 = b[i]
+        if c == 37u8 {
+            if i + 2u64 >= b.len() { return .None }
+            let hi = hex_val(b[i + 1u64])
+            let lo = hex_val(b[i + 2u64])
+            if hi is .Some(h) {
+                if lo is .Some(l) {
+                    out.push(((h << 4u64) | l).to_u8())
+                    i += 3u64
+                    continue
+                }
+            }
+            return .None
+        } else if c == 43u8 && plus_as_space {
+            out.push(32u8)
+            i += 1u64
+        } else {
+            out.push(c)
+            i += 1u64
+        }
+    }
+    .Some(out.into_str_lossy())
+}
+
+/// Current Unix time in milliseconds from the `std.sys.Clock` service.
+pub fn now_ms() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000i64
+}
+
+/// Current Unix time in seconds from the `std.sys.Clock` service.
+pub fn now_sec() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000_000i64
+}
+
+/// Sleeps for `ms` milliseconds on the `std.sys.Clock` service.
+pub fn sleep_ms(ms: i64) needs { std.sys.Clock } {
+    if ms > 0i64 {
+        std.sys.Clock.sleep(std.time.millis(ms))
+    }
+}
+
+/// `n` bytes from the `std.sys.Random` service.
+pub fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { AidError } {
+    try {
+        std.sys.Random.bytes(n)?
+    } catch {
+        e => fail AidError.new(.Network, "random source unavailable"),
+    }
+}
+
+/// A random unpadded-base64url string carrying `n` bytes of entropy
+/// (43 characters for `n = 32`), sanitized for error reporting.
+pub fn random_string(n: u64) -> str needs { std.sys.Random } fails { AidError } {
+    let raw: Vec<u8> = random_bytes(n)?
+    b64url_encode(raw.view_of())
+}
+
+/// Parses a non-negative decimal integer (digits only, after trimming);
+/// returns `.None` for signs, fractions, or overflow text.
+pub fn parse_u64_text(s: str) -> Option<u64> {
+    let t: str = trim(s)
+    let b: [u8] = t
+    if b.len() == 0u64 { return .None }
+    for i in 0..b.len() {
+        if b[i] < 48u8 || b[i] > 57u8 { return .None }
+    }
+    std.text.parse_u64(t)
+}
+
+/// Parses an optionally negative decimal integer (no fraction/exponent).
+pub fn parse_i64_text(s: str) -> Option<i64> {
+    let t: str = trim(s)
+    let b: [u8] = t
+    if b.len() == 0u64 { return .None }
+    let neg: bool = false
+    if b[0] == 45u8 {
+        neg = true
+        if b.len() == 1u64 { return .None }
+        t = t[1..b.len()].clone()
+    }
+    let magnitude: Option<u64> = parse_u64_text(t)
+    if magnitude is .Some(m) {
+        if neg {
+            if m < 9_223_372_036_854_775_808u64 { return .Some(-m.to_i64()) }
+            if m == 9_223_372_036_854_775_808u64 { return .Some(std.i64.MIN) }
+            return .None
+        }
+        if m <= 9_223_372_036_854_775_807u64 { return .Some(m.to_i64()) }
+    }
+    .None
+}
+
+priv fn days_from_civil(y_in: i64, m: i64, d: i64) -> i64 {
+    let y: i64 = y_in
+    if m <= 2i64 { y -= 1i64 }
+    let era: i64 = if y >= 0i64 { y } else { y - 399i64 } / 400i64
+    let yoe: i64 = y - era * 400i64
+    let mp: i64 = if m > 2i64 { m - 3i64 } else { m + 9i64 }
+    let doy: i64 = (153i64 * mp + 2i64) / 5i64 + d - 1i64
+    let doe: i64 = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+priv fn two_digits(b: [u8], i: u64) -> Option<i64> {
+    if i + 1u64 >= b.len() { return .None }
+    let hi = hex_val(b[i])
+    let lo = hex_val(b[i + 1u64])
+    // Reuse digit check directly (hex_val accepts a-f too, so verify digits).
+    if b[i] < 48u8 || b[i] > 57u8 || b[i + 1u64] < 48u8 || b[i + 1u64] > 57u8 { return .None }
+    if hi is .Some(h) {
+        if lo is .Some(l) { return .Some((h * 10u64 + l).to_i64()) }
+    }
+    .None
+}
+
+/// Parses an HTTP date (`Wed, 21 Oct 2015 07:28:00 GMT`, and the obsolete
+/// RFC 850 / asctime forms are treated leniently by skipping to the year)
+/// into Unix milliseconds. Returns `.None` when malformed. This is the
+/// IMF-fixdate path used by `Retry-After`; zone names other than GMT/UTC are
+/// rejected.
+pub fn parse_http_date_ms(s: str) -> Option<i64> {
+    let t: str = trim(s)
+    let b: [u8] = t
+    // IMF-fixdate: "Wed, 21 Oct 2026 07:28:00 GMT" (29 chars)
+    if b.len() < 29u64 { return .None }
+    let day: Option<i64> = two_digits(b, 5u64)
+    if day is .None { return .None }
+    let month_names: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let month: i64 = 0i64
+    for k in 0..12u64 {
+        if eq_ignore_case(t[8..11], month_names[k]) { month = (k + 1u64).to_i64() }
+    }
+    if month == 0i64 { return .None }
+    let year_s: str = t[12..16].clone()
+    let year: Option<i64> = parse_i64_text(year_s)
+    let hh: Option<i64> = two_digits(b, 17u64)
+    let mm: Option<i64> = two_digits(b, 20u64)
+    let ss: Option<i64> = two_digits(b, 23u64)
+    if year is .Some(y) {
+        if hh is .Some(h) {
+            if mm is .Some(m2) {
+                if ss is .Some(sec) {
+                    if day is .Some(d) {
+                        if h > 23i64 || m2 > 59i64 || sec > 60i64 { return .None }
+                        let days: i64 = days_from_civil(y, month, d)
+                        return .Some(((days * 86_400i64 + h * 3_600i64 + m2 * 60i64 + sec) * 1_000i64))
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Parses a `Retry-After` header value into milliseconds relative to
+/// `now_ms_value`. Delta-seconds (including fractional values like `1.5`)
+/// and HTTP dates are accepted; negative, non-finite, whitespace-only, or
+/// malformed values yield `.None`. Past dates clamp to 0.
+pub fn parse_retry_after_ms(header: str, now_ms_value: i64) -> Option<i64> {
+    let t: str = trim(header)
+    if t.len() == 0u64 { return .None }
+    let as_int: Option<i64> = parse_i64_text(t)
+    if as_int is .Some(secs) {
+        if secs < 0i64 { return .None }
+        return .Some(secs * 1_000i64)
+    }
+    let as_float: Option<f64> = try {
+        .Some(std.num.parse_f64(t)?)
+    } catch {
+        e => .None,
+    }
+    if as_float is .Some(f) {
+        if std.f64.is_finite(f) && f >= 0.0 {
+            return .Some((f * 1_000.0).to_i64())
+        }
+        return .None
+    }
+    let when_ms: Option<i64> = parse_http_date_ms(t)
+    if when_ms is .Some(w) {
+        let delta: i64 = w - now_ms_value
+        if delta < 0i64 { return .Some(0i64) }
+        return .Some(delta)
+    }
+    .None
+}

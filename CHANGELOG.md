@@ -4,7 +4,7 @@
 
 ### Compatibility
 
-All nine SDKs move together to `0.2.8`. This release is additions only: no public API of an existing SDK was removed or changed, and sessions stored by `0.2.7` stay valid — the new device grant saves sessions through the same storage path as a browser sign-in. Consumers with an exact pin stay on their version until they change it, as before.
+All nine SDKs move together to `0.2.8`, and this release also adds C, Zig, and Blood SDKs at the same version. This release is additions only: no public API of an existing SDK was removed or changed, and sessions stored by `0.2.7` stay valid — the new device grant saves sessions through the same storage path as a browser sign-in. Consumers with an exact pin stay on their version until they change it, as before.
 
 ### Added
 
@@ -14,6 +14,7 @@ All nine SDKs move together to `0.2.8`. This release is additions only: no publi
 - **`importSession()`**: adopt tokens obtained elsewhere (for example by a companion surface) as the local session. The ID token is verified exactly like a browser sign-in's, without a nonce, and an expected user can be checked by subject.
 - **Expiry observability and proactive refresh**: token expiry details (access-token expiry and lifetime, refresh-token and ID-token expiry when the tokens carry an `exp` claim, seconds remaining) are exposed without credentials, and `refreshAheadSeconds` (default 120) refreshes shortly before expiry when an observer/listener is attached, through the existing single-flight path.
 - **Sign-out revocation control**: `signOut` revokes the refresh token by default (`revoke: false` to skip), local sign-out proceeds when revocation fails, device polls are cancelled, and the outcome is reported (`lastSignOutRevoked` in most SDKs, the boolean return in TypeScript).
+- **New SDKs**: the **C SDK** (pure C11 with optional libcurl transport), the **Zig SDK**, and the **Blood SDK** (package `ace_id`, toolchain pinned in `blood/package.blood`) implement the same flows and validation rules as the other SDKs, each with its own CI workflow and conformance runner.
 - **Conformance suite**: 139 → 154 shared vectors with a `device_flow` category (request parsing, user-code formatting, the poll sequence, terminal errors, ID-token audience, DPoP proof shape). The API parity report now spans 14 capabilities including `device_flow`, with no blank cells.
 
 ## [0.2.7] - 2026-12-23

@@ -1,0 +1,266 @@
+/// Error type for the Ace ID SDK: a flat struct error carrying a category
+/// code, a human-readable (and secret-redacted) message, and optional OAuth
+/// error / cause detail. Mirrors the `AidError` type of the other SDKs.
+namespace ace_id
+
+/// Error categories, mirroring `CONFIGURATION_ERROR` .. `STORAGE_ERROR` in
+/// the shared conformance vectors (`error_categories`).
+@derive(std.Eq, std.Show)
+pub enum Code {
+    Ok,
+    Configuration,
+    Discovery,
+    Callback,
+    Token,
+    Authentication,
+    Session,
+    Profile,
+    Network,
+    Storage,
+}
+
+/// The SDK's single error type. Functions that can fail declare
+/// `fails { AidError }`.
+@derive(std.Eq, std.Show)
+pub struct AidError {
+    pub code: Code,
+    pub message: str,
+    pub oauth_error: str = "",
+    pub cause: str = "",
+}
+
+/// A plain error with no OAuth detail.
+pub fn AidError.new(code: Code, message: str) -> AidError {
+    AidError { code, message }
+}
+
+/// An error carrying the provider's OAuth `error` (and description) value.
+pub fn AidError.with_oauth(code: Code, message: str, oauth_error: str) -> AidError {
+    AidError { code, message, oauth_error }
+}
+
+/// An error wrapping an underlying cause string (already redacted).
+pub fn AidError.with_cause(code: Code, message: str, cause: str) -> AidError {
+    AidError { code, message, cause }
+}
+
+/// The lowercase category name for a code, as used by the conformance
+/// vectors (`CONFIGURATION_ERROR` -> `configuration`, ...).
+pub fn Code.category(code: Code) -> str {
+    match code {
+        .Ok => "ok",
+        .Configuration => "configuration",
+        .Discovery => "discovery",
+        .Callback => "callback",
+        .Token => "token",
+        .Authentication => "authentication",
+        .Session => "session",
+        .Profile => "profile",
+        .Network => "network",
+        .Storage => "storage",
+    }
+}
+
+/// Maps the shared vectors' `*_ERROR` names back to a code.
+pub fn code_from_name(name: str) -> Code {
+    match name {
+        "CONFIGURATION_ERROR" => .Configuration,
+        "DISCOVERY_ERROR" => .Discovery,
+        "CALLBACK_ERROR" => .Callback,
+        "TOKEN_ERROR" => .Token,
+        "AUTHENTICATION_ERROR" => .Authentication,
+        "SESSION_ERROR" => .Session,
+        "PROFILE_ERROR" => .Profile,
+        "NETWORK_ERROR" => .Network,
+        "STORAGE_ERROR" => .Storage,
+        _ => .Ok,
+    }
+}
+
+/// Operator guidance for recovering from each category.
+pub fn recovery_hint(code: Code) -> str {
+    match code {
+        .Ok => "",
+        .Configuration => "Check the client configuration (issuer, client ID, redirect URI) and try again.",
+        .Discovery => "The identity provider's discovery document could not be loaded; check the issuer URL and network, then retry.",
+        .Callback => "Return to the sign-in page and start the authorization flow again.",
+        .Token => "Start the authorization flow again to obtain fresh tokens.",
+        .Authentication => "Sign in again; the current session is no longer valid.",
+        .Session => "Sign in again to create a new session.",
+        .Profile => "Check the granted scopes include the profile scope, then retry.",
+        .Network => "Check network connectivity and retry; the request may be retried automatically.",
+        .Storage => "Check that storage is available and not full, then retry.",
+    }
+}
+
+priv fn is_b64url_char(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8
+}
+
+priv fn is_token_char(b: u8) -> bool {
+    b > 32u8 && b != 34u8 && b != 39u8 && b != 60u8 && b != 62u8 && b != 44u8
+}
+
+priv fn lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn key_at(bytes: [u8], i: u64, key: str) -> bool {
+    let kb: [u8] = key
+    let n: u64 = kb.len()
+    if i + n > bytes.len() { return false }
+    for j in 0..n {
+        if lower_byte(bytes[i + j]) != kb[j] { return false }
+    }
+    true
+}
+
+priv const SENSITIVE_KEYS: [str; 11] = [
+    "access_token", "refresh_token", "id_token", "client_secret", "code_verifier",
+    "authorization", "code", "state", "nonce", "token", "assertion",
+]
+
+/// If a sensitive `key` starts at `i` (with a parameter boundary before it),
+/// returns the key length. Handles both `key=value` and `"key": "value"`.
+priv fn sensitive_key_len(bytes: [u8], i: u64) -> u64 {
+    if i > 0u64 {
+        let prev: u8 = bytes[i - 1u64]
+        let boundary: bool = prev == 63u8 || prev == 38u8 || prev == 35u8 || prev == 61u8
+            || prev == 32u8 || prev == 9u8 || prev == 34u8 || prev == 123u8 || prev == 44u8
+        if !boundary { return 0u64 }
+    }
+    for k in 0..SENSITIVE_KEYS.len() {
+        let key: str = SENSITIVE_KEYS[k]
+        if key_at(bytes, i, key) { return key.len() }
+    }
+    0u64
+}
+
+/// Length of the base64url segment starting at `i` (0 when the first char is
+/// not part of the alphabet).
+priv fn segment_len(bytes: [u8], i: u64) -> u64 {
+    let n: u64 = 0u64
+    while i + n < bytes.len() && is_b64url_char(bytes[i + n]) {
+        n += 1u64
+    }
+    n
+}
+
+/// Redacts secrets from a message before it is stored or logged: whole JWTs
+/// become `[redacted-token]`, `Bearer`/`Basic` credentials and the values of
+/// sensitive parameters (`code=...`, `"access_token": "..."`, ...) become
+/// `[redacted]`, and URL userinfo (`scheme://user:pass@host`) loses its
+/// credentials. Mirrors the shared `redaction` conformance vectors.
+pub fn sanitize_message(message: str) -> str {
+    let bytes: [u8] = message
+    let n: u64 = bytes.len()
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < n {
+        // URL userinfo: scheme://credentials@host
+        if i + 2u64 < n && bytes[i] == 58u8 && bytes[i + 1u64] == 47u8 && bytes[i + 2u64] == 47u8 {
+            let j: u64 = i + 3u64
+            let found_at: bool = false
+            while j < n {
+                let c: u8 = bytes[j]
+                if c == 64u8 { found_at = true; break }
+                if c == 47u8 || c == 63u8 || c == 35u8 || c == 32u8 || c == 34u8 || c == 39u8 { break }
+                j += 1u64
+            }
+            if found_at && j > i + 3u64 {
+                out.push_bytes(bytes[i..j])
+                out.push_str("[redacted]")
+                i = j
+                continue
+            }
+        }
+        // Bearer / Basic credentials.
+        let scheme_len: u64 = if key_at(bytes, i, "bearer ") {
+            7u64
+        } else if key_at(bytes, i, "basic ") {
+            6u64
+        } else {
+            0u64
+        }
+        if scheme_len > 0u64 && (i == 0u64 || !is_b64url_char(bytes[i - 1u64])) {
+            let j: u64 = i + scheme_len
+            let start: u64 = j
+            while j < n && is_token_char(bytes[j]) { j += 1u64 }
+            if j - start >= 8u64 {
+                out.push_bytes(bytes[i..i + scheme_len])
+                out.push_str("[redacted]")
+                i = j
+                continue
+            }
+        }
+        // Sensitive parameter values: key=value or "key": "value".
+        let klen: u64 = sensitive_key_len(bytes, i)
+        if klen > 0u64 {
+            let j: u64 = i + klen
+            let quoted: bool = false
+            if j < n && bytes[j] == 61u8 {
+                // key=value
+                j += 1u64
+                let vstart: u64 = j
+                while j < n && bytes[j] != 38u8 && bytes[j] != 35u8 && bytes[j] != 32u8
+                    && bytes[j] != 34u8 && bytes[j] != 39u8 && bytes[j] != 60u8 && bytes[j] != 62u8
+                    && bytes[j] != 44u8 {
+                    j += 1u64
+                }
+                if j > vstart {
+                    out.push_bytes(bytes[i..vstart])
+                    out.push_str("[redacted]")
+                    i = j
+                    continue
+                }
+            } else {
+                // Optional closing quote, whitespace, ':', whitespace, opening quote.
+                let k: u64 = j
+                if k < n && bytes[k] == 34u8 { quoted = true; k += 1u64 }
+                while k < n && (bytes[k] == 32u8 || bytes[k] == 9u8) { k += 1u64 }
+                if k < n && bytes[k] == 58u8 {
+                    k += 1u64
+                    while k < n && (bytes[k] == 32u8 || bytes[k] == 9u8) { k += 1u64 }
+                    if k < n && bytes[k] == 34u8 {
+                        quoted = true
+                        k += 1u64
+                        let vstart: u64 = k
+                        while k < n && bytes[k] != 34u8 { k += 1u64 }
+                        if k > vstart {
+                            out.push_bytes(bytes[i..vstart])
+                            out.push_str("[redacted]")
+                            out.push(34u8)
+                            i = k + 1u64
+                            continue
+                        }
+                    }
+                }
+                let _ = quoted
+            }
+        }
+        // Whole-JWT redaction: three base64url segments of >= 8 chars.
+        if is_b64url_char(bytes[i]) {
+            let s1: u64 = segment_len(bytes, i)
+            if s1 >= 8u64 {
+                let d1: u64 = i + s1
+                if d1 < n && bytes[d1] == 46u8 {
+                    let s2: u64 = segment_len(bytes, d1 + 1u64)
+                    if s2 >= 8u64 {
+                        let d2: u64 = d1 + 1u64 + s2
+                        if d2 < n && bytes[d2] == 46u8 {
+                            let s3: u64 = segment_len(bytes, d2 + 1u64)
+                            if s3 >= 8u64 {
+                                out.push_str("[redacted-token]")
+                                i = d2 + 1u64 + s3
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.push(bytes[i])
+        i += 1u64
+    }
+    out.into_str_lossy()
+}

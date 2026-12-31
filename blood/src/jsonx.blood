@@ -1,0 +1,146 @@
+/// Thin helpers over `std.json.Value`, the owned JSON DOM. Lookups return
+/// owned clones (`Option`-valued) so callers never hold views into a
+/// document they may drop. Object lookup is last-key-wins, matching
+/// `std.json.Value.get`.
+namespace ace_id
+
+/// Parses one complete JSON value, or `.None` when malformed.
+pub fn parse_value(text: str) -> Option<std.json.Value> {
+    let parsed: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse(text)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    parsed
+}
+
+/// The value stored under `key` in an object (last duplicate wins).
+pub fn jget(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v {
+        .Object { keys, values } => loop (i: u64 = std.num.min<u64>(keys.len(), values.len())) {
+            if i == 0u64 { break .None }
+            else if keys.get(i - 1u64) == key { break .Some(values.get(i - 1u64)) }
+            else { continue(i - 1u64) }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => .None,
+    }
+}
+
+/// Array element `i`, when present.
+pub fn jat(v: std.json.Value, i: u64) -> Option<std.json.Value> {
+    match v {
+        .List { items } => if i < items.len() { .Some(items.get(i)) } else { .None },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => .None,
+    }
+}
+
+/// Member count for objects, element count for arrays, else 0.
+pub fn jlen(v: std.json.Value) -> u64 {
+    match v {
+        .Object { keys, .. } => keys.len(),
+        .List { items } => items.len(),
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => 0u64,
+    }
+}
+
+/// Object member keys in document order (empty for non-objects).
+pub fn jkeys(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .Object { keys, values } => {
+            let n: u64 = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                out.push(keys.get(i).clone())
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => (),
+    }
+    out
+}
+
+/// String field `key`, when present and a JSON string.
+pub fn jget_str(v: std.json.Value, key: str) -> Option<str> {
+    let got: Option<std.json.Value> = jget(v, key)
+    if got is .Some(field) { return field.as_str() }
+    .None
+}
+
+/// Integer field `key`: JSON integers directly, integral floats in safe
+/// range. Strings, booleans, nulls, and fractional/out-of-range numbers are
+/// `.None` (the claims validators treat that as "not a number").
+pub fn jget_i64(v: std.json.Value, key: str) -> Option<i64> {
+    let got: Option<std.json.Value> = jget(v, key)
+    if got is .Some(field) { return value_as_i64(field) }
+    .None
+}
+
+/// Numeric field `key` as a float (integers widen), when present.
+pub fn jget_f64(v: std.json.Value, key: str) -> Option<f64> {
+    let got: Option<std.json.Value> = jget(v, key)
+    if got is .Some(field) { return field.as_f64() }
+    .None
+}
+
+/// Boolean field `key`, when present and a JSON boolean.
+pub fn jget_bool(v: std.json.Value, key: str) -> Option<bool> {
+    let got: Option<std.json.Value> = jget(v, key)
+    if got is .Some(field) { return field.as_bool() }
+    .None
+}
+
+/// `v` as an integer when it is one (see `jget_i64` for the float rule).
+pub fn value_as_i64(v: std.json.Value) -> Option<i64> {
+    let as_int: Option<i64> = v.as_i64()
+    if as_int is .Some(n) { return .Some(n) }
+    let as_float: Option<f64> = v.as_f64()
+    if as_float is .Some(f) {
+        if std.f64.is_finite(f) && f >= -9_007_199_254_740_992.0 && f <= 9_007_199_254_740_992.0
+            && std.f64.trunc(f) == f {
+            return .Some(f.to_i64())
+        }
+    }
+    .None
+}
+
+/// Whether `v` is a JSON object / array / string / number / boolean / null.
+pub fn is_object(v: std.json.Value) -> bool { v.is_object() }
+pub fn is_array(v: std.json.Value) -> bool { v.is_array() }
+pub fn is_string(v: std.json.Value) -> bool { v.is_str() }
+pub fn is_number(v: std.json.Value) -> bool { v.is_number() }
+pub fn is_bool(v: std.json.Value) -> bool { v.is_bool() }
+pub fn is_null(v: std.json.Value) -> bool { v.is_null() }
+
+/// A JSON string value.
+pub fn jstr(s: str) -> std.json.Value {
+    std.json.Value.Str { value: s.clone() }
+}
+
+/// A JSON boolean value.
+pub fn jbool(b: bool) -> std.json.Value {
+    std.json.Value.Bool { value: b }
+}
+
+/// A JSON null value.
+pub fn jnull() -> std.json.Value {
+    std.json.Value.Null
+}
+
+/// An empty JSON object builder (see `obj_push` / `obj_finish`).
+pub fn new_object() -> std.json.ObjectBuilder {
+    std.json.object()
+}
+
+/// Appends `key: value` to an object under construction.
+pub fn obj_push(mut ob: std.json.ObjectBuilder, key: str, value: std.json.Value) {
+    ob.push(key, value)
+}
+
+/// Finishes an object under construction.
+pub fn obj_finish(move ob: std.json.ObjectBuilder) -> std.json.Value {
+    ob.finish()
+}
+
+/// Compact JSON text for `v`.
+pub fn encode_value(v: std.json.Value) -> str {
+    v.encode()
+}

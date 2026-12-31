@@ -1,0 +1,162 @@
+/// Offline unit tests for the Ace ID Blood SDK: PKCE, signing-algorithm
+/// policy, ID-token verification against the shared C-suite JWKS fixtures
+/// (RS/PS/ES/EdDSA), sealed transactions, and refresh policy. Client-flow
+/// tests live in `client_tests.blood`.
+namespace ace_id
+
+priv const TEST_JWKS: str = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"rsa1\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"olCz2iEjdt8lHv5-dFLToZkGZCOJCvIqlynbUgHsIoQ1VPAi3pESdXY_Fma0Mr1dnbwFX6RtTiZTblKqfQq3Ie_PGPTPoXPH7wOtauj7ETQXttc86hq9alPYC1nC56DpvRdpPJPRXVBqB53kbkO5k0gVTxjeYsmJCpH_qtJz64w3WmGwSp44A6rlvDrx56e6KPNRMxZaYjHWjKxqBqT_IYOQbeT0xjr6MyXLmvEdnB-BSE3xlbevrP8ZGxCfktMIL2yM3g-3p2qY6xj1Osg8qwp1xYJmvmNXnr4oreNaM8glfcXLXcCy0Qwq34ejYiLblhUCWbFTa45lzK1E-NgsPw\",\"e\":\"AQAB\"},{\"kty\":\"EC\",\"kid\":\"ec256\",\"use\":\"sig\",\"crv\":\"P-256\",\"x\":\"wzHeRJval7UpQxGknczExT4iEk_Lrb-vGGJ9V9mWHfM\",\"y\":\"wRr2WGGQ161hxpsqrkHDia3-BeFHEAvyN86OGU9oJh0\"},{\"kty\":\"EC\",\"kid\":\"ec384\",\"use\":\"sig\",\"crv\":\"P-384\",\"x\":\"rJqyonFVJNwunFJyMlgJsnit5jsltV5XtkITDLmiBH3SwXWn0c9GTE2luzAZlt-W\",\"y\":\"pddBD1YvPBKyR9srLpNt_mglpczCqsDAluI3mERngb-4DOuYKhi02tRsuOtlcyu4\"},{\"kty\":\"EC\",\"kid\":\"ec521\",\"use\":\"sig\",\"crv\":\"P-521\",\"x\":\"Aan3N-08gMm8w_ifbeCzJvx3i0fR9z7ZNBaLJusUKnYQRKrrc9rr7o2NvZAi4PH-2XMUTkMZ_zqHZBVknticqgSu\",\"y\":\"ALcCADDn3kFAKULhndS_YpTiImRTVhrGEppWLat4UwtYmFz6tufZBuz2Z6jT1AV6RRMupJwXX68kWITkjvdgCZOi\"},{\"kty\":\"OKP\",\"kid\":\"ed1\",\"use\":\"sig\",\"crv\":\"Ed25519\",\"x\":\"AqWDhzLaMz8N8aGYnLi7tMTAsgPifjm-WNniYxQvZPc\"}]}"
+priv const TOK_RS256: str = "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.CU_u-FWRIOKfs_xXZ8sI-DrYpGyORB2LGYni4ZMeXQ0OhRmBcuBTzk1noWqMMbgT6Pn3LacjWCa4F3QGPJgaqeX14j4oQ-np8y18Rqd31xJ_qWm6eb9WlLI5k4TKaHPzEem31ps4iSx-2uzg5dzIqXKHm_gFOhNLf6wrPP7EsQRuFvYmkVSca8OjQPtl7tnl_TzQSKOj2fogg4g4uHNvI3kkyVfpgc0l8RTEFB6fiTM6zxI5_SUtdrvYnxJs_9Jyfflzcf1rPQVxFwwJ3tXUJzyY50CldktpnYnxVOVoCR8VJgRo5rmJDq0VMd928jdNAqtgkHYFqiU3dL-4XcgfZA"
+priv const TOK_RS384: str = "eyJhbGciOiJSUzM4NCIsImtpZCI6InJzYTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.i7rEcs1_hzlX4hcProMPh6VCsu2YNrpN7szbdFib1U5kY1i9YO4_LwYrb9SliwJqet4VzpAV1q-tVlXiv7gWYcSiMjfjxtXYBejNeKKKTVr_vainKEU2FI90b3SMBM507JvRYiPk019p-LIL3PwwlJGdsinnxnLOKUBdliuDVETalNCbT_oscrPLpD2Re9RL0lc8CoMjT9HZF4AB80cRiYPRoOH_tAEYJCCYnvy-iiUrCu-5i1hvuxlm8HQYMlMLpI3MLD0dmQGn13LXMGOmYnTn8fghMHYkFukNABocLOOMvSqKvpvIWkqMr3WOW02rswA_xV7fpRO45Iv-AJKWyw"
+priv const TOK_RS512: str = "eyJhbGciOiJSUzUxMiIsImtpZCI6InJzYTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.KyemsA6Vmz7IreyEGSCPXarM3GaWpZ9Bhph6m9Rh5d6RYQ9Zp-q8DsqYiSBiQxsGbi5iqlmXBnLSJ0PeFrVm5bSS9RfhJm-Ht7OG1ebefx2hShkNzZajd5PYXbo3AOMjYTxvHKdoJpzb3bhwyaYymYo1RNvspKXIGX143yB9Defo4hB1F6hwVA0mTi2go_U6anfzTXjTKdV3TND87BkAagm0xR2eDITqmBNnvxwsOG9tFPoKbof5ihDLmWhT_Qf9kqvfUYib1B9Z0pk3xb8eHpR42crD_VZTjKhW7wbbg60baTZeDaDPNRnlFY1l3JynBVkhAmN-aJ1K7wN_6tQYJQ"
+priv const TOK_PS256: str = "eyJhbGciOiJQUzI1NiIsImtpZCI6InJzYTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.YYlGdHmEkNoFbngwCkkkN87yG2OcXnatIU17MmHVxv1EbHZSa0m2Syb-Zm8XoXgKUe-sg-XxVKUIKxbLkWlpWHHXvqaA8aRuLgY5MEvFtQvnzLRG8VbpjDwtBmAnQyLufIiUl_ihzQNGiZNoJOCk8ejedx-A1X6VC1kGQqFwpZYD4Q1dCDgBiiDsQ9wulFdC1Bt-Fh0D8O7j0tzVMTw3Aq8XB_gVj4B-Y05lzMdvL1aEcrDGR0JWxeZ-lf46l3wu-hZjNxKB-ZxWgwFGAvuA0XpvT_lzkp32NP1EUg1TYiTTZHRa4WtMjxL6FiaT-COelrThVt0qUHwSvJDKBf8n7A"
+priv const TOK_PS384: str = "eyJhbGciOiJQUzM4NCIsImtpZCI6InJzYTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.JqORS9T3w9P1GaoO62fL8dRceXq3ci9npISw1bmPB12p52P6cUpQ400sMeG2-86uiJO4OSiO95vZfxQDumI0wxaPnbsZ7BMN_kMUWLhiqlNK1oZvusLYXZEjDsrtdhiDjHIBE0OR78adBga19SJSoAW9O_-zD7-XaFE8JHA9LknGe3ahAe4w9VXaqcUvnS624mD79LfG-LPQdACWZveZJQVLh4T7Srb-KFGuTK0EBpuqXrrvwitASHocxAKpHVg3hZhNTjaS3F2yyj4GVc60MLzk4AUxkE3F3qHozj5glBIYu2RqrDHWMaQVQjCXOu72M7cuJd5Fg4CVjIgmuL2ODg"
+priv const TOK_PS512: str = "eyJhbGciOiJQUzUxMiIsImtpZCI6InJzYTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.nBdppvSqUJCmZTuxJ0by4mA9-NBR8tjdJ58rGR_v5la3dqRn0ulfOA4PO-78pp4EYn84uEx0576zie8LiMusjnVAG64_xB2-1a3_xEjbfp_QMOkeXEFO-SRBK6cQVJGk-m6Ao9kE-BJGMpGWTDMvMuorKddKU8AIQmQVX7ooullZSNq0MlfzgxXgwnYapbyi2wHI70iGb1CjiYCG3YZ5ZQ4nP8P8b7weZHq0LlVUF1qgQOYTECZv2W_xG-MTc7JPyJsabU-9vaph2CrqTTEb9lpf0y-lpjnEr3Q437YwQ52thaGWQm16L8YdI57fBk0iowYkebf9Hy5ruc7VI3bCNA"
+priv const TOK_ES256: str = "eyJhbGciOiJFUzI1NiIsImtpZCI6ImVjMjU2IiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.2_YisFidlf4lFYrQr6a1EqMHCVgovSFruHrnE6HbHxy-mTH_JAYrU3CFLI8_C9xXOCxBs1ylzkTIuoOzxEQUQQ"
+priv const TOK_ES384: str = "eyJhbGciOiJFUzM4NCIsImtpZCI6ImVjMzg0IiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.ULK6IDlnKC7Y9wou58IfckxnkMJ2JeYuMjiV8w7yLFaqUsyHdUn29d0ecbv253luaeDxQ32tLo95w211N65HE8KTTyKexL506qQCwJIxUIE5phyUTaSrGLozpPH-8aXf"
+priv const TOK_ES512: str = "eyJhbGciOiJFUzUxMiIsImtpZCI6ImVjNTIxIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.AXJDKcmJkQGl2p39GlsZZl-KbxB27mvhq8Q6GafGmkdUeQGtdaFfOysn10l8Ps6hDWPRJ-r41UnDm_MhUiOT7acHAD_VzgtCAw_97OFzrEXxccGmWiE6Ami4iDX1yUK9IKg-D-OYJ5fsgous2R0FI2EA8FDVIuhnBEvO8Q9RvxFxGnJo"
+priv const TOK_EDDSA: str = "eyJhbGciOiJFZERTQSIsImtpZCI6ImVkMSIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJub25jZSI6Im4tMSIsIm5hbWUiOiJBZGEgTG92ZWxhY2UiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9.Pg97zhyYoy1a_DH2frGMxPA8ABasboMuMR7DR7dNj08WSreUvwtaoV-zeZPe_uzsjK4D0DIc0RGyzFx2eTTOCA"
+priv const TOK_TAMPERED: str = "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6Im1hbGxvcnkiLCJhdWQiOiJjbGllbnQtMTIzIiwiZXhwIjo0MTAyNDQ0ODAwLCJpYXQiOjE3MDAwMDAwMDAsImF1dGhfdGltZSI6MTcwMDAwMDAwMCwibm9uY2UiOiJuLTEiLCJuYW1lIjoiQWRhIExvdmVsYWNlIiwiZW1haWwiOiJhZGFAZXhhbXBsZS5jb20ifQ.CU_u-FWRIOKfs_xXZ8sI-DrYpGyORB2LGYni4ZMeXQ0OhRmBcuBTzk1noWqMMbgT6Pn3LacjWCa4F3QGPJgaqeX14j4oQ-np8y18Rqd31xJ_qWm6eb9WlLI5k4TKaHPzEem31ps4iSx-2uzg5dzIqXKHm_gFOhNLf6wrPP7EsQRuFvYmkVSca8OjQPtl7tnl_TzQSKOj2fogg4g4uHNvI3kkyVfpgc0l8RTEFB6fiTM6zxI5_SUtdrvYnxJs_9Jyfflzcf1rPQVxFwwJ3tXUJzyY50CldktpnYnxVOVoCR8VJgRo5rmJDq0VMd928jdNAqtgkHYFqiU3dL-4XcgfZA"
+
+priv fn fixture_opts() -> ClaimsOptions {
+    ClaimsOptions {
+        issuer: "https://id.example.test",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1,
+        now_seconds: 1_700_000_100,
+        clock_skew_seconds: 60,
+    }
+}
+
+priv fn all_default_algs() -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..DEFAULT_SIGNING_ALGS.len() {
+        out.push(DEFAULT_SIGNING_ALGS[i].clone())
+    }
+    out
+}
+
+test "pkce challenge matches the RFC 7636 vector" {
+    assert pkce_challenge("dBjftJeZ4CVP-mB92K27uhBJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
+
+test "signing algorithm resolution intersects advertised with allowed" {
+    let advertised: Vec<str> = []
+    advertised.push("ES256")
+    advertised.push("HS256")
+    advertised.push("RS256")
+    let resolved: Vec<str> = resolve_signing_algorithms(advertised, [])?
+    assert resolved.len() == 2 && resolved[0] == "ES256" && resolved[1] == "RS256"
+}
+
+test "signing algorithm resolution rejects symmetric allowlist entries" {
+    let allowed: Vec<str> = []
+    allowed.push("HS256")
+    assert try {
+        let _ = resolve_signing_algorithms([], allowed)?
+        false
+    } catch {
+        e => e.code == .Configuration,
+    }
+}
+
+test "fixture tokens verify against the shared JWKS (RS256)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_RS256.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (RS384)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_RS384.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (RS512)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_RS512.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (PS256)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_PS256.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (PS384)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_PS384.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (PS512)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_PS512.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (ES256)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_ES256.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (ES384)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_ES384.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (ES512)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_ES512.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "fixture tokens verify against the shared JWKS (EdDSA)" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_EDDSA.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .Some(_)
+}
+
+test "tampered fixture token is rejected" {
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_TAMPERED.clone(), TEST_JWKS.clone(), all_default_algs(), fixture_opts())
+    assert claims is .None
+}
+
+test "wrong nonce is rejected" {
+    let opts: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.test",
+        audience: "client-123",
+        nonce: "not-the-nonce",
+        nonce_required: true,
+        max_age_seconds: -1,
+        now_seconds: 1_700_000_100,
+        clock_skew_seconds: 60,
+    }
+    let claims: Option<std.json.Value> = verify_id_token_with_jwks(TOK_ES256.clone(), TEST_JWKS.clone(), all_default_algs(), opts)
+    assert claims is .None
+}
+
+test "sealed payload round-trips and expires" {
+    provide { std.sys.Random.Fixed } {
+        let sealed: Option<str> = seal_payload("0123456789abcdef0123456789abcdef", "{\"state\":\"s-1\"}", 1_000_000, 600_000)
+        assert sealed is .Some(_)
+        if sealed is .Some(text) {
+            let opened: Option<str> = open_payload("0123456789abcdef0123456789abcdef", text.clone(), 1_100_000)
+            assert opened == .Some("{\"state\":\"s-1\"}")
+            let expired: Option<str> = open_payload("0123456789abcdef0123456789abcdef", text.clone(), 2_000_000)
+            assert expired is .None
+            let wrong_key: Option<str> = open_payload("fedcba9876543210fedcba9876543210", text.clone(), 1_100_000)
+            assert wrong_key is .None
+        }
+    }
+}
+
+test "should_refresh matches the shared vectors" {
+    let now: i64 = 1_700_000_000_000
+    assert !should_refresh(.Some(now + 300_000), now, now, 120, 300_000)
+    assert should_refresh(.Some(now + 30_000), now, now, 120, 300_000)
+    assert should_refresh(.Some(now - 10_000), now, now, 120, 300_000)
+    assert !should_refresh(.None, now - 10_000, now, 120, 300_000)
+    assert should_refresh(.None, now - 600_000, now, 120, 300_000)
+}
+
+test "token response normalization keeps the previous refresh token" {
+    let tokens: Tokens = normalize_token_response("{\"access_token\":\"at-1\",\"expires_in\":3600,\"token_type\":\"Bearer\"}", "rt-old", 1_700_000_000_000)?
+    assert tokens.access_token == "at-1"
+    assert tokens.refresh_token == "rt-old"
+    assert tokens.expires_at == .Some(1_700_003_600_000)
+}

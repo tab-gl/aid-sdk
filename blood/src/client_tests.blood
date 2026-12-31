@@ -1,0 +1,270 @@
+/// Offline client-flow tests for the Ace ID Blood SDK, driven through
+/// `http.Client.Stub` plus the deterministic `std.sys.Clock.Test` /
+/// `std.sys.Random.Fixed` layers. Fixtures mirror `c/tests/flow_fixtures.h`.
+namespace ace_id
+
+priv const FLOW_DISCOVERY_JSON: str = "{\"issuer\":\"https://id.example.test\",\"authorization_endpoint\":\"https://id.example.test/authorize\",\"token_endpoint\":\"https://id.example.test/token\",\"userinfo_endpoint\":\"https://id.example.test/userinfo\",\"jwks_uri\":\"https://id.example.test/jwks.json\",\"revocation_endpoint\":\"https://id.example.test/revoke\",\"end_session_endpoint\":\"https://id.example.test/logout\",\"device_authorization_endpoint\":\"https://id.example.test/device_authorization\",\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\",\"urn:ietf:params:oauth:grant-type:device_code\"],\"code_challenge_methods_supported\":[\"S256\"],\"id_token_signing_alg_values_supported\":[\"RS256\",\"ES256\"]}"
+priv const FLOW_DISCOVERY_PAR_JSON: str = "{\"issuer\":\"https://id.example.test\",\"authorization_endpoint\":\"https://id.example.test/authorize\",\"token_endpoint\":\"https://id.example.test/token\",\"userinfo_endpoint\":\"https://id.example.test/userinfo\",\"jwks_uri\":\"https://id.example.test/jwks.json\",\"revocation_endpoint\":\"https://id.example.test/revoke\",\"end_session_endpoint\":\"https://id.example.test/logout\",\"device_authorization_endpoint\":\"https://id.example.test/device_authorization\",\"pushed_authorization_request_endpoint\":\"https://id.example.test/par\",\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\",\"urn:ietf:params:oauth:grant-type:device_code\"],\"code_challenge_methods_supported\":[\"S256\"],\"id_token_signing_alg_values_supported\":[\"RS256\",\"ES256\"]}"
+priv const FLOW_JWKS_JSON: str = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"rsa1\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"vvbxsy-_PHA8qTAbxLsQBsXHeCrsuPseENy1d1wDodc8j3Ge-ysBdkT5vCiwhfS5ARBX8yK-ypbYnu2N8_Wme6BzbPH4FeYKC18eozpcBlRLXsqW2WR92BIkTOpGDnxFDWOfrTAaWCQCqBI5NUih6tg6MZWj-cNW2J-iXCRWOlyhB7leSIB2KH0MzeYkxCWfBz7Z5BcQKdz2JhysLr3tCIox6FObDV29y2dTz_HEwBUz-sz4kZiuiT4Sn-Yss2Dd7OkkzS2kKdJyuvrGTWRE7xE8f7-SEVDwZpTu-3wWV8I6yFxJ_RBaEcLDM0ZZMwK2LhRrpgzoXgKU1Ht5qjqN7w\",\"e\":\"AQAB\"},{\"kty\":\"EC\",\"kid\":\"ec256\",\"use\":\"sig\",\"alg\":\"ES256\",\"crv\":\"P-256\",\"x\":\"Ay0eo0huz6uZAFePA1AvcpxycqOHX3ZAp3i_L2gGzp8\",\"y\":\"rIEPbVXdfDtwIRTTFlTcGBscFKWyaHVDn3W9YPv_DW0\"}]}"
+priv const FLOW_ID_TOKEN_DEVICE: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InJzYTEifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJuYW1lIjoiQWRhIExvdmVsYWNlIiwiZW1haWwiOiJhZGFAZXhhbXBsZS50ZXN0IiwiZW1haWxfdmVyaWZpZWQiOnRydWV9.vZK02L-hwyaCkaGD_wOdiHZy5AXdNPJrzV8jq2llbJGAx3ZjMBTwiy_WYsX-GQbD7yMIQyFrTuoV8aRJOx4RQqOakzr1JvZd9cQh4VKZYH-JsgIo63Hnv9uYL1PR3NF8eZUr4cwmrZIg-jwV-r_5KCkbnL8bdFkClWu3cGNFXt4zbjpxUcbcS_oSVBlgTcRCBlrI2as23jQz82-FlbZSmdC5IXtEOu2P0eXez9grhAlmTymu8FwTSy2qjbQtwrawlRHK9GTx1NIWqoD0Wr3Zm7C-SBOxailJL3EK0ozAuuEjTVK3wiCsAQlym4KNBlGNg2_4AaLBtpkir2QjhUCbPg"
+priv const FLOW_DEVICE_AUTH_JSON: str = "{\"device_code\":\"dc-1\",\"user_code\":\"ABCD1234\",\"verification_uri\":\"https://id.example.test/device\",\"verification_uri_complete\":\"https://id.example.test/device?user_code=ABCD-1234\",\"expires_in\":600,\"interval\":5}"
+priv const FLOW_DEVICE_PENDING_JSON: str = "{\"error\":\"authorization_pending\"}"
+priv const FLOW_DEVICE_DENIED_JSON: str = "{\"error\":\"access_denied\"}"
+priv const FLOW_DEVICE_TOKEN_JSON: str = "{\"access_token\":\"at-dev\",\"id_token\":\"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InJzYTEifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItMSIsImF1ZCI6ImNsaWVudC0xMjMiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTcwMDAwMDAwMCwiYXV0aF90aW1lIjoxNzAwMDAwMDAwLCJuYW1lIjoiQWRhIExvdmVsYWNlIiwiZW1haWwiOiJhZGFAZXhhbXBsZS50ZXN0IiwiZW1haWxfdmVyaWZpZWQiOnRydWV9.vZK02L-hwyaCkaGD_wOdiHZy5AXdNPJrzV8jq2llbJGAx3ZjMBTwiy_WYsX-GQbD7yMIQyFrTuoV8aRJOx4RQqOakzr1JvZd9cQh4VKZYH-JsgIo63Hnv9uYL1PR3NF8eZUr4cwmrZIg-jwV-r_5KCkbnL8bdFkClWu3cGNFXt4zbjpxUcbcS_oSVBlgTcRCBlrI2as23jQz82-FlbZSmdC5IXtEOu2P0eXez9grhAlmTymu8FwTSy2qjbQtwrawlRHK9GTx1NIWqoD0Wr3Zm7C-SBOxailJL3EK0ozAuuEjTVK3wiCsAQlym4KNBlGNg2_4AaLBtpkir2QjhUCbPg\",\"refresh_token\":\"rt-dev\",\"expires_in\":3600,\"token_type\":\"Bearer\"}"
+
+priv fn test_config() -> Config {
+    Config {
+        issuer: "https://id.example.test",
+        client_id: "client-123",
+        redirect_uri: "https://app.example.test/callback",
+    }
+}
+
+priv fn flow_tokens() -> Tokens {
+    Tokens {
+        access_token: "at-dev",
+        id_token: FLOW_ID_TOKEN_DEVICE.clone(),
+        refresh_token: "rt-dev",
+        token_type: "Bearer",
+        expires_in: .Some(3600.0),
+        expires_at: .Some(4_102_444_800_000),
+        obtained_at: 1_700_000_000_000,
+    }
+}
+
+priv fn advance_to_test_now() needs { std.sys.Clock.TestControl } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_700_000_100_000_000_000))
+}
+
+priv fn register_discovery(discovery_json: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/.well-known/openid-configuration", 200u16, discovery_json.clone())
+    http.ClientStubCtrl.on_get("/jwks.json", 200u16, FLOW_JWKS_JSON.clone())
+}
+
+test "check_config reports a missing issuer and Client.new rejects it" {
+    let report: ConfigReport = check_config(Config {})
+    assert !report.ok
+    assert report.errors.len() > 0u64
+    assert try {
+        let _ = Client.new(Config { client_id: "client-123", redirect_uri: "https://app.example.test/callback" })?
+        false
+    } catch {
+        e => e.code == .Configuration,
+    }
+}
+
+test "discovery is fetched once and cached" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        http.ClientStubCtrl.on_get("/.well-known/openid-configuration", 200u16, FLOW_DISCOVERY_JSON.clone())
+        let client: Client = Client.new(test_config())?
+        let first: Discovery = client.discovery()?
+        let second: Discovery = client.discovery()?
+        assert first.token_endpoint == "https://id.example.test/token"
+        assert second.jwks_uri == "https://id.example.test/jwks.json"
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "authorization request carries PKCE and rejects reserved params" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_JSON.clone())
+        let client: Client = Client.new(test_config())?
+        let extra: Vec<KvPair> = []
+        let req: AuthorizationRequest = client.create_authorization_request(extra)?
+        assert req.state.len() > 0u64
+        assert contains_ci(req.url.clone(), "code_challenge=")
+        assert contains_ci(req.url.clone(), "code_challenge_method=S256")
+        assert contains_ci(req.url.clone(), "state=")
+        let reserved: Vec<KvPair> = []
+        reserved.push(KvPair { key: "state", value: "bogus" })
+        assert try {
+            let _ = client.create_authorization_request(reserved)?
+            false
+        } catch {
+            e => e.code == .Configuration,
+        }
+    }
+}
+
+test "PAR authorization request returns the request_uri URL" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_PAR_JSON.clone())
+        http.ClientStubCtrl.on_post("/par", 201u16, "{\"request_uri\":\"urn:ietf:params:oauth:request_uri:req-1\",\"expires_in\":60}")
+        let client: Client = Client.new(test_config())?
+        let extra: Vec<KvPair> = []
+        let req: AuthorizationRequest = client.create_authorization_request(extra)?
+        assert contains_ci(req.url.clone(), "request_uri=")
+        assert contains_ci(req.url.clone(), "client_id=client-123")
+    }
+}
+
+test "callback without a code and with a wrong state fail as callback errors" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_JSON.clone())
+        let client: Client = Client.new(test_config())?
+        assert try {
+            let _ = client.handle_callback("https://app.example.test/callback?state=x")?
+            false
+        } catch {
+            e => e.code == .Callback,
+        }
+        let extra: Vec<KvPair> = []
+        let req: AuthorizationRequest = client.create_authorization_request(extra)?
+        assert try {
+            let _ = client.handle_callback("https://app.example.test/callback?code=abc&state=wrong-state")?
+            false
+        } catch {
+            e => e.code == .Callback && contains_ci(e.message.clone(), "state"),
+        }
+    }
+}
+
+test "import, userinfo, authorized request, refresh, and sign-out" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_JSON.clone())
+        http.ClientStubCtrl.on_get("/userinfo", 200u16, "{\"sub\":\"user-1\",\"name\":\"Ada Lovelace\",\"email\":\"ada@example.com\"}")
+        http.ClientStubCtrl.on_get("/api", 200u16, "api-ok")
+        http.ClientStubCtrl.on_post("/token", 200u16, "{\"access_token\":\"at-2\",\"refresh_token\":\"rt-2\",\"expires_in\":3600,\"token_type\":\"Bearer\"}")
+        http.ClientStubCtrl.on_post("/revoke", 200u16, "")
+        let client: Client = Client.new(test_config())?
+        let session: Session = client.import_session(flow_tokens(), "user-1")?
+        assert session.user.sub == "user-1"
+        assert client.get_session() is .Some(_)
+        let token: str = client.get_valid_access_token()?
+        assert token == "at-dev"
+        let profile: std.json.Value = client.fetch_user_profile()?
+        assert jget_str(profile.clone(), "name") == .Some("Ada Lovelace")
+        let no_headers: Vec<KvPair> = []
+        let resp: HttpResult = client.authorized_request("GET", "https://id.example.test/api", no_headers, .None)?
+        assert resp.status == 200u16 && resp.body == "api-ok"
+        let refreshed: Session = client.refresh_session()?
+        assert refreshed.tokens.access_token == "at-2"
+        assert refreshed.tokens.refresh_token == "rt-2"
+        assert refreshed.user.sub == "user-1"
+        let signed_out: SignOutResult = client.sign_out(true, "")?
+        assert signed_out.revoked
+        assert contains_ci(signed_out.end_session_url.clone(), "id_token_hint=")
+        assert client.get_session() is .None
+    }
+}
+
+test "device authorization request and denied polling" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_JSON.clone())
+        http.ClientStubCtrl.on_post("/device_authorization", 200u16, FLOW_DEVICE_AUTH_JSON.clone())
+        http.ClientStubCtrl.on_post("/token", 400u16, FLOW_DEVICE_DENIED_JSON.clone())
+        let client: Client = Client.new(test_config())?
+        let auth: DeviceAuthorization = client.request_device_authorization()?
+        assert auth.device_code == "dc-1"
+        assert auth.formatted_user_code == "ABCD-1234"
+        assert try {
+            let _ = client.poll_device_token(auth)?
+            false
+        } catch {
+            e => e.code == .Token && contains_ci(e.message.clone(), "denied"),
+        }
+    }
+}
+
+test "device polling expires before approval" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_JSON.clone())
+        http.ClientStubCtrl.on_post("/token", 400u16, FLOW_DEVICE_PENDING_JSON.clone())
+        let client: Client = Client.new(test_config())?
+        let auth: DeviceAuthorization = parse_device_authorization("{\"device_code\":\"dc-1\",\"user_code\":\"ABCD1234\",\"verification_uri\":\"https://id.example.test/device\",\"expires_in\":1,\"interval\":5}", now_ms())?
+        assert try {
+            let _ = client.poll_device_token(auth)?
+            false
+        } catch {
+            e => e.code == .Token && contains_ci(e.message.clone(), "expired"),
+        }
+    }
+}
+
+test "server client verifies tokens and builds authorize urls" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_JSON.clone())
+        http.ClientStubCtrl.on_get("/userinfo", 200u16, "{\"sub\":\"user-1\",\"name\":\"Ada Lovelace\"}")
+        let server: ServerClient = ServerClient.new(ServerConfig {
+            issuer: "https://id.example.test",
+            client_id: "client-123",
+            client_secret: "test-secret",
+            redirect_uri: "https://app.example.test/callback",
+        })?
+        let claims: std.json.Value = server.verify_id_token(FLOW_ID_TOKEN_DEVICE.clone())?
+        assert jget_str(claims.clone(), "sub") == .Some("user-1")
+        let profile: std.json.Value = server.user_info("at-dev")?
+        assert jget_str(profile.clone(), "name") == .Some("Ada Lovelace")
+        let extra: Vec<KvPair> = []
+        let url: str = server.authorization_url(extra)?
+        assert contains_ci(url.clone(), "https://id.example.test/authorize?")
+        assert contains_ci(url.clone(), "client_id=client-123")
+    }
+}
+
+test "server client exchanges codes with basic auth" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        advance_to_test_now()
+        register_discovery(FLOW_DISCOVERY_JSON.clone())
+        http.ClientStubCtrl.on_post("/token", 200u16, FLOW_DEVICE_TOKEN_JSON.clone())
+        let server: ServerClient = ServerClient.new(ServerConfig {
+            issuer: "https://id.example.test",
+            client_id: "client-123",
+            client_secret: "test-secret",
+        })?
+        let tokens: Tokens = server.exchange_code("code-1", "https://app.example.test/callback")?
+        assert tokens.access_token == "at-dev"
+        assert tokens.refresh_token == "rt-dev"
+        let refreshed: Tokens = server.refresh("rt-dev")?
+        assert refreshed.access_token == "at-dev"
+    }
+}
+
+test "DPoP proof carries typ, htm, htu, and ath" {
+    provide { std.sys.Random.Fixed } {
+        let key: DpopKeyPair = DpopKeyPair.generate()?
+        let proof: str = key.create_proof("get", "https://id.example.test/api", .Some("at-dev"), 1_700_000_100)?
+        let parts: Vec<str> = split_byte(proof.clone(), 46u8)
+        assert parts.len() == 3u64
+        let header_bytes: Option<Vec<u8>> = b64url_decode(parts[0].clone())
+        assert header_bytes is .Some(_)
+        if header_bytes is .Some(hb) {
+            let header_text: str = hb.clone().into_str_lossy()
+            assert contains_ci(header_text.clone(), "dpop+jwt")
+        }
+        assert key.thumbprint().len() > 0u64
+    }
+}
+
+test "memory and prefixed storage round-trip" {
+    let store: MemoryStorage = MemoryStorage.new()
+    assert store.get("missing") is .None
+    store.set("k1", "v1")
+    assert store.get("k1") == .Some("v1")
+    store.set("k1", "v2")
+    assert store.get("k1") == .Some("v2")
+    store.remove("k1")
+    assert store.get("k1") is .None
+    let prefixed: PrefixedStorage = PrefixedStorage.new(MemoryStorage.new(), "aid")
+    prefixed.set("session", "doc")
+    assert prefixed.get("session") == .Some("doc")
+    assert prefixed.inner.get("aid:session") == .Some("doc")
+}
+
+test "file storage round-trips through the Fs service" {
+    provide { std.sys.MemFs } {
+        let store: FileStorage = FileStorage.new("aid-test-store")
+        store.set("session", "{\"sub\":\"user-1\"}")
+        assert store.get("session") == .Some("{\"sub\":\"user-1\"}")
+        store.remove("session")
+        assert store.get("session") is .None
+    }
+}

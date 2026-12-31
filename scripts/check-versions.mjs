@@ -57,6 +57,8 @@ export const CARRIERS = [
   ['c/include/ace_id.h', new RegExp(`AID_VERSION "${V}"`)],
   ['zig/build.zig.zon', new RegExp(`\\.version = "${V}"`)],
   ['zig/src/client.zig', new RegExp(`VERSION = "${V}"`)],
+  ['blood/package.blood', new RegExp(`^    version: "${V}"`, 'm')],
+  ['blood/src/types.blood', new RegExp(`^pub const VERSION: str = "${V}"`, 'm')],
 ];
 
 /** Records of past releases: they keep the number of their release. */

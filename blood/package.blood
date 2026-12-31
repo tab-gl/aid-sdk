@@ -1,0 +1,27 @@
+/// Ace ID (ace_id): an OpenID Connect client SDK for Blood, mirroring the
+/// Go SDK surface — authorization code flow with PKCE (PAR when advertised),
+/// the device authorization grant, opt-in DPoP, session import, proactive
+/// refresh, sign-out revocation, and a stateless server client.
+///
+/// EARLY PRE-ALPHA: Blood, `pkg/http`, and Blood's cryptography are unaudited
+/// and APIs will change. Signature verification here is pure Blood over
+/// `std.bigint` / `std.crypto` (RSA PKCS#1 v1.5 + PSS, ECDSA P-256/384/521,
+/// Ed25519) plugged into `pkg/jwt`'s external-verifier callback; do not use
+/// either in production yet.
+Package {
+    name: "ace_id"
+    version: "0.2.8"
+    toolchain: "0.0.28"
+    src: "src"
+    caps: [.Clock, .Fs, .Random]
+    test_caps: [.Clock, .Fs, .Random]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "jwt", source: .Blood }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

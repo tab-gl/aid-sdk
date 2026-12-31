@@ -31,17 +31,17 @@ pub struct AidError {
 
 /// A plain error with no OAuth detail.
 pub fn AidError.new(code: Code, message: str) -> AidError {
-    AidError { code, message }
+    AidError { code: code.clone(), message: message.clone() }
 }
 
 /// An error carrying the provider's OAuth `error` (and description) value.
 pub fn AidError.with_oauth(code: Code, message: str, oauth_error: str) -> AidError {
-    AidError { code, message, oauth_error }
+    AidError { code: code.clone(), message: message.clone(), oauth_error: oauth_error.clone() }
 }
 
 /// An error wrapping an underlying cause string (already redacted).
 pub fn AidError.with_cause(code: Code, message: str, cause: str) -> AidError {
-    AidError { code, message, cause }
+    AidError { code: code.clone(), message: message.clone(), cause: cause.clone() }
 }
 
 /// The lowercase category name for a code, as used by the conformance

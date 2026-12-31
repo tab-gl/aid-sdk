@@ -16,7 +16,7 @@ pub struct DpopKeyPair {
 
 priv fn public_point_for(secret: std.bigint.BigInt) -> EcPoint fails { AidError } {
     let curve: EcCurve = p256_curve()?
-    ec_scalar_mul(curve.clone(), secret, ec_generator(curve))
+    ec_scalar_mul(curve.clone(), secret, ec_generator(curve))?
 }
 
 /// Generates a fresh key pair from `std.sys.Random` entropy.

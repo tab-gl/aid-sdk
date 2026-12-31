@@ -15,6 +15,7 @@ import 'package:pointycastle/digests/sha256.dart';
 import 'package:pointycastle/ecc/api.dart'
     show ECPrivateKey, ECSignature;
 import 'package:pointycastle/ecc/curves/secp256r1.dart';
+import 'package:pointycastle/macs/hmac.dart';
 import 'package:pointycastle/signers/ecdsa_signer.dart';
 
 import 'errors.dart';
@@ -69,8 +70,12 @@ final class AidDpopKeyPair {
     return '$signingInput.${base64UrlEncode(signature)}';
   }
 
-  ECDSASigner get _signer => ECDSASigner(SHA256Digest())
-    ..init(true, PrivateKeyParameter<ECPrivateKey>(_privateKey));
+  // RFC 6979 deterministic signing: the HMAC-DRBG k calculator needs no
+  // entropy source, whereas the default random-k path constructs an unseeded
+  // SecureRandom, which throws without a registered entropy source.
+  ECDSASigner get _signer =>
+      ECDSASigner(SHA256Digest(), HMac(SHA256Digest(), 64))
+        ..init(true, PrivateKeyParameter<ECPrivateKey>(_privateKey));
 
   Uint8List _sign(String signingInput) {
     final signature = _signer.generateSignature(

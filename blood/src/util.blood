@@ -297,7 +297,13 @@ pub fn parse_u64_text(s: str) -> Option<u64> {
     for i in 0..b.len() {
         if b[i] < 48u8 || b[i] > 57u8 { return .None }
     }
-    std.text.parse_u64(t)
+    let parsed: Option<u64> = try {
+        .Some(std.text.parse_u64(t)?)
+    } catch {
+        std.Overflow { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    parsed
 }
 
 /// Parses an optionally negative decimal integer (no fraction/exponent).

@@ -617,7 +617,7 @@ priv fn Client.ensure_session_loaded(mut client: Client) -> Option<Session> {
 
 priv fn Client.save_session_force(mut client: Client, session: Session) {
     client.storage.set("session".clone(), session_to_json(session.clone()))
-    client.cached_session = .Some(session)
+    client.cached_session = .Some(session.clone())
     client.session_loaded = true
 }
 

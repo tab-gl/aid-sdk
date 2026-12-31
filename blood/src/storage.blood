@@ -66,7 +66,7 @@ pub struct PrefixedStorage {
 }
 
 pub fn PrefixedStorage.new(inner: MemoryStorage, prefix: str) -> PrefixedStorage {
-    PrefixedStorage { inner: inner, prefix: prefix }
+    PrefixedStorage { inner: inner.clone(), prefix: prefix.clone() }
 }
 
 pub fn PrefixedStorage.get(store: PrefixedStorage, key: str) -> Option<str> {

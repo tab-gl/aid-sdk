@@ -29,7 +29,7 @@ pub fn jget(v: std.json.Value, key: str) -> Option<std.json.Value> {
 /// Array element `i`, when present.
 pub fn jat(v: std.json.Value, i: u64) -> Option<std.json.Value> {
     match v {
-        .List { items } => if i < items.len() { .Some(items.get(i)) } else { .None },
+        .List { items } => if i < items.len() { .Some(items.get(i).clone()) } else { .None },
         .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => .None,
     }
 }

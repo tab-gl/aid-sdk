@@ -63,7 +63,7 @@ public class AceIDJavaApiTest {
     }
 
     @Test
-    public void javaCanUseDeviceAndDpopValues() {
+    public void javaCanUseDeviceAndDpopValues() throws Exception {
         AidDeviceAuthorization authorization = new AidDeviceAuthorization(
             "device-code",
             "ABCD1234",

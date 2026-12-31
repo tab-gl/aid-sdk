@@ -46,9 +46,9 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
-          dart test -r failures-only 2>&1 | tee "$RUNNER_TEMP/dart-test.log" || {
-            grep -B3 -A12 -E 'Expected:|Actual:|EXCEPTION|TestFailure' "$RUNNER_TEMP/dart-test.log" | head -n 250 | sed 's/^/::error::/'
-            grep -E '\[E\]|Some tests failed|tests passed' "$RUNNER_TEMP/dart-test.log" | head -n 20 | sed 's/^/::error::/'
+          dart test 2>&1 | tee "$RUNNER_TEMP/dart-test.log" || {
+            grep -A30 '::group::' "$RUNNER_TEMP/dart-test.log" | head -n 250 | sed 's/^/::error::/'
+            grep -E 'tests passed|Some tests failed' "$RUNNER_TEMP/dart-test.log" | head -n 5 | sed 's/^/::error::/'
             exit 1
           }
       - name: Prove that the tests detect a missing signature check

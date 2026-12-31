@@ -78,5 +78,11 @@ jobs:
             echo "No available iPhone Simulator was found."
             exit 1
           fi
-          .github/scripts/annotate.sh "xcodebuild test" xcodebuild -scheme "$SCHEME" -destination "platform=iOS Simulator,name=$DEVICE" test
-          .github/scripts/annotate.sh "xcodebuild build" xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS Simulator' build
+          xcodebuild -scheme "$SCHEME" -destination "platform=iOS Simulator,name=$DEVICE" test 2>&1 | tee "$RUNNER_TEMP/xcodebuild-test.log" || {
+            grep -E 'error:|Test Case .* failed|TEST FAILED|BUILD FAILED' "$RUNNER_TEMP/xcodebuild-test.log" | head -n 80 | sed 's/^/::error::/'
+            exit 1
+          }
+          xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS Simulator' build 2>&1 | tee "$RUNNER_TEMP/xcodebuild-build.log" || {
+            grep -E 'error:|BUILD FAILED' "$RUNNER_TEMP/xcodebuild-build.log" | head -n 80 | sed 's/^/::error::/'
+            exit 1
+          }

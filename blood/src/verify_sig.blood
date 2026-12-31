@@ -123,8 +123,8 @@ pub fn ec_add(curve: EcCurve, p1: EcPoint, p2: EcPoint) -> EcPoint fails { AidEr
 /// Double-and-add scalar multiplication (LSB first).
 pub fn ec_scalar_mul(curve: EcCurve, scalar: std.bigint.BigInt, pt: EcPoint) -> EcPoint fails { AidError } {
     let result: EcPoint = ec_infinity()
-    let addend: EcPoint = pt
-    let k: std.bigint.BigInt = scalar
+    let addend: EcPoint = pt.clone()
+    let k: std.bigint.BigInt = scalar.clone()
     let one: std.bigint.BigInt = std.bigint.BigInt.one()
     while !k.is_zero() {
         let odd: bool = !k.clone().bit_and(one.clone()).is_zero()

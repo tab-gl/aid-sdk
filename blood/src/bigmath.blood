@@ -78,7 +78,7 @@ pub fn big_modexp(
     }
     let result: std.bigint.BigInt = big_mod(std.bigint.BigInt.one(), modulus.clone())?
     let b: std.bigint.BigInt = big_mod(base, modulus.clone())?
-    let e: std.bigint.BigInt = exp
+    let e: std.bigint.BigInt = exp.clone()
     let one: std.bigint.BigInt = std.bigint.BigInt.one()
     while !e.is_zero() {
         let odd: bool = !e.clone().bit_and(one.clone()).is_zero()

@@ -377,7 +377,11 @@ bool aid_ecdsa_p256_sign(const uint8_t priv_scalar[32],
   }
   g = point_new(aid_big_clone(c->gx), aid_big_clone(c->gy));
   if (g == NULL) goto done;
-  z = aid_big_mod(z, c->n);
+  {
+    AidBig *zred = aid_big_mod(z, c->n);
+    aid_big_free(z);
+    z = zred;
+  }
   {
     uint8_t v[32], k[32];
     uint8_t buf[32 + 1 + 32 + 32];

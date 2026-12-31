@@ -32,3 +32,8 @@ flutter/example/android/**
 php/vendor/
 php/composer.lock
 .phpunit.cache/
+
+# C SDK build artifacts
+c/build/
+c/src/*.o
+c/tests/*.o

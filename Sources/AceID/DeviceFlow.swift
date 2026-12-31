@@ -788,17 +788,3 @@ enum AceIDDevicePollOutcome {
     case pending
     case slowDown
 }
-   claims: claims,
-            obtainedAt: obtainedAt,
-            idTokenExpiresAt: AceIDDeviceFlow.jwtExp(tokenResponse.idToken),
-            refreshTokenExpiresAt: AceIDDeviceFlow.jwtExp(tokenResponse.refreshToken)
-        )
-    }
-}
-
-/// One device-token poll attempt: approved, still waiting, or asked to slow down.
-enum AceIDDevicePollOutcome {
-    case approved(AceIDRawTokens)
-    case pending
-    case slowDown
-}

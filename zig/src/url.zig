@@ -842,7 +842,7 @@ pub fn assertCallbackUrl(allocator: std.mem.Allocator, callback_url: []const u8,
 pub const CallbackParams = struct {
     code: []const u8 = "",
     state: []const u8 = "",
-    error: []const u8 = "",
+    oauth_error: []const u8 = "",
     error_description: []const u8 = "",
     error_uri: []const u8 = "",
     iss: []const u8 = "",
@@ -858,7 +858,7 @@ pub fn parseCallback(allocator: std.mem.Allocator, callback_url: []const u8, det
     const fields = [_]struct { key: []const u8, dst: *[]const u8 }{
         .{ .key = "code", .dst = &out.code },
         .{ .key = "state", .dst = &out.state },
-        .{ .key = "error", .dst = &out.error },
+        .{ .key = "error", .dst = &out.oauth_error },
         .{ .key = "error_description", .dst = &out.error_description },
         .{ .key = "error_uri", .dst = &out.error_uri },
         .{ .key = "iss", .dst = &out.iss },

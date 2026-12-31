@@ -385,7 +385,9 @@ priv fn rsa_verify_pss_inner(
         let h_part: Vec<u8> = []
         for i in 0..hlen { h_part.push(encoded[db_len + i]) }
         let top_bits: u64 = 8u64 * em_len - em_bits
-        let top_mask: u8 = (0xffu64 >> top_bits).to_u8()
+        // The leftmost `top_bits` bits of maskedDB must be zero (RFC 8017
+        // §9.1.2 step 4): for a 2048-bit modulus that is the 0x80 bit.
+        let top_mask: u8 = ((0xffu64 << (8u64 - top_bits)) & 0xffu64).to_u8()
         if masked_db[0] & top_mask != 0u8 { return false }
         let mask: Vec<u8> = mgf1(h_part.view_of(), db_len, alg.clone())
         let db: Vec<u8> = []

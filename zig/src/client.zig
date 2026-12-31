@@ -879,14 +879,14 @@ pub const Client = struct {
         defer {
             if (params.code.len > 0) self.allocator.free(params.code);
             if (params.state.len > 0) self.allocator.free(params.state);
-            if (params.error.len > 0) self.allocator.free(params.error);
+            if (params.oauth_error.len > 0) self.allocator.free(params.oauth_error);
             if (params.error_description.len > 0) self.allocator.free(params.error_description);
             if (params.error_uri.len > 0) self.allocator.free(params.error_uri);
             if (params.iss.len > 0) self.allocator.free(params.iss);
         }
-        if (params.error.len > 0) {
+        if (params.oauth_error.len > 0) {
             const msg: []const u8 = if (params.error_description.len > 0) params.error_description else "Authorization failed";
-            return detail.setOAuth(.callback, msg, params.error);
+            return detail.setOAuth(.callback, msg, params.oauth_error);
         }
         if (params.code.len == 0) {
             return detail.set(.callback, "Callback URL is missing the authorization code");

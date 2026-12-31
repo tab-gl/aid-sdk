@@ -63,7 +63,7 @@ fn intFromHex(allocator: std.mem.Allocator, hex: []const u8) !Big {
 
 fn intFromBytesBE(allocator: std.mem.Allocator, bytes: []const u8) !Big {
     if (bytes.len == 0) {
-        var v = try Big.init(allocator);
+        const v = try Big.init(allocator);
         return v;
     }
     const hex = try util.hexEncode(allocator, bytes);
@@ -540,7 +540,7 @@ const P521 = struct {
         defer two.deinit();
         while (!k.eqlZero()) {
             if (k.isOdd()) {
-                var sum = try self.pointAdd(&result, &addend);
+                const sum = try self.pointAdd(&result, &addend);
                 self.freePoint(&result);
                 result = sum;
             }
@@ -554,7 +554,7 @@ const P521 = struct {
             errdefer k.deinit();
             try k.copy(q.toConst());
             if (!k.eqlZero()) {
-                var doubled = try self.pointDouble(&addend);
+                const doubled = try self.pointDouble(&addend);
                 self.freePoint(&addend);
                 addend = doubled;
             }
@@ -626,17 +626,17 @@ pub fn ecdsaVerifyP521(
     var w = try modexp(allocator, &s, &p_minus_2, &curve.n);
     defer w.deinit();
 
-    var u1 = try mulMod(allocator, &z, &w, &curve.n);
-    defer u1.deinit();
-    var u2 = try mulMod(allocator, &r, &w, &curve.n);
-    defer u2.deinit();
+    const uu1 = try mulMod(allocator, &z, &w, &curve.n);
+    defer uu1.deinit();
+    const uu2 = try mulMod(allocator, &r, &w, &curve.n);
+    defer uu2.deinit();
 
     const g: P521.Point = .{ .x = try cloneBig(allocator, &curve.gx), .y = try cloneBig(allocator, &curve.gy), .inf = false };
     var gg = g;
     defer curve.freePoint(&gg);
-    var p1 = try curve.scalarMul(&u1, &gg);
+    var p1 = try curve.scalarMul(&uu1, &gg);
     defer curve.freePoint(&p1);
-    var p2 = try curve.scalarMul(&u2, &qq);
+    var p2 = try curve.scalarMul(&uu2, &qq);
     defer curve.freePoint(&p2);
     var sum = try curve.pointAdd(&p1, &p2);
     defer curve.freePoint(&sum);

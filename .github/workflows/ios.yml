@@ -78,5 +78,5 @@ jobs:
             echo "No available iPhone Simulator was found."
             exit 1
           fi
-          xcodebuild -scheme "$SCHEME" -destination "platform=iOS Simulator,name=$DEVICE" test
-          xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS Simulator' build
+          .github/scripts/annotate.sh "xcodebuild test" xcodebuild -scheme "$SCHEME" -destination "platform=iOS Simulator,name=$DEVICE" test
+          .github/scripts/annotate.sh "xcodebuild build" xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS Simulator' build

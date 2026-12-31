@@ -1,6 +1,6 @@
 package tab.aid.sdk
 
-data class OidcConfiguration(
+data class OidcConfiguration @JvmOverloads constructor(
     val issuer: String,
     val authorizationEndpoint: String,
     val tokenEndpoint: String,

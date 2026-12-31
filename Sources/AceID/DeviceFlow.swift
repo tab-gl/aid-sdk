@@ -694,6 +694,41 @@ extension AceIDClient {
         try currentSession()?.sessionInfo
     }
 
+    /// AppAuth's token request/response dictionaries are
+    /// `NSDictionary<NSString*, id<NSCopying>>`, imported as
+    /// `[String: any NSCopying & NSObjectProtocol]`. Plain `NSObject` values
+    /// do not satisfy `NSCopying` statically, so values are narrowed to the
+    /// concrete Foundation types that do (NSString, NSNumber, arrays).
+    private func appAuthParameters(
+        _ parameters: [String: NSObject]
+    ) -> [String: any NSCopying & NSObjectProtocol] {
+        var out: [String: any NSCopying & NSObjectProtocol] = [:]
+        for (key, value) in parameters {
+            if let string = value as? NSString {
+                out[key] = string
+            } else if let number = value as? NSNumber {
+                out[key] = number
+            } else if let array = value as? NSArray {
+                out[key] = array
+            } else if let dict = value as? NSDictionary {
+                out[key] = dict
+            } else {
+                out[key] = NSString(string: "\(value)")
+            }
+        }
+        return out
+    }
+
+    private func appAuthStringParameters(
+        _ parameters: [String: String]
+    ) -> [String: any NSCopying & NSObjectProtocol] {
+        var out: [String: any NSCopying & NSObjectProtocol] = [:]
+        for (key, value) in parameters {
+            out[key] = NSString(string: value)
+        }
+        return out
+    }
+
     /// Persist tokens received outside a browser flow as an `OIDAuthState`, so
     /// later refreshes run through AppAuth exactly like a browser sign-in.
     func adoptTokenResponse(
@@ -712,10 +747,6 @@ extension AceIDClient {
             registrationEndpoint: nil,
             endSessionEndpoint: nil
         )
-        // AppAuth's additionalParameters is an NSDictionary of NSCopying
-        // values; NSString satisfies that where a plain String does not bridge.
-        let appAuthParameters: [String: NSString] =
-            additionalParameters.mapValues { NSString(string: $0) }
         let tokenRequest = OIDTokenRequest(
             configuration: serviceConfiguration,
             grantType: grantType,
@@ -726,10 +757,10 @@ extension AceIDClient {
             scope: configuration.scopes.joined(separator: " "),
             refreshToken: refreshToken,
             codeVerifier: nil,
-            additionalParameters: appAuthParameters.isEmpty ? nil : appAuthParameters,
+            additionalParameters: additionalParameters.isEmpty ? nil : appAuthStringParameters(additionalParameters),
             additionalHeaders: nil
         )
-        let tokenResponse = OIDTokenResponse(request: tokenRequest, parameters: parameters)
+        let tokenResponse = OIDTokenResponse(request: tokenRequest, parameters: appAuthParameters(parameters))
         let authState = OIDAuthState(
             authorizationResponse: nil,
             tokenResponse: tokenResponse,

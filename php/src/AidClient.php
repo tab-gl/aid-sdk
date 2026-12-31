@@ -1005,6 +1005,12 @@ final class AidClient
             return;
         }
         $now = ($this->nowMs)();
+        if ($now >= $expiresAt) {
+            // Already expired: the explicit refresh paths own this case, and
+            // preempting them here would swallow the 'expired' state that
+            // subscribers are supposed to observe first.
+            return;
+        }
         if ($now < $expiresAt - $this->config->refreshAheadSeconds * 1000) {
             return;
         }

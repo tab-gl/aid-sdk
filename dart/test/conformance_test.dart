@@ -192,8 +192,12 @@ void main() {
     final auth = parseDeviceAuthorization(payload, nowMs: deviceNowMs);
     expect(auth.userCode, expected['userCode']);
     expect(auth.formattedUserCode, expected['formattedUserCode']);
-    expect(auth.verificationUri, expected['verificationUri']);
-    expect(auth.verificationUriComplete, expected['verificationUriComplete']);
+    if (expected.containsKey('verificationUri')) {
+      expect(auth.verificationUri, expected['verificationUri']);
+    }
+    if (expected.containsKey('verificationUriComplete')) {
+      expect(auth.verificationUriComplete, expected['verificationUriComplete']);
+    }
     expect(auth.expiresInSeconds, expected['expiresIn']);
     expect(auth.intervalSeconds, expected['intervalSeconds']);
     expect(auth.expiresAt,

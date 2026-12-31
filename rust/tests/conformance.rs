@@ -540,7 +540,8 @@ fn shared_oidc_conformance_vectors() {
         assert_eq!(err.oauth_error.as_deref(), Some(tc.error.as_str()), "terminal {}", tc.id);
         assert_eq!(err.category, AidErrorCategory::Token, "terminal {} category", tc.id);
         assert_eq!(err.retryable, tc.retryable, "terminal {} retryable", tc.id);
-        assert_eq!(device_error_from_payload(&json!({ "error": &tc.error })), Some(tc.error.as_str()), "terminal {} payload", tc.id);
+        let payload = json!({ "error": &tc.error });
+        assert_eq!(device_error_from_payload(payload.as_object().unwrap()), Some(tc.error.as_str()), "terminal {} payload", tc.id);
     }
 
     for tc in &v.device_flow.id_token_audience {

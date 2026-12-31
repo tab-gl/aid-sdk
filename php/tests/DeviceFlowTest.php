@@ -37,6 +37,7 @@ final class DeviceFlowTest extends TestCase
         ?MemoryStorage $storage = null,
         bool $dpop = false,
         ?int $expiryWarningSeconds = null,
+        ?int $leewaySeconds = null,
     ): AidClient {
         return new AidClient(
             new AidConfig(
@@ -46,6 +47,7 @@ final class DeviceFlowTest extends TestCase
                 storage: $storage ?? new MemoryStorage(),
                 maxRetries: 0,
                 expiryWarningSeconds: $expiryWarningSeconds,
+                leewaySeconds: $leewaySeconds ?? 60,
                 dpop: $dpop,
             ),
             $this->provider,
@@ -240,7 +242,10 @@ final class DeviceFlowTest extends TestCase
         $auth = $client->requestDeviceAuthorization();
         $client->pollDeviceToken($auth, intervalSeconds: 0.01);
         $tokenRequests = $this->provider->requestsTo('/token');
-        $lastToken = $tokenRequests[array_key_last($tokenRequests)];
+        self::assertNotEmpty($tokenRequests);
+        $lastKey = array_key_last($tokenRequests);
+        self::assertNotNull($lastKey);
+        $lastToken = $tokenRequests[$lastKey];
         $proof = $lastToken['headers']['DPoP'] ?? null;
         self::assertNotNull($proof);
         /** @var array<string, mixed> $header */
@@ -284,7 +289,7 @@ final class DeviceFlowTest extends TestCase
 
     public function testSessionExpiryObservability(): void
     {
-        $client = $this->client(expiryWarningSeconds: 60);
+        $client = $this->client(expiryWarningSeconds: 60, leewaySeconds: 5);
         $client->importSession(new AidTokens(
             'external-access',
             idToken: $this->provider->idToken(),

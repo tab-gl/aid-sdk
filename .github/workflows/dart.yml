@@ -44,7 +44,12 @@ jobs:
       - name: Analyze
         run: ../.github/scripts/annotate.sh "dart analyze" dart analyze --fatal-infos
       - name: Test
-        run: ../.github/scripts/annotate.sh "dart test" dart test
+        run: |
+          set -o pipefail
+          dart test 2>&1 | tee "$RUNNER_TEMP/dart-test.log" || {
+            grep -A25 '\[E\]' "$RUNNER_TEMP/dart-test.log" | head -n 250 | sed 's/^/::error::/'
+            exit 1
+          }
       - name: Prove that the tests detect a missing signature check
         if: ${{ matrix.sdk == 'stable' }}
         run: ../.github/scripts/annotate.sh "mutations" node ../scripts/check-mutations.mjs dart

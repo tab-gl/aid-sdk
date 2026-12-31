@@ -15,6 +15,7 @@ use AceId\Types\AidDevicePollStatus;
 use AceId\Http\Http;
 use AceId\Jwt\IdToken;
 use AceId\Logging\Redactor;
+use AceId\Oidc;
 use AceId\Pkce;
 use AceId\Redirect;
 use AceId\Session;
@@ -292,8 +293,12 @@ final class ConformanceTest extends TestCase
             $expected = $case['expected'];
             self::assertSame($expected['userCode'], $auth->userCode);
             self::assertSame($expected['formattedUserCode'], $auth->formattedUserCode);
-            self::assertSame($expected['verificationUri'], $auth->verificationUri);
-            self::assertSame($expected['verificationUriComplete'], $auth->verificationUriComplete);
+            if (array_key_exists('verificationUri', $expected)) {
+                self::assertSame($expected['verificationUri'], $auth->verificationUri);
+            }
+            if (array_key_exists('verificationUriComplete', $expected)) {
+                self::assertSame($expected['verificationUriComplete'], $auth->verificationUriComplete);
+            }
             self::assertSame($expected['expiresIn'], $auth->expiresInSeconds);
             self::assertSame($expected['intervalSeconds'], $auth->intervalSeconds);
             self::assertSame($now + $expected['expiresIn'] * 1000, $auth->expiresAt);

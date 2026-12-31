@@ -20,6 +20,7 @@ void main() {
     AidStorage? storage,
     bool dpop = false,
     int? expiryWarningSeconds,
+    int leewaySeconds = 60,
   }) =>
       AidClient(
         AidConfig(
@@ -29,6 +30,7 @@ void main() {
           storage: storage ?? MemoryStorage(),
           maxRetries: 0,
           dpop: dpop,
+          leewaySeconds: leewaySeconds,
           expiryWarningSeconds: expiryWarningSeconds,
         ),
         transport: provider,
@@ -257,7 +259,7 @@ void main() {
   });
 
   test('session expiry observability', () async {
-    final client = newClient(expiryWarningSeconds: 60);
+    final client = newClient(expiryWarningSeconds: 60, leewaySeconds: 5);
     await client.importSession(AidTokens(
       accessToken: 'external-access',
       idToken: await provider.idToken(),

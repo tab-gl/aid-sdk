@@ -416,7 +416,7 @@ final class AidClient {
     // yet, the load arms it once the stored state is known.
     _armProactiveRefresh();
     if (_state.session == null) {
-      unawaited(getAuthState());
+      unawaited(_armProactiveFromStorage());
     }
     return () {
       _stateListeners.remove(entry);
@@ -952,6 +952,28 @@ final class AidClient {
       _dpopError = error;
       throw AidTokenError('Failed to create a DPoP proof', cause: error);
     }
+  }
+
+  /// Load the stored session after subscribing so proactive refresh can be
+  /// armed, without emitting a derived state: the subscriber already
+  /// received the current state above, and replaying a derived 'expired'
+  /// state here would change the established emission sequence. A later
+  /// explicit load or state change emits normally (and re-arms in _setState).
+  Future<void> _armProactiveFromStorage() async {
+    final session = await getSession();
+    if (session == null || _destroyed) {
+      return;
+    }
+    final derived = rules.deriveSessionState(
+      session,
+      leewaySeconds: config.leewaySeconds,
+      nowMs: _nowMs(),
+    );
+    if (derived.status != AidSessionStatus.authenticated) {
+      return;
+    }
+    _state = derived;
+    _armProactiveRefresh();
   }
 
   /// Arm the proactive refresh timer for the current session.

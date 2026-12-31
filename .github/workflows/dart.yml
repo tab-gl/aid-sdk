@@ -3,6 +3,9 @@ name: Dart SDK
 on:
   push:
     branches: [main]
+    # A release tag (0.2.8 — no leading v, the same tag the other SDKs use) also runs
+    # this workflow; that is what the publish job below waits for.
+    tags: ['*']
     paths:
       - 'dart/**'
       - 'scripts/check-mutations.mjs'
@@ -54,3 +57,39 @@ jobs:
           dart pub downgrade cryptography pointycastle
           ../.github/scripts/annotate.sh "dart analyze, oldest dependencies" dart analyze
           ../.github/scripts/annotate.sh "dart test, oldest dependencies" dart test
+
+  # Publishes to pub.dev through pub.dev's automated publishing (OpenID Connect): there is
+  # no long-lived upload token in this repository. The package's admin page on pub.dev is
+  # configured with this repository and the tag pattern `{{version}}`, so only a tag
+  # matching the pubspec version publishes — and only after every test above has passed.
+  publish:
+    name: Publish to pub.dev
+    needs: test
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the OIDC token pub.dev exchanges for a short-lived upload token
+    defaults:
+      run:
+        working-directory: dart
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: stable
+      - name: Install dependencies
+        run: dart pub get
+      - name: The tag must match the package version
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          PKG=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
+          [ "$VERSION" = "$PKG" ] || {
+            echo "::error::tag $GITHUB_REF_NAME does not match pubspec version $PKG"
+            exit 1
+          }
+      - name: Publish
+        run: dart pub publish --force

@@ -39,7 +39,7 @@ jobs:
             first=$(grep -nE '(^| )error:' /tmp/zig-build-out.txt | head -n 1 | cut -d: -f1)
             if [ -n "$first" ]; then
               lo=$((first > 2 ? first - 2 : 1))
-              hi=$((first + 18))
+              hi=$((first + 40))
               sed -n "${lo},${hi}p" /tmp/zig-build-out.txt
             else
               head -n 20 /tmp/zig-build-out.txt
@@ -58,7 +58,7 @@ jobs:
             first=$(grep -nE '(^| )error:' /tmp/zig-test-out.txt | head -n 1 | cut -d: -f1)
             if [ -n "$first" ]; then
               lo=$((first > 2 ? first - 2 : 1))
-              hi=$((first + 18))
+              hi=$((first + 40))
               sed -n "${lo},${hi}p" /tmp/zig-test-out.txt
             else
               head -n 20 /tmp/zig-test-out.txt

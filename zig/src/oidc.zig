@@ -832,14 +832,14 @@ pub fn createCodeVerifier(allocator: std.mem.Allocator, env: *const util.Env) ![
 pub fn pkceChallenge(allocator: std.mem.Allocator, verifier_text: []const u8) ![]const u8 {
     const digest = try crypto.hashAlloc(allocator, .sha256, verifier_text);
     defer allocator.free(digest);
-    return util.base64UrlEncode(allocator, digest);
+    return util.b64urlEncode(allocator, digest);
 }
 
 pub fn randomString(allocator: std.mem.Allocator, env: *const util.Env, length: usize) ![]const u8 {
     const bytes = try allocator.alloc(u8, length);
     errdefer allocator.free(bytes);
     _ = env.random(bytes);
-    return util.base64UrlEncode(allocator, bytes);
+    return util.b64urlEncode(allocator, bytes);
 }
 
 pub fn sealPayload(
@@ -868,11 +868,17 @@ pub fn sealPayload(
     std.crypto.aes_gcm.Aes256Gcm.encrypt(ciphertext, &tag, env_buf.items, "", nonce, key[0..32].*);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
-    try out.appendSlice(allocator, util.base64UrlEncode(allocator, &nonce));
+    const nonce_enc = try util.b64urlEncode(allocator, &nonce);
+    defer allocator.free(nonce_enc);
+    try out.appendSlice(allocator, nonce_enc);
     try out.append(allocator, '.');
-    try out.appendSlice(allocator, util.base64UrlEncode(allocator, ciphertext));
+    const ct_enc = try util.b64urlEncode(allocator, ciphertext);
+    defer allocator.free(ct_enc);
+    try out.appendSlice(allocator, ct_enc);
     try out.append(allocator, '.');
-    try out.appendSlice(allocator, util.base64UrlEncode(allocator, &tag));
+    const tag_enc = try util.b64urlEncode(allocator, &tag);
+    defer allocator.free(tag_enc);
+    try out.appendSlice(allocator, tag_enc);
     return out.toOwnedSlice(allocator);
 }
 

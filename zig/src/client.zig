@@ -388,11 +388,6 @@ pub const Client = struct {
         self.config.storage_secret = "";
         self.config.additional_redirect_origins = &.{};
         self.config.signing_algorithms = &.{};
-        self.config.issuer = "";
-        self.config.client_id = "";
-        self.config.client_secret = "";
-        self.config.scope = "";
-        self.config.signing_algorithms = &.{};
         errdefer self.deinit();
         self.issuer_normalized = try urlm.normalizeIssuer(allocator, cfg.issuer, detail);
         // Own copies of caller strings.

@@ -207,9 +207,9 @@ pub fn classifyPollResponse(
     const desc = jsonx.getString(parsed, "error_description") orelse "";
     var msg_buf: std.ArrayList(u8) = .empty;
     defer msg_buf.deinit(allocator);
-    try msg_buf.appendPrint(allocator, "Device token error (HTTP {d})", .{http_status});
-    if (code.len > 0) try msg_buf.appendPrint(allocator, ": {s}", .{code});
-    if (desc.len > 0) try msg_buf.appendPrint(allocator, " \u{2014} {s}", .{desc});
+    try msg_buf.print(allocator, "Device token error (HTTP {d})", .{http_status});
+    if (code.len > 0) try msg_buf.print(allocator, ": {s}", .{code});
+    if (desc.len > 0) try msg_buf.print(allocator, " \u{2014} {s}", .{desc});
     return detail.setOAuth(.token, msg_buf.items, code);
 }
 

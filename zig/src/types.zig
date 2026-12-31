@@ -210,12 +210,18 @@ pub fn userFromClaims(allocator: std.mem.Allocator, claims: jsonx.Value, detail:
         var it = claims.object.iterator();
         while (it.next()) |entry| {
             if (isReservedClaim(entry.key_ptr.*)) continue;
-            switch (entry.key_ptr.*) {
-                "name", "given_name", "family_name", "middle_name", "nickname",
-                "preferred_username", "username", "email", "picture", "locale",
-                "email_verified" => continue,
-                else => {},
-            }
+            const known_key = std.mem.eql(u8, entry.key_ptr.*, "name") or
+                std.mem.eql(u8, entry.key_ptr.*, "given_name") or
+                std.mem.eql(u8, entry.key_ptr.*, "family_name") or
+                std.mem.eql(u8, entry.key_ptr.*, "middle_name") or
+                std.mem.eql(u8, entry.key_ptr.*, "nickname") or
+                std.mem.eql(u8, entry.key_ptr.*, "preferred_username") or
+                std.mem.eql(u8, entry.key_ptr.*, "username") or
+                std.mem.eql(u8, entry.key_ptr.*, "email") or
+                std.mem.eql(u8, entry.key_ptr.*, "picture") or
+                std.mem.eql(u8, entry.key_ptr.*, "locale") or
+                std.mem.eql(u8, entry.key_ptr.*, "email_verified");
+            if (known_key) continue;
             const cloned = try jsonx.cloneValue(allocator, entry.value_ptr.*);
             errdefer jsonx.freeValue(allocator, cloned);
             const key_dup = try allocator.dupe(u8, entry.key_ptr.*);

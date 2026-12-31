@@ -463,7 +463,7 @@ pub const Client = struct {
     }
 
     /// Validates the configuration and probes discovery + JWKS reachability.
-    pub fn validateConfiguration(self: *Client, detail: *AidError) Failure!ConfigReport {
+    pub fn validateConfiguration(self: *Client, _: *AidError) Failure!ConfigReport {
         var report: ConfigReport = .{};
         var scratch = AidError.init(self.allocator);
         defer scratch.deinit();
@@ -510,7 +510,7 @@ pub const Client = struct {
             return cached;
         }
         var ttl: i64 = 0;
-        var doc = try oidc.fetchDiscovery(
+        const doc = try oidc.fetchDiscovery(
             self.allocator, &self.env, self.transport(), self.config.issuer,
             self.config.request_timeout_ms, @intCast(self.config.max_retries),
             self.discoveryTtl(), &ttl, detail,
@@ -1544,7 +1544,7 @@ pub const ServerClient = struct {
         }
         var ttl: i64 = 0;
         const default_ttl: i64 = if (self.config.discovery_ttl_ms < 0) 0 else self.config.discovery_ttl_ms;
-        var doc = try oidc.fetchDiscovery(
+        const doc = try oidc.fetchDiscovery(
             self.allocator, &self.env, self.transport(), self.config.issuer,
             self.config.request_timeout_ms, @intCast(self.config.max_retries),
             default_ttl, &ttl, detail,

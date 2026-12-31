@@ -60,7 +60,7 @@ pub const MemoryStorage = struct {
         try self.map.put(new_key, new_value);
     }
 
-    fn removeFn(ctx: *anyopaque, allocator: std.mem.Allocator, key: []const u8, detail: *AidError) errors.Failure!void {
+    fn removeFn(ctx: *anyopaque, allocator: std.mem.Allocator, key: []const u8, _: *AidError) errors.Failure!void {
         const self: *MemoryStorage = @ptrCast(@alignCast(ctx));
         self.mutex.lock();
         defer self.mutex.unlock();

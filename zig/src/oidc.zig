@@ -708,7 +708,7 @@ pub fn verifyIdToken(
 
     // Cached JWKS first; refetch on miss (unknown kid) subject to a
     // 5s rotation cooldown.
-    var jwks_body = try jwks_cache.get(jwks_uri);
+    const jwks_body = try jwks_cache.get(jwks_uri);
     if (jwks_body) |body| {
         defer allocator.free(body);
         const cached_ok = try verifySignatureWithJwks(allocator, detail, body, kid_str, alg_str, signing_input_owner, parts.signature, allowed_algs);

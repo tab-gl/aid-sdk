@@ -719,16 +719,6 @@ extension AceIDClient {
         return out
     }
 
-    private func appAuthStringParameters(
-        _ parameters: [String: String]
-    ) -> [String: any NSCopying & NSObjectProtocol] {
-        var out: [String: any NSCopying & NSObjectProtocol] = [:]
-        for (key, value) in parameters {
-            out[key] = NSString(string: value)
-        }
-        return out
-    }
-
     /// Persist tokens received outside a browser flow as an `OIDAuthState`, so
     /// later refreshes run through AppAuth exactly like a browser sign-in.
     func adoptTokenResponse(
@@ -741,14 +731,14 @@ extension AceIDClient {
         claims: [String: String]
     ) throws -> AceIDSession {
         let authorizationEndpoint: URL = endpoints.authorizationEndpoint ?? configuration.issuer
-        let serviceConfiguration = OIDServiceConfiguration(
+        let serviceConfiguration: OIDServiceConfiguration = OIDServiceConfiguration(
             authorizationEndpoint: authorizationEndpoint,
             tokenEndpoint: endpoints.tokenEndpoint,
             issuer: configuration.issuer,
             registrationEndpoint: nil,
             endSessionEndpoint: nil
         )
-        let tokenRequest = OIDTokenRequest(
+        let tokenRequest: OIDTokenRequest = OIDTokenRequest(
             configuration: serviceConfiguration,
             grantType: grantType,
             authorizationCode: nil,
@@ -758,11 +748,11 @@ extension AceIDClient {
             scope: configuration.scopes.joined(separator: " "),
             refreshToken: refreshToken,
             codeVerifier: nil,
-            additionalParameters: additionalParameters.isEmpty ? nil : appAuthStringParameters(additionalParameters),
+            additionalParameters: additionalParameters.isEmpty ? nil : additionalParameters,
             additionalHeaders: nil
         )
-        let tokenResponse = OIDTokenResponse(request: tokenRequest, parameters: appAuthParameters(parameters))
-        let authState = OIDAuthState(
+        let tokenResponse: OIDTokenResponse = OIDTokenResponse(request: tokenRequest, parameters: appAuthParameters(parameters))
+        let authState: OIDAuthState = OIDAuthState(
             authorizationResponse: nil,
             tokenResponse: tokenResponse,
             registrationResponse: nil
@@ -785,6 +775,20 @@ extension AceIDClient {
             tokenType: tokenResponse.tokenType ?? "Bearer",
             expirationDate: expirationDate,
             claims: claims,
+            obtainedAt: obtainedAt,
+            idTokenExpiresAt: AceIDDeviceFlow.jwtExp(tokenResponse.idToken),
+            refreshTokenExpiresAt: AceIDDeviceFlow.jwtExp(tokenResponse.refreshToken)
+        )
+    }
+}
+
+/// One device-token poll attempt: approved, still waiting, or asked to slow down.
+enum AceIDDevicePollOutcome {
+    case approved(AceIDRawTokens)
+    case pending
+    case slowDown
+}
+   claims: claims,
             obtainedAt: obtainedAt,
             idTokenExpiresAt: AceIDDeviceFlow.jwtExp(tokenResponse.idToken),
             refreshTokenExpiresAt: AceIDDeviceFlow.jwtExp(tokenResponse.refreshToken)

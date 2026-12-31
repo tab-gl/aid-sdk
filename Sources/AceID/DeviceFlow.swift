@@ -478,14 +478,14 @@ extension AceIDClient {
                 case .failure(let error):
                     self.finishDevicePoll(epoch: epoch)
                     completion(.failure(error))
-                case .pending:
+                case .success(.pending):
                     onPoll?(currentUpdate(.pending))
                     scheduleNext()
-                case .slowDown:
+                case .success(.slowDown):
                     interval += 5
                     onPoll?(currentUpdate(.slowDown))
                     scheduleNext()
-                case .approved(let rawTokens):
+                case .success(.approved(let rawTokens)):
                     guard let idToken = rawTokens.idToken else {
                         self.finishDevicePoll(epoch: epoch)
                         completion(.failure(AceIDError.invalidIDToken(
@@ -722,7 +722,9 @@ extension AceIDClient {
             scope: configuration.scopes.joined(separator: " "),
             refreshToken: refreshToken,
             codeVerifier: nil,
-            additionalParameters: additionalParameters.isEmpty ? nil : additionalParameters,
+            additionalParameters: additionalParameters.isEmpty
+                ? nil
+                : additionalParameters.mapValues { $0 as NSString },
             additionalHeaders: nil
         )
         let tokenResponse = OIDTokenResponse(request: tokenRequest, parameters: parameters)

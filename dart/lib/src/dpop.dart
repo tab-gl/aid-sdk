@@ -92,8 +92,8 @@ AidDpopKeyPair createDpopKeyPair() {
       scalar = _unsigned(randomBytes(32));
     } while (scalar <= BigInt.zero || scalar >= domain.n);
     final point = domain.G * scalar;
-    final x = point.x?.toBigInteger();
-    final y = point.y?.toBigInteger();
+    final x = point?.x?.toBigInteger();
+    final y = point?.y?.toBigInteger();
     if (x == null || y == null) {
       throw StateError('EC point has no affine coordinates');
     }

@@ -903,7 +903,7 @@ final class AidClient
      *
      * @throws AidError
      */
-    public function importSession(#[\\SensitiveParameter] AidTokens $tokens, ?AidUser $expectedUser = null): AidSession
+    public function importSession(#[\SensitiveParameter] AidTokens $tokens, ?AidUser $expectedUser = null): AidSession
     {
         $this->ensureOpen();
         if ($tokens->accessToken === '') {
@@ -961,7 +961,7 @@ final class AidClient
      * @return array<string, string>
      * @throws AidTokenError
      */
-    private function dpopHeaders(string $method, string $url, #[\\SensitiveParameter] ?string $accessToken = null): array
+    private function dpopHeaders(string $method, string $url, #[\SensitiveParameter] ?string $accessToken = null): array
     {
         if (!$this->config->dpop) {
             return [];

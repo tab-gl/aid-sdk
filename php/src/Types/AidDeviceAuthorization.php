@@ -15,7 +15,7 @@ namespace AceId\Types;
 final class AidDeviceAuthorization
 {
     public function __construct(
-        #[\\SensitiveParameter] public readonly string $deviceCode,
+        #[\SensitiveParameter] public readonly string $deviceCode,
         public readonly string $userCode,
         public readonly string $formattedUserCode,
         public readonly string $verificationUri,

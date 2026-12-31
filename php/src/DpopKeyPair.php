@@ -95,7 +95,7 @@ final class DpopKeyPair
     public function createProof(
         string $method,
         string $url,
-        #[\\SensitiveParameter] ?string $accessToken = null,
+        #[\SensitiveParameter] ?string $accessToken = null,
         int|float|null $nowMs = null,
     ): string {
         $payload = [

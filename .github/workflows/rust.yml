@@ -34,7 +34,7 @@ jobs:
         with:
           components: clippy
       - name: Clippy
-        run: cargo clippy --all-targets
+        run: ../.github/scripts/annotate.sh "clippy" cargo clippy --all-targets
       - name: Run tests
         run: |
           set -o pipefail

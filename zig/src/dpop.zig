@@ -102,7 +102,10 @@ pub const KeyPair = struct {
             return detail.set(.token, "Failed to create DPoP key pair");
         const kp = std.crypto.sign.ecdsa.EcdsaP256Sha256.KeyPair.fromSecretKey(sk) catch
             return detail.set(.token, "Failed to create DPoP key pair");
-        const signature = std.crypto.sign.ecdsa.EcdsaP256Sha256.sign(kp, signing_input, null) catch
+        var signer = kp.signer(null) catch
+            return detail.set(.token, "Failed to sign DPoP proof");
+        signer.update(signing_input);
+        const signature = signer.finalize() catch
             return detail.set(.token, "Failed to sign DPoP proof");
         const sig_bytes = signature.toBytes();
         const sig_b64 = try util.b64urlEncode(allocator, &sig_bytes);

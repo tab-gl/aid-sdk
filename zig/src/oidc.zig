@@ -434,7 +434,7 @@ fn algAllowed(allowed: []const []const u8, alg: []const u8) bool {
 
 fn b64urlDecodeAlloc(allocator: std.mem.Allocator, text: []const u8) ?[]const u8 {
     if (std.mem.indexOfScalar(u8, text, '=') != null) return null;
-    return std.base64.url_safe.Decoder.decodeAlloc(allocator, text) catch return null;
+    return util.b64urlDecode(allocator, text);
 }
 
 fn forbiddenHeaderPresent(header_json: jsonx.Value) bool {
@@ -913,7 +913,7 @@ pub fn openPayload(
     @memcpy(&tag_arr, tag);
     const plaintext = try allocator.alloc(u8, ciphertext.len);
     errdefer allocator.free(plaintext);
-    std.crypto.aead.aes_gcm.Aes256Gcm.decrypt(plaintext, tag_arr, ciphertext, "", nonce_arr, key[0..32].*) catch {
+    std.crypto.aead.aes_gcm.Aes256Gcm.decrypt(plaintext, ciphertext, tag_arr, "", nonce_arr, key[0..32].*) catch {
         allocator.free(plaintext);
         return null;
     };

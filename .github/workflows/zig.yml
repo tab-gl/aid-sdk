@@ -30,8 +30,42 @@ jobs:
         with:
           version: 0.15.1
       - name: Build
-        run: zig build
+        run: |
+          set +e
+          zig build > /tmp/zig-build-out.txt 2>&1
+          code=$?
+          tail -n 160 /tmp/zig-build-out.txt
+          if [ $code -ne 0 ]; then
+            first=$(grep -nE '(^| )error:' /tmp/zig-build-out.txt | head -n 1 | cut -d: -f1)
+            if [ -n "$first" ]; then
+              lo=$((first > 2 ? first - 2 : 1))
+              hi=$((first + 18))
+              sed -n "${lo},${hi}p" /tmp/zig-build-out.txt
+            else
+              head -n 20 /tmp/zig-build-out.txt
+            fi > /tmp/zig-ctx.txt
+            encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
+            echo "::error title=Zig-build::$encoded"
+          fi
+          exit $code
       - name: Unit and flow tests
-        run: zig build test
+        run: |
+          set +e
+          zig build test > /tmp/zig-test-out.txt 2>&1
+          code=$?
+          tail -n 160 /tmp/zig-test-out.txt
+          if [ $code -ne 0 ]; then
+            first=$(grep -nE '(^| )error:' /tmp/zig-test-out.txt | head -n 1 | cut -d: -f1)
+            if [ -n "$first" ]; then
+              lo=$((first > 2 ? first - 2 : 1))
+              hi=$((first + 18))
+              sed -n "${lo},${hi}p" /tmp/zig-test-out.txt
+            else
+              head -n 20 /tmp/zig-test-out.txt
+            fi > /tmp/zig-ctx.txt
+            encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
+            echo "::error title=Zig-test::$encoded"
+          fi
+          exit $code
       - name: Shared conformance vectors
         run: zig build conformance

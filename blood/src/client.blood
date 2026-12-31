@@ -1226,7 +1226,7 @@ pub fn ServerClient.exchange_code(
     if effective_redirect.len() > 0u64 {
         pairs.push(KvPair { key: "redirect_uri", value: effective_redirect })
     }
-    server.token_form(pairs, "")
+    server.token_form(pairs, "")?
 }
 
 /// Refreshes tokens with a refresh token.
@@ -1237,7 +1237,7 @@ pub fn ServerClient.refresh(
     let pairs: Vec<KvPair> = []
     pairs.push(KvPair { key: "grant_type", value: "refresh_token" })
     pairs.push(KvPair { key: "refresh_token", value: refresh_token.clone() })
-    server.token_form(pairs, refresh_token.clone())
+    server.token_form(pairs, refresh_token.clone())?
 }
 
 /// Verifies an ID token against the provider JWKS (no nonce requirement)

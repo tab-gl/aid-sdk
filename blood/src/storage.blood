@@ -93,7 +93,7 @@ pub struct FileStorage {
 }
 
 pub fn FileStorage.new(dir: str) -> FileStorage {
-    FileStorage { dir: dir }
+    FileStorage { dir: dir.clone() }
 }
 
 priv fn file_storage_path(dir: str, key: str) -> str {

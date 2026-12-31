@@ -5,8 +5,13 @@ pub const ObjectMap = std.json.ObjectMap;
 
 /// Parses JSON into a Value owned by `allocator` (typically an arena).
 pub fn parse(allocator: std.mem.Allocator, text: []const u8) !Value {
+    // parse_numbers=false: numbers stay as owned number_string slices that
+    // freeValue releases. With parse_numbers=true the std parser converts
+    // the allocated number buffer to integer/float and leaks it
+    // (parseFromNumberSlice takes no allocator).
     return std.json.parseFromSliceLeaky(Value, allocator, text, .{
         .allocate = .alloc_always,
+        .parse_numbers = false,
     });
 }
 

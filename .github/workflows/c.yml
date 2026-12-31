@@ -40,7 +40,8 @@ jobs:
           code=$?
           tail -n 80 /tmp/make-out.txt
           if [ $code -ne 0 ]; then
-            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E 'error|warning' | head -n 40 | while IFS= read -r line; do echo "::error title=C build::$line"; done
+            tail -n 12 /tmp/make-out.txt | sed 's/%/%25/g; s/\r$//' | while IFS= read -r line; do echo "::error title=tail::$line"; done
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E ': (error|warning):|undefined reference|ld returned|Error [0-9]|FAIL|failed' | head -n 40 | while IFS= read -r line; do echo "::error title=C build::$line"; done
           fi
           exit $code
       - name: Crypto + SDK tests
@@ -50,7 +51,8 @@ jobs:
           code=$?
           tail -n 80 /tmp/make-out.txt
           if [ $code -ne 0 ]; then
-            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E 'error|warning' | head -n 40 | while IFS= read -r line; do echo "::error title=C tests::$line"; done
+            tail -n 12 /tmp/make-out.txt | sed 's/%/%25/g; s/\r$//' | while IFS= read -r line; do echo "::error title=tail::$line"; done
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E ': (error|warning):|undefined reference|ld returned|Error [0-9]|FAIL|failed' | head -n 40 | while IFS= read -r line; do echo "::error title=C tests::$line"; done
           fi
           exit $code
       - name: Shared conformance vectors
@@ -60,7 +62,8 @@ jobs:
           code=$?
           tail -n 80 /tmp/make-out.txt
           if [ $code -ne 0 ]; then
-            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E 'error|warning' | head -n 40 | while IFS= read -r line; do echo "::error title=C conformance::$line"; done
+            tail -n 12 /tmp/make-out.txt | sed 's/%/%25/g; s/\r$//' | while IFS= read -r line; do echo "::error title=tail::$line"; done
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E ': (error|warning):|undefined reference|ld returned|Error [0-9]|FAIL|failed' | head -n 40 | while IFS= read -r line; do echo "::error title=C conformance::$line"; done
           fi
           exit $code
       - name: ASan/UBSan conformance

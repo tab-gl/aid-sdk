@@ -46,9 +46,9 @@ jobs:
           tail -n 160 /tmp/blood-out.txt
           if [ $code -ne 0 ]; then
             esc() { sed 's/%/%25/g; s/\r$//'; }
-            grep -nE 'rejected|error|Error' /tmp/blood-out.txt | grep -vE 'unprepared|hint:' | head -n 5 | esc | while IFS= read -r line; do echo "::error title=Blood-err::$line"; done
-            grep -E 'passed=|failed=' /tmp/blood-out.txt | head -n 2 | esc | while IFS= read -r line; do echo "::error title=Blood-sum::$line"; done
+            grep -nE 'rejected|error|Error' /tmp/blood-out.txt | grep -vE 'unprepared|hint:' | head -n 6 | esc | while IFS= read -r line; do echo "::error title=Blood-err::$line"; done
+            grep -E 'passed=|failed=' /tmp/blood-out.txt | head -n 1 | esc | while IFS= read -r line; do echo "::error title=Blood-sum::$line"; done
             echo "::error title=Blood-count::unprepared=$(grep -c unprepared /tmp/blood-out.txt) lines=$(wc -l < /tmp/blood-out.txt)"
-            grep -n unprepared /tmp/blood-out.txt | head -n 3 | esc | while IFS= read -r line; do echo "::error title=Blood-unp::$line"; done
+            grep -n unprepared /tmp/blood-out.txt | head -n 1 | esc | while IFS= read -r line; do echo "::error title=Blood-unp::$line"; done
           fi
           exit $code

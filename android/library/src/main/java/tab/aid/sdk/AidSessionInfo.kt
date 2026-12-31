@@ -51,7 +51,7 @@ internal object AidSessionExpiry {
         val remaining = expiresAt?.let { it - nowSeconds }
         return AidSessionInfo(
             accessTokenExpiresAt = expiresAt,
-            refreshTokenExpiresAt = tokens.refreshTokenExpiresAt,
+            refreshTokenExpiresAt = tokens.refreshTokenExpiresAt ?: jwtExp(tokens.refreshToken),
             idTokenExpiresAt = tokens.idTokenExpiresAt ?: jwtExp(tokens.idToken),
             secondsRemaining = remaining,
             expiryKnown = expiresAt != null,

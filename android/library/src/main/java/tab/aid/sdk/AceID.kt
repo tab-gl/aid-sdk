@@ -886,8 +886,11 @@ class AceID @JvmOverloads constructor(
                     checks += AidConfigurationCheck("UserInfo endpoint", !configuration.userInfoEndpoint.isNullOrBlank(), configuration.userInfoEndpoint ?: "missing")
                     checks += AidConfigurationCheck("JWKS URI", !configuration.jwksUri.isNullOrBlank(), configuration.jwksUri ?: "missing")
                     checks += AidConfigurationCheck("PKCE S256", configuration.codeChallengeMethodsSupported.isEmpty() || configuration.codeChallengeMethodsSupported.contains("S256"), "S256")
-                    checks += AidConfigurationCheck("PAR endpoint", !configuration.pushedAuthorizationRequestEndpoint.isNullOrBlank(), configuration.pushedAuthorizationRequestEndpoint ?: "missing")
-                    checks += AidConfigurationCheck("Device authorization endpoint", !configuration.deviceAuthorizationEndpoint.isNullOrBlank(), configuration.deviceAuthorizationEndpoint ?: "missing")
+                    // PAR and the device grant are optional capabilities: absent
+                    // endpoints degrade to the plain authorize URL / no device
+                    // sign-in, so they must not invalidate the whole report.
+                    checks += AidConfigurationCheck("PAR endpoint", configuration.pushedAuthorizationRequestEndpoint == null || !configuration.pushedAuthorizationRequestEndpoint.isNullOrBlank(), configuration.pushedAuthorizationRequestEndpoint ?: "not advertised")
+                    checks += AidConfigurationCheck("Device authorization endpoint", configuration.deviceAuthorizationEndpoint == null || !configuration.deviceAuthorizationEndpoint.isNullOrBlank(), configuration.deviceAuthorizationEndpoint ?: "not advertised")
                 },
                 onFailure = { error ->
                     checks += AidConfigurationCheck("OIDC discovery", false, error.message ?: "Discovery failed")

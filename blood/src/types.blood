@@ -61,7 +61,7 @@ pub struct Session {
 }
 
 pub fn Session.new(user: User, tokens: Tokens) -> Session {
-    Session { user: user, tokens: tokens }
+    Session { user: user.clone(), tokens: tokens.clone() }
 }
 
 /// A deterministic session fixture for tests (no network or clock needed).

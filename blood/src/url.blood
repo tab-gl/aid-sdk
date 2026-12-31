@@ -237,7 +237,7 @@ priv fn parse_group_list(s: str) -> Option<Vec<u64>> {
 
 /// IPv6 parsing with `::` compression and an optional embedded IPv4 tail.
 pub fn parse_ipv6(s: str) -> Option<Vec<u64>> {
-    let text: str = s
+    let text: str = s.clone()
     if index_of(s, ".") is .Some(_) {
         let last_colon: Option<u64> = index_of(s, ":")
         let found_colon: bool = false

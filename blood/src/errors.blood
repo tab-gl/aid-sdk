@@ -168,7 +168,7 @@ pub fn sanitize_message(message: str) -> str {
                 j += 1u64
             }
             if found_at && j > i + 3u64 {
-                out.push_bytes(bytes[i..j])
+                out.push_bytes(bytes[i..i + 3u64])
                 out.push_str("[redacted]")
                 i = j
                 continue

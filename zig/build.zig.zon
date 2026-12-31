@@ -1,7 +1,7 @@
 .{
     .name = .ace_id,
     .version = "0.2.8",
-    .fingerprint = 0xa1a2b3c4d5e6f701,
+    .fingerprint = 0x39006bd20b0102e5,
     .minimum_zig_version = "0.15.1",
     .paths = .{
         "build.zig",

@@ -38,7 +38,7 @@ priv fn all_default_algs() -> Vec<str> {
 }
 
 test "pkce challenge matches the RFC 7636 vector" {
-    assert pkce_challenge("dBjftJeZ4CVP-mB92K27uhBJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    assert pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 }
 
 test "signing algorithm resolution intersects advertised with allowed" {

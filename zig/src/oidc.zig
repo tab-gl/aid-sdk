@@ -479,6 +479,14 @@ pub fn validateIdTokenClaims(
         return detail.set(.authentication, "ID token issuer does not match configured issuer");
     }
 
+    const sub = jsonx.objectGet(claims, "sub") orelse
+        return detail.set(.authentication, "ID token is missing the sub claim");
+    const sub_str = jsonx.asString(sub) orelse
+        return detail.set(.authentication, "ID token is missing the sub claim");
+    if (sub_str.len == 0) {
+        return detail.set(.authentication, "ID token is missing the sub claim");
+    }
+
     const aud = jsonx.objectGet(claims, "aud") orelse
         return detail.set(.authentication, "ID token is missing the aud claim");
     var aud_match = false;
@@ -506,6 +514,14 @@ pub fn validateIdTokenClaims(
             return detail.set(.authentication, "ID token azp claim is required when aud has multiple values");
         const azp_str = jsonx.asString(azp) orelse
             return detail.set(.authentication, "ID token azp claim does not match subject");
+        if (!std.mem.eql(u8, azp_str, opts.audience)) {
+            return detail.set(.authentication, "ID token azp claim does not match client ID");
+        }
+    }
+    // Whenever azp is present it must name this client (mirrors Go jwt.go).
+    if (jsonx.objectGet(claims, "azp")) |azp_any| {
+        const azp_str = jsonx.asString(azp_any) orelse
+            return detail.set(.authentication, "ID token azp claim does not match client ID");
         if (!std.mem.eql(u8, azp_str, opts.audience)) {
             return detail.set(.authentication, "ID token azp claim does not match client ID");
         }

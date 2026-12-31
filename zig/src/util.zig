@@ -95,10 +95,10 @@ pub fn b64urlDecode(allocator: std.mem.Allocator, text: []const u8) ?[]const u8 
     var i: usize = 0;
     var o: usize = 0;
     while (i + 4 <= body.len) : (i += 4) {
-        const a = b64urlValue(body[i]) orelse return null;
-        const b = b64urlValue(body[i + 1]) orelse return null;
-        const c = b64urlValue(body[i + 2]) orelse return null;
-        const d = b64urlValue(body[i + 3]) orelse return null;
+        const a = b64urlValue(body[i]) orelse { allocator.free(out); return null; };
+        const b = b64urlValue(body[i + 1]) orelse { allocator.free(out); return null; };
+        const c = b64urlValue(body[i + 2]) orelse { allocator.free(out); return null; };
+        const d = b64urlValue(body[i + 3]) orelse { allocator.free(out); return null; };
         const n: u32 = (a << 18) | (b << 12) | (c << 6) | d;
         out[o] = @intCast((n >> 16) & 0xff);
         out[o + 1] = @intCast((n >> 8) & 0xff);
@@ -107,14 +107,14 @@ pub fn b64urlDecode(allocator: std.mem.Allocator, text: []const u8) ?[]const u8 
     }
     const rem = body.len - i;
     if (rem == 2) {
-        const a = b64urlValue(body[i]) orelse return null;
-        const b = b64urlValue(body[i + 1]) orelse return null;
+        const a = b64urlValue(body[i]) orelse { allocator.free(out); return null; };
+        const b = b64urlValue(body[i + 1]) orelse { allocator.free(out); return null; };
         const n: u32 = (a << 12) | (b << 6);
         out[o] = @intCast((n >> 10) & 0xff);
     } else if (rem == 3) {
-        const a = b64urlValue(body[i]) orelse return null;
-        const b = b64urlValue(body[i + 1]) orelse return null;
-        const c = b64urlValue(body[i + 2]) orelse return null;
+        const a = b64urlValue(body[i]) orelse { allocator.free(out); return null; };
+        const b = b64urlValue(body[i + 1]) orelse { allocator.free(out); return null; };
+        const c = b64urlValue(body[i + 2]) orelse { allocator.free(out); return null; };
         const n: u32 = (a << 18) | (b << 12) | (c << 6);
         out[o] = @intCast((n >> 16) & 0xff);
         out[o + 1] = @intCast((n >> 8) & 0xff);
@@ -297,7 +297,7 @@ pub fn queryUnescape(allocator: std.mem.Allocator, s: []const u8) ?[]const u8 {
             i += 1;
         }
     }
-    return out[0..o];
+    return allocator.realloc(out, o) catch out[0..o];
 }
 
 /// Percent-decoding without '+' handling (path segments). Null on error.
@@ -329,7 +329,7 @@ pub fn percentDecode(allocator: std.mem.Allocator, s: []const u8) ?[]const u8 {
             i += 1;
         }
     }
-    return out[0..o];
+    return allocator.realloc(out, o) catch out[0..o];
 }
 
 const month_names = [_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };

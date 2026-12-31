@@ -323,9 +323,9 @@ test "retry-after parsing" {
     try std.testing.expect(parseRetryAfterMs("garbage", now) == null);
     try std.testing.expect(parseRetryAfterMs("", now) == null);
     // HTTP-date 80 seconds after the reference instant.
-    // 1792567600 == 2026-10-21T08:26:40Z; +80s == 08:28:00Z.
-    try std.testing.expectEqual(@as(?i64, 80000), parseRetryAfterMs("Wed, 21 Oct 2026 08:28:00 GMT", now));
-    try std.testing.expectEqual(@as(?i64, 0), parseRetryAfterMs("Wed, 21 Oct 2026 08:00:00 GMT", now));
+    // 1792567600 == 2026-10-21T07:26:40Z; +80s == 07:28:00Z.
+    try std.testing.expectEqual(@as(?i64, 80000), parseRetryAfterMs("Wed, 21 Oct 2026 07:28:00 GMT", now));
+    try std.testing.expectEqual(@as(?i64, 0), parseRetryAfterMs("Wed, 21 Oct 2026 07:00:00 GMT", now));
 }
 
 test "form encoding sorted" {

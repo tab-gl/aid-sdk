@@ -676,7 +676,7 @@ test "hash functions" {
     hash(.sha512, "abc", &out512);
     const hex512 = try util.hexEncode(std.testing.allocator, &out512);
     defer std.testing.allocator.free(hex512);
-    try std.testing.expectEqualStrings("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e29540103", hex512);
+    try std.testing.expectEqualStrings("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", hex512);
 }
 
 test "mgf1 and modexp sanity" {

@@ -580,9 +580,9 @@ final class AidClient {
       return redirect;
     }
     final refreshToken = session?.tokens.refreshToken;
-    if (revoke &&
-        discovery['revocation_endpoint'] case final String endpoint
-        when refreshToken != null) {
+    final revocationEndpoint = discovery['revocation_endpoint'];
+    if (revoke && revocationEndpoint is String && refreshToken != null) {
+      final endpoint = revocationEndpoint;
       _lastSignOutRevoked = await _revoke(endpoint, refreshToken);
     }
     final logoutUrl = switch (discovery['end_session_endpoint']) {
@@ -844,10 +844,10 @@ final class AidClient {
   Future<bool> _deviceWait(Duration delay, int epoch) async {
     final completer = _deviceCancelCompleter;
     if (completer == null) {
-      await Future.delayed(delay);
+      await Future<void>.delayed(delay);
       return epoch != _deviceEpoch;
     }
-    await Future.any([Future.delayed(delay), completer.future]);
+    await Future.any<void>([Future<void>.delayed(delay), completer.future]);
     return epoch != _deviceEpoch || completer.isCompleted;
   }
 

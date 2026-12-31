@@ -8,13 +8,12 @@
 library;
 
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:pointycastle/api.dart' show PrivateKeyParameter;
 import 'package:pointycastle/digests/sha256.dart';
 import 'package:pointycastle/ecc/api.dart'
-    show ECPrivateKey;
+    show ECPrivateKey, ECSignature;
 import 'package:pointycastle/ecc/curves/secp256r1.dart';
 import 'package:pointycastle/signers/ecdsa_signer.dart';
 
@@ -76,9 +75,10 @@ final class AidDpopKeyPair {
   Uint8List _sign(String signingInput) {
     final signature = _signer.generateSignature(
         Uint8List.fromList(ascii.encode(signingInput)));
+    final ecSignature = signature as ECSignature;
     return Uint8List.fromList([
-      ..._fixed(signature.r, 32),
-      ..._fixed(signature.s, 32),
+      ..._fixed(ecSignature.r, 32),
+      ..._fixed(ecSignature.s, 32),
     ]);
   }
 }
@@ -87,18 +87,22 @@ final class AidDpopKeyPair {
 AidDpopKeyPair createDpopKeyPair() {
   try {
     final domain = ECCurve_secp256r1();
-    final random = Random.secure();
     BigInt scalar;
     do {
       scalar = _unsigned(randomBytes(32));
-    } while (scalar <= BigInt.zero || scalar >= domain.order);
+    } while (scalar <= BigInt.zero || scalar >= domain.n);
     final point = domain.G * scalar;
+    final x = point.x?.toBigInteger();
+    final y = point.y?.toBigInteger();
+    if (x == null || y == null) {
+      throw StateError('EC point has no affine coordinates');
+    }
     final privateKey = ECPrivateKey(scalar, domain);
     return AidDpopKeyPair._(privateKey, {
       'kty': 'EC',
       'crv': 'P-256',
-      'x': base64UrlEncode(_fixed(point.x!.toBigInteger(), 32)),
-      'y': base64UrlEncode(_fixed(point.y!.toBigInteger(), 32)),
+      'x': base64UrlEncode(_fixed(x, 32)),
+      'y': base64UrlEncode(_fixed(y, 32)),
     });
   } catch (error) {
     throw AidTokenError('Failed to create a DPoP key pair', cause: error);

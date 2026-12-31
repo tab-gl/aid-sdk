@@ -1,6 +1,8 @@
 /// Runs the shared cross-language vectors, one test per vector.
 library;
 
+import 'dart:convert';
+
 import 'package:ace_id/ace_id.dart';
 import 'package:test/test.dart';
 

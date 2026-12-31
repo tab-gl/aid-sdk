@@ -142,12 +142,14 @@ class AceIDTest {
         assertEquals(1_600L, authorization.expiresAt)
         assertEquals(5L, authorization.intervalSeconds)
 
-        val missingExpiry = org.json.JSONObject(payload.toString()).remove("expires_in")
+        val missingExpiry = org.json.JSONObject(payload.toString())
+        missingExpiry.remove("expires_in")
         assertTrue(
             runCatching { AidDeviceFlow.parseDeviceAuthorization(missingExpiry, 1_000L) }
                 .exceptionOrNull() is AidTokenEndpointException,
         )
-        val missingCode = org.json.JSONObject(payload.toString()).remove("user_code")
+        val missingCode = org.json.JSONObject(payload.toString())
+        missingCode.remove("user_code")
         assertTrue(
             runCatching { AidDeviceFlow.parseDeviceAuthorization(missingCode, 1_000L) }
                 .exceptionOrNull() is AidTokenEndpointException,

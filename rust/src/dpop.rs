@@ -8,7 +8,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use p256::ecdsa::signature::Signer;
-use p256::ecdsa::SigningKey;
+use p256::ecdsa::{Signature, SigningKey};
 use rand::rngs::OsRng;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -151,7 +151,7 @@ impl DpopKeyPair {
 
         // `Signer::sign` hashes the signing input with SHA-256 (the ES256
         // digest) and returns the fixed-size raw r||s signature.
-        let signature = self.signing_key.sign(signing_input.as_bytes());
+        let signature: Signature = self.signing_key.sign(signing_input.as_bytes());
         Ok(format!(
             "{signing_input}.{}",
             b64url(signature.to_bytes().as_slice())

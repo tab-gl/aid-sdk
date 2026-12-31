@@ -972,8 +972,8 @@ final class AidClient
         try {
             $key = $this->dpopKey ??= DpopKeyPair::create();
             return ['DPoP' => $key->createProof($method, $url, $accessToken, ($this->nowMs)())];
-        } catch (AidTokenError) {
-            throw;
+        } catch (AidTokenError $error) {
+            throw $error;
         } catch (\Throwable $error) {
             $this->dpopError = $error;
             throw new AidTokenError('Failed to create a DPoP proof', $error);

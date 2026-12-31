@@ -455,28 +455,28 @@ extension AceIDClient {
         }
 
         func attempt() {
-            guard devicePollActive, devicePollEpoch == epoch else {
+            guard self.devicePollActive, self.devicePollEpoch == epoch else {
                 completion(.failure(AceIDError.deviceAuthorizationCancelled))
                 return
             }
             if Date() >= authorization.expiresAt {
-                finishDevicePoll(epoch: epoch)
+                self.finishDevicePoll(epoch: epoch)
                 completion(.failure(AceIDError.tokenEndpoint("expired_token")))
                 return
             }
-            guard let endpoints = devicePollEndpoints else {
-                finishDevicePoll(epoch: epoch)
+            guard let endpoints = self.devicePollEndpoints else {
+                self.finishDevicePoll(epoch: epoch)
                 completion(.failure(AceIDError.invalidDiscoveryResponse))
                 return
             }
-            performDevicePollAttempt(tokenEndpoint: endpoints.tokenEndpoint, deviceCode: authorization.deviceCode) { outcome in
-                guard devicePollActive, devicePollEpoch == epoch else {
+            self.performDevicePollAttempt(tokenEndpoint: endpoints.tokenEndpoint, deviceCode: authorization.deviceCode) { outcome in
+                guard self.devicePollActive, self.devicePollEpoch == epoch else {
                     completion(.failure(AceIDError.deviceAuthorizationCancelled))
                     return
                 }
                 switch outcome {
                 case .failure(let error):
-                    finishDevicePoll(epoch: epoch)
+                    self.finishDevicePoll(epoch: epoch)
                     completion(.failure(error))
                 case .pending:
                     onPoll?(currentUpdate(.pending))
@@ -487,7 +487,7 @@ extension AceIDClient {
                     scheduleNext()
                 case .approved(let rawTokens):
                     guard let idToken = rawTokens.idToken else {
-                        finishDevicePoll(epoch: epoch)
+                        self.finishDevicePoll(epoch: epoch)
                         completion(.failure(AceIDError.invalidIDToken(
                             "The token response did not contain an ID token."
                         )))
@@ -495,22 +495,22 @@ extension AceIDClient {
                     }
                     AceIDIDTokenVerifier.validate(
                         token: idToken,
-                        issuer: configuration.issuer,
-                        clientID: configuration.clientID,
+                        issuer: self.configuration.issuer,
+                        clientID: self.configuration.clientID,
                         expectedNonce: nil
                     ) { validation in
                         DispatchQueue.main.async {
-                            guard devicePollActive, devicePollEpoch == epoch else {
+                            guard self.devicePollActive, self.devicePollEpoch == epoch else {
                                 completion(.failure(AceIDError.deviceAuthorizationCancelled))
                                 return
                             }
                             switch validation {
                             case .failure(let error):
-                                finishDevicePoll(epoch: epoch)
+                                self.finishDevicePoll(epoch: epoch)
                                 completion(.failure(error))
                             case .success(let claims):
                                 do {
-                                    let session = try adoptTokenResponse(
+                                    let session = try self.adoptTokenResponse(
                                         parameters: rawTokens.oidParameters,
                                         endpoints: endpoints,
                                         grantType: AceIDDeviceFlow.deviceGrantType,
@@ -519,11 +519,11 @@ extension AceIDClient {
                                         obtainedAt: Date(),
                                         claims: claims
                                     )
-                                    finishDevicePoll(epoch: epoch)
+                                    self.finishDevicePoll(epoch: epoch)
                                     onPoll?(currentUpdate(.approvedOnPhone))
                                     completion(.success(session))
                                 } catch {
-                                    finishDevicePoll(epoch: epoch)
+                                    self.finishDevicePoll(epoch: epoch)
                                     completion(.failure(error))
                                 }
                             }
@@ -537,10 +537,10 @@ extension AceIDClient {
             guard let self else { return }
             switch result {
             case .failure(let error):
-                finishDevicePoll(epoch: epoch)
+                self.finishDevicePoll(epoch: epoch)
                 completion(.failure(error))
             case .success(let endpoints):
-                devicePollEndpoints = endpoints
+                self.devicePollEndpoints = endpoints
                 attempt()
             }
         }
@@ -664,13 +664,13 @@ extension AceIDClient {
                             "token_type": tokenType as NSString,
                             "id_token": idToken as NSString,
                             "expires_in": NSNumber(value: effectiveExpiresIn),
-                            "scope": configuration.scopes.joined(separator: " ") as NSString,
+                            "scope": self.configuration.scopes.joined(separator: " ") as NSString,
                         ]
                         if let refreshToken {
                             parameters["refresh_token"] = refreshToken as NSString
                         }
                         do {
-                            let session = try adoptTokenResponse(
+                            let session = try self.adoptTokenResponse(
                                 parameters: parameters,
                                 endpoints: endpoints,
                                 grantType: OIDGrantTypeRefreshToken,

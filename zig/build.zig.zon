@@ -1,0 +1,12 @@
+.{
+    .name = .ace_id,
+    .version = "0.2.8",
+    .fingerprint = 0xa1a2b3c4d5e6f701,
+    .minimum_zig_version = "0.15.1",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "README.md",
+    },
+}

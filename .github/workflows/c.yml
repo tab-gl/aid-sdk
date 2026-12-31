@@ -1,0 +1,46 @@
+name: C SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'c/**'
+      - 'conformance/**'
+      - '.github/workflows/c.yml'
+  pull_request:
+    paths:
+      - 'c/**'
+      - 'conformance/**'
+      - '.github/workflows/c.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (C11, gcc + clang)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libcurl headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev
+      - name: Build library (with libcurl transport)
+        run: make -C c AID_WITH_CURL=1
+      - name: Crypto + SDK tests
+        run: make -C c test
+      - name: Shared conformance vectors
+        run: make -C c conformance
+      - name: ASan/UBSan conformance
+        if: matrix.cc == 'gcc'
+        run: |
+          make -C c clean
+          make -C c conformance CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"

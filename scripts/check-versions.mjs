@@ -54,6 +54,9 @@ export const CARRIERS = [
   ['.github/workflows/ios.yml', new RegExp(`"\\$RELEASE_TAG" = "${V}"`)],
   ['.github/workflows/release.yml', new RegExp(`default: "${V}"`)],
   ['.github/workflows/release.yml', new RegExp(`"\\$RELEASE_VERSION" = "${V}"`)],
+  ['c/include/ace_id.h', new RegExp(`AID_VERSION "${V}"`)],
+  ['zig/build.zig.zon', new RegExp(`\\.version = "${V}"`)],
+  ['zig/src/client.zig', new RegExp(`VERSION = "${V}"`)],
 ];
 
 /** Records of past releases: they keep the number of their release. */

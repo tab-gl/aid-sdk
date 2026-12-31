@@ -1,0 +1,37 @@
+name: Zig SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'zig/**'
+      - 'conformance/**'
+      - '.github/workflows/zig.yml'
+  pull_request:
+    paths:
+      - 'zig/**'
+      - 'conformance/**'
+      - '.github/workflows/zig.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Zig 0.15.1)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: zig
+    steps:
+      - uses: actions/checkout@v4
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.15.1
+      - name: Build
+        run: zig build
+      - name: Unit and flow tests
+        run: zig build test
+      - name: Shared conformance vectors
+        run: zig build conformance

@@ -27,16 +27,23 @@ LIB_SOURCES := \
 LIB_OBJECTS := $(LIB_SOURCES:.c=.o)
 
 BUILD_DIR := build
+CONFIG_STAMP := $(BUILD_DIR)/.config
 
 all: $(BUILD_DIR)/libaceid.a
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
+# Rebuild the library if AID_WITH_CURL changes; otherwise make would
+# silently reuse objects compiled with the other transport configuration.
+$(CONFIG_STAMP): FORCE | $(BUILD_DIR)
+	@printf '%s\n' '$(AID_WITH_CURL)' > $@.tmp
+	@if test -f $@ && cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+
 $(BUILD_DIR)/libaceid.a: $(LIB_OBJECTS) | $(BUILD_DIR)
 	$(AR) rcs $@ $(LIB_OBJECTS)
 
-%.o: %.c
+%.o: %.c $(CONFIG_STAMP)
 	$(CC) $(CPPFLAGS) $(STD) $(WARN) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/crypto_test: tests/crypto_test.c $(BUILD_DIR)/libaceid.a
@@ -60,4 +67,6 @@ clean:
 	rm -f $(LIB_OBJECTS)
 	rm -rf $(BUILD_DIR)
 
-.PHONY: all test test-crypto test-sdk conformance clean
+FORCE:
+
+.PHONY: all test test-crypto test-sdk conformance clean FORCE

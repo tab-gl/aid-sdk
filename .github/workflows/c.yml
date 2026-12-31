@@ -36,11 +36,11 @@ jobs:
       - name: Build library (with libcurl transport)
         run: make -C c AID_WITH_CURL=1
       - name: Crypto + SDK tests
-        run: make -C c test
+        run: make -C c AID_WITH_CURL=1 test
       - name: Shared conformance vectors
-        run: make -C c conformance
+        run: make -C c AID_WITH_CURL=1 conformance
       - name: ASan/UBSan conformance
         if: matrix.cc == 'gcc'
         run: |
           make -C c clean
-          make -C c conformance CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+          make -C c AID_WITH_CURL=1 conformance CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"

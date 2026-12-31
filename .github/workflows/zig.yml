@@ -55,11 +55,29 @@ jobs:
           code=$?
           tail -n 160 /tmp/zig-test-out.txt
           if [ $code -ne 0 ]; then
-            {
-              grep -E "^error: '|passed," /tmp/zig-test-out.txt | head -n 25
-              echo '--- output tail ---'
-              tail -n 140 /tmp/zig-test-out.txt
-            } > /tmp/zig-ctx.txt
+            python3 - <<'PY'
+          import re, pathlib
+          lines = pathlib.Path('/tmp/zig-test-out.txt').read_text(errors='replace').splitlines()
+          out = [l for l in lines if 'run test' in l and 'passed,' in l][:1]
+          idx = [i for i, l in enumerate(lines) if re.match(r"error: '[^']+' (failed|leaked)", l)]
+          for n, i in enumerate(idx):
+              out.append(lines[i][:150])
+              end = idx[n + 1] if n + 1 < len(idx) else len(lines)
+              block = lines[i + 1:end]
+              if 'failed:' in lines[i]:
+                  keep = [l for l in block if 'expected this' in l or 'instead found' in l or re.search(r'src/[\w.]+\.zig:\d+', l)]
+                  out.extend('  ' + l[:150] for l in keep[:6])
+              else:
+                  frames = []
+                  for l in block:
+                      m = re.search(r'(src/[\w.]+\.zig:\d+)', l)
+                      if m and m.group(1) not in frames:
+                          frames.append(m.group(1))
+                      if len(frames) >= 3:
+                          break
+                  out.append('  alloc: ' + ' <- '.join(frames))
+          pathlib.Path('/tmp/zig-ctx.txt').write_text('\n'.join(out)[:3200])
+          PY
             encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
             echo "::error title=Zig-test::$encoded"
           fi

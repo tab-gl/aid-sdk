@@ -926,11 +926,11 @@ pub fn openPayload(
         allocator.free(plaintext);
         return null;
     };
-    const exp_secs = jsonx.asNumber(exp) orelse {
+    const exp_ms = jsonx.asNumber(exp) orelse {
         allocator.free(plaintext);
         return null;
     };
-    if (@as(f64, @floatFromInt(now_ms)) >= exp_secs * 1000.0) {
+    if (@as(f64, @floatFromInt(now_ms)) >= exp_ms) {
         allocator.free(plaintext);
         return null;
     }

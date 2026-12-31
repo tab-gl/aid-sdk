@@ -712,6 +712,10 @@ extension AceIDClient {
             registrationEndpoint: nil,
             endSessionEndpoint: nil
         )
+        // AppAuth's additionalParameters is an NSDictionary of NSCopying
+        // values; NSString satisfies that where a plain String does not bridge.
+        let appAuthParameters: [String: NSString] =
+            additionalParameters.mapValues { NSString(string: $0) }
         let tokenRequest = OIDTokenRequest(
             configuration: serviceConfiguration,
             grantType: grantType,
@@ -722,9 +726,7 @@ extension AceIDClient {
             scope: configuration.scopes.joined(separator: " "),
             refreshToken: refreshToken,
             codeVerifier: nil,
-            additionalParameters: additionalParameters.isEmpty
-                ? nil
-                : additionalParameters.mapValues { $0 as NSString },
+            additionalParameters: appAuthParameters.isEmpty ? nil : appAuthParameters,
             additionalHeaders: nil
         )
         let tokenResponse = OIDTokenResponse(request: tokenRequest, parameters: parameters)

@@ -69,7 +69,7 @@ pub const KeyPair = struct {
 
         const jti = try util.randomString(allocator, env, 32);
         defer allocator.free(jti);
-        var method_upper = try util.lowerDup(allocator, method);
+        const method_upper = try allocator.dupe(u8, method);
         defer allocator.free(method_upper);
         for (method_upper) |*c| c.* = std.ascii.toUpper(c.*);
 

@@ -740,8 +740,9 @@ extension AceIDClient {
         obtainedAt: Date,
         claims: [String: String]
     ) throws -> AceIDSession {
+        let authorizationEndpoint: URL = endpoints.authorizationEndpoint ?? configuration.issuer
         let serviceConfiguration = OIDServiceConfiguration(
-            authorizationEndpoint: endpoints.authorizationEndpoint ?? configuration.issuer,
+            authorizationEndpoint: authorizationEndpoint,
             tokenEndpoint: endpoints.tokenEndpoint,
             issuer: configuration.issuer,
             registrationEndpoint: nil,

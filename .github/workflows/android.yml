@@ -66,7 +66,7 @@ jobs:
 
       - name: Build and test Android library
         working-directory: android
-        run: gradle --no-daemon test assemble
+        run: ../.github/scripts/annotate.sh "gradle test assemble" gradle --no-daemon test assemble
 
       - name: Verify Maven publication (unsigned dry run)
         working-directory: android

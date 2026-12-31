@@ -972,8 +972,15 @@ final class AidClient {
     if (derived.status != AidSessionStatus.authenticated) {
       return;
     }
-    _state = derived;
-    _armProactiveRefresh();
+    // Arm from the loaded session only: _state and its emission sequence
+    // stay untouched, so a later explicit load still notifies subscribers.
+    _proactiveGeneration++;
+    _proactiveTimer?.cancel();
+    _proactiveTimer = null;
+    if (_destroyed || _stateListeners.isEmpty) {
+      return;
+    }
+    _scheduleProactiveTimer(session);
   }
 
   /// Arm the proactive refresh timer for the current session.
@@ -993,6 +1000,10 @@ final class AidClient {
     if (session == null || _state.status != AidSessionStatus.authenticated) {
       return;
     }
+    _scheduleProactiveTimer(session);
+  }
+
+  void _scheduleProactiveTimer(AidSession session) {
     final expiresAt = session.tokens.expiresAt;
     if (expiresAt == null || expiresAt <= 0) {
       return;

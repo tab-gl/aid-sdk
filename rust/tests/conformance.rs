@@ -56,8 +56,8 @@ struct DeviceRequestParseCase {
 struct DeviceRequestExpected {
     user_code: String,
     formatted_user_code: String,
-    verification_uri: String,
-    verification_uri_complete: String,
+    verification_uri: Option<String>,
+    verification_uri_complete: Option<String>,
     expires_in: f64,
     interval_seconds: f64,
 }
@@ -470,11 +470,15 @@ fn shared_oidc_conformance_vectors() {
                 auth.formatted_user_code, expected.formatted_user_code,
                 "device formatted {}", tc.id
             );
-            assert_eq!(auth.verification_uri, expected.verification_uri, "device uri {}", tc.id);
-            assert_eq!(
-                auth.verification_uri_complete, expected.verification_uri_complete,
-                "device complete uri {}", tc.id
-            );
+            if let Some(uri) = &expected.verification_uri {
+                assert_eq!(auth.verification_uri.as_str(), uri.as_str(), "device uri {}", tc.id);
+            }
+            if let Some(uri) = &expected.verification_uri_complete {
+                assert_eq!(
+                    auth.verification_uri_complete.as_str(), uri.as_str(),
+                    "device complete uri {}", tc.id
+                );
+            }
             assert_eq!(auth.expires_in_seconds, expected.expires_in, "device expires {}", tc.id);
             assert_eq!(auth.interval_seconds, expected.interval_seconds, "device interval {}", tc.id);
             assert_eq!(

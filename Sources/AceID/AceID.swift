@@ -32,7 +32,7 @@ public enum AceIDError: Error, LocalizedError {
         case .secureStorageFailure(let status): return "Secure storage operation failed (OSStatus \(status))."
         case .tokenEndpoint(let code): return "The identity provider returned token error \(code)."
         case .invalidDeviceAuthorization(let message): return message
-        case .deviceAuthorizationCancelled: return "Device sign-in polling was cancelled.
+        case .deviceAuthorizationCancelled: return "Device sign-in polling was cancelled."
         }
     }
 }

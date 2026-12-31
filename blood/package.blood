@@ -13,8 +13,8 @@ Package {
     version: "0.2.8"
     toolchain: "0.0.28"
     src: "src"
-    caps: [.Clock, .Fs, .Net, .Random]
-    test_caps: [.Clock, .Fs, .Net, .Random]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
         Dep { name: "jwt", source: .Blood }

@@ -228,8 +228,9 @@ fn checkConfig(allocator: std.mem.Allocator, cfg: *const Config, detail: *AidErr
     }
     var scratch = AidError.init(allocator);
     defer scratch.deinit();
-    _ = urlm.normalizeIssuer(allocator, cfg.issuer, &scratch) catch
+    const normalized_issuer = urlm.normalizeIssuer(allocator, cfg.issuer, &scratch) catch
         return detail.set(.configuration, "Issuer URL is invalid (configuration check: issuer-valid)");
+    allocator.free(normalized_issuer);
     if (util.trimSpace(cfg.client_id).len == 0) {
         return detail.set(.configuration, "Client ID is required (configuration check: client-id)");
     }

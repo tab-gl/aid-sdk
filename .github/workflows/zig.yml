@@ -55,14 +55,18 @@ jobs:
           code=$?
           tail -n 160 /tmp/zig-test-out.txt
           if [ $code -ne 0 ]; then
-            first=$(grep -nE '(^| )error:' /tmp/zig-test-out.txt | head -n 1 | cut -d: -f1)
-            if [ -n "$first" ]; then
-              lo=$((first > 2 ? first - 2 : 1))
-              hi=$((first + 40))
-              sed -n "${lo},${hi}p" /tmp/zig-test-out.txt
-            else
-              head -n 20 /tmp/zig-test-out.txt
-            fi > /tmp/zig-ctx.txt
+            {
+              grep -E "^error: '|passed," /tmp/zig-test-out.txt | head -n 25
+              echo '--- first failure context ---'
+              first=$(grep -nE '(^| )error:' /tmp/zig-test-out.txt | head -n 1 | cut -d: -f1)
+              if [ -n "$first" ]; then
+                lo=$((first > 2 ? first - 2 : 1))
+                hi=$((first + 40))
+                sed -n "${lo},${hi}p" /tmp/zig-test-out.txt
+              else
+                head -n 20 /tmp/zig-test-out.txt
+              fi
+            } > /tmp/zig-ctx.txt
             encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
             echo "::error title=Zig-test::$encoded"
           fi

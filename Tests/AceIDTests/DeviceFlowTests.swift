@@ -145,11 +145,14 @@ final class DeviceFlowTests: XCTestCase {
         // The signature verifies against the advertised public key.
         let x = try XCTUnwrap(AceIDDeviceFlow.decodeBase64URL(jwk["x"] as? String ?? ""))
         let y = try XCTUnwrap(AceIDDeviceFlow.decodeBase64URL(jwk["y"] as? String ?? ""))
-        let publicKey = try P256.Signing.PublicKey(x: x, y: y)
+        var rawPoint = Data([0x04])
+        rawPoint.append(x)
+        rawPoint.append(y)
+        let publicKey = try P256.Signing.PublicKey(rawRepresentation: rawPoint)
         let signatureData = try XCTUnwrap(AceIDDeviceFlow.decodeBase64URL(parts[2]))
         XCTAssertEqual(signatureData.count, 64)
         let signature = P256.Signing.ECDSASignature(rawRepresentation: signatureData)
-        XCTAssertTrue(publicKey.isValidSignature(signature, for: Data("\(parts[0]).\(parts[1])".utf8)))
+        XCTAssertTrue(try publicKey.isValidSignature(signature, for: Data("\(parts[0]).\(parts[1])".utf8)))
 
         // Thumbprint recomputation (RFC 7636 canonical member order).
         let canonical = "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"\(jwk["x"] as? String ?? "")\",\"y\":\"\(jwk["y"] as? String ?? "")\"}"

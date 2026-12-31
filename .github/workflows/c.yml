@@ -34,11 +34,35 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libcurl4-openssl-dev
       - name: Build library (with libcurl transport)
-        run: make -C c AID_WITH_CURL=1
+        run: |
+          set +e
+          make -C c AID_WITH_CURL=1 > /tmp/make-out.txt 2>&1
+          code=$?
+          tail -n 80 /tmp/make-out.txt
+          if [ $code -ne 0 ]; then
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E 'error|warning' | head -n 40 | while IFS= read -r line; do echo "::error title=C build::$line"; done
+          fi
+          exit $code
       - name: Crypto + SDK tests
-        run: make -C c AID_WITH_CURL=1 test
+        run: |
+          set +e
+          make -C c AID_WITH_CURL=1 test > /tmp/make-out.txt 2>&1
+          code=$?
+          tail -n 80 /tmp/make-out.txt
+          if [ $code -ne 0 ]; then
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E 'error|warning' | head -n 40 | while IFS= read -r line; do echo "::error title=C tests::$line"; done
+          fi
+          exit $code
       - name: Shared conformance vectors
-        run: make -C c AID_WITH_CURL=1 conformance
+        run: |
+          set +e
+          make -C c AID_WITH_CURL=1 conformance > /tmp/make-out.txt 2>&1
+          code=$?
+          tail -n 80 /tmp/make-out.txt
+          if [ $code -ne 0 ]; then
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E 'error|warning' | head -n 40 | while IFS= read -r line; do echo "::error title=C conformance::$line"; done
+          fi
+          exit $code
       - name: ASan/UBSan conformance
         if: matrix.cc == 'gcc'
         run: |

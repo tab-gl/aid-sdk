@@ -745,7 +745,7 @@ extension AceIDClient {
             redirectURL: configuration.redirectURI,
             clientID: configuration.clientID,
             clientSecret: nil,
-            scope: configuration.scopes.joined(separator: " "),
+            scopes: configuration.scopes,
             refreshToken: refreshToken,
             codeVerifier: nil,
             additionalParameters: additionalParameters.isEmpty ? nil : additionalParameters,

@@ -28,4 +28,12 @@ jobs:
           working-directory: blood
       - name: Tests (unit, flows, conformance)
         working-directory: blood
-        run: blood test
+        run: |
+          set +e
+          blood test > /tmp/blood-out.txt 2>&1
+          code=$?
+          tail -n 120 /tmp/blood-out.txt
+          if [ $code -ne 0 ]; then
+            sed 's/%/%25/g; s/\r$//' /tmp/blood-out.txt | head -n 60 | while IFS= read -r line; do echo "::error title=Blood::$line"; done
+          fi
+          exit $code

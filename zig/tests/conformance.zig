@@ -61,7 +61,7 @@ pub fn main() !void {
     runRedaction(allocator, root);
     runRefreshPolicy(root);
     runRetryAfter(root);
-    runDnsRebinding(root);
+    runDnsRebinding(allocator, root);
     runDeviceFlow(allocator, root);
 
     std.debug.print("conformance: {d} passed, {d} failed\n", .{ passed, failed });
@@ -109,7 +109,9 @@ fn runIssuer(allocator: std.mem.Allocator, root: jsonx.Value) void {
             }
         } else {
             check(result == error.DiscoveryError, "issuer_normalization", id);
-            if (result) |normalized| allocator.free(normalized);
+            if (result) |normalized| {
+                allocator.free(normalized);
+            } else |_| {}
         }
         detail.reset();
     }
@@ -195,7 +197,14 @@ fn runCallback(allocator: std.mem.Allocator, root: jsonx.Value) void {
         const valid = jsonx.getBool(case, "valid") orelse false;
         const result = urlm.assertCallbackUrl(allocator, getStr(case, "callbackUrl"), getStr(case, "redirectUri"), additional, &detail);
         const rejected = result == error.CallbackError or result == error.ConfigurationError;
-        check(if (valid) result == null else rejected, "callback_url_validation", id);
+        const succeeded = blk: {
+            if (result) {
+                break :blk true;
+            } else |_| {
+                break :blk false;
+            }
+        };
+        check(if (valid) succeeded else rejected, "callback_url_validation", id);
         detail.reset();
     }
 }
@@ -253,7 +262,14 @@ fn runIdTokenClaims(allocator: std.mem.Allocator, root: jsonx.Value) void {
         };
         const result = oidc.validateIdTokenClaims(allocator, &detail, claims, opts, now_ms);
         const valid_expected = jsonx.getBool(case, "valid") orelse false;
-        check((result == null) == valid_expected, "id_token_claims", id);
+        const succeeded = blk: {
+            if (result) {
+                break :blk true;
+            } else |_| {
+                break :blk false;
+            }
+        };
+        check(succeeded == valid_expected, "id_token_claims", id);
         detail.reset();
     }
 }
@@ -288,7 +304,10 @@ fn runRedaction(allocator: std.mem.Allocator, root: jsonx.Value) void {
     const forbidden = getArr(suite, "forbiddenSubstrings");
     const sample_jwt = getStr(suite, "sampleJwt");
 
-    const bearer_msg = try std.fmt.allocPrint(allocator, "Authorization: Bearer {s}", .{sample_jwt});
+    const bearer_msg = std.fmt.allocPrint(allocator, "Authorization: Bearer {s}", .{sample_jwt}) catch {
+        check(false, "redaction", "sanitize");
+        return;
+    };
     defer allocator.free(bearer_msg);
     const sanitized = errors.sanitizeMessage(allocator, bearer_msg) catch {
         check(false, "redaction", "sanitize");
@@ -479,7 +498,14 @@ fn runDeviceFlow(allocator: std.mem.Allocator, root: jsonx.Value) void {
             .clock_skew_seconds = 60,
         }, now_ms);
         const expected_valid = jsonx.getBool(case, "expectedValid") orelse false;
-        check((result == null) == expected_valid, "device_flow.id_token_audience", id);
+        const succeeded = blk: {
+            if (result) {
+                break :blk true;
+            } else |_| {
+                break :blk false;
+            }
+        };
+        check(succeeded == expected_valid, "device_flow.id_token_audience", id);
         detail.reset();
     }
 

@@ -19,7 +19,7 @@ pub fn jget(v: std.json.Value, key: str) -> Option<std.json.Value> {
     match v {
         .Object { keys, values } => loop (i: u64 = std.num.min<u64>(keys.len(), values.len())) {
             if i == 0u64 { break .None }
-            else if keys.get(i - 1u64) == key { break .Some(values.get(i - 1u64)) }
+            else if keys.get(i - 1u64) == key { break .Some(values.get(i - 1u64).clone()) }
             else { continue(i - 1u64) }
         },
         .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => .None,

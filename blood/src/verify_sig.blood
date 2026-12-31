@@ -99,8 +99,8 @@ priv fn ec_double(curve: EcCurve, pt: EcPoint) -> EcPoint fails { AidError } {
 
 /// Affine point addition (distinct-point and doubling cases).
 pub fn ec_add(curve: EcCurve, p1: EcPoint, p2: EcPoint) -> EcPoint fails { AidError } {
-    if p1.infinity { return p2 }
-    if p2.infinity { return p1 }
+    if p1.infinity { return p2.clone() }
+    if p2.infinity { return p1.clone() }
     if p1.x == p2.x {
         let sum_zero: bool = big_mod(p1.y.clone().add(p2.y.clone()), curve.p.clone())?.is_zero()
         if sum_zero { return ec_infinity() }

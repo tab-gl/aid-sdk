@@ -94,7 +94,7 @@ pub fn parse(raw: []const u8) ?Url {
     var result: Url = .{};
 
     // Scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"
-    if (rest.len > 0 and std.ascii.isAlpha(rest[0])) {
+    if (rest.len > 0 and std.ascii.isAlphabetic(rest[0])) {
         var i: usize = 1;
         while (i < rest.len and (std.ascii.isAlphanumeric(rest[i]) or rest[i] == '+' or rest[i] == '-' or rest[i] == '.')) i += 1;
         if (i < rest.len and rest[i] == ':') {
@@ -442,7 +442,7 @@ fn canonicalOctet(s: []const u8) bool {
 /// Detects non-canonical/obfuscated host syntax in a raw URL (octal/hex
 /// IPv4, shorthand forms, percent-encoded or confusable hosts).
 pub fn hasObfuscatedHostSyntax(raw_url: []const u8) bool {
-    if (raw_url.len == 0 or !std.ascii.isAlpha(raw_url[0])) return false;
+    if (raw_url.len == 0 or !std.ascii.isAlphabetic(raw_url[0])) return false;
     var i: usize = 1;
     while (i < raw_url.len and (std.ascii.isAlphanumeric(raw_url[i]) or raw_url[i] == '+' or raw_url[i] == '-' or raw_url[i] == '.')) i += 1;
     if (i + 2 >= raw_url.len or raw_url[i] != ':' or raw_url[i + 1] != '/' or raw_url[i + 2] != '/') return false;

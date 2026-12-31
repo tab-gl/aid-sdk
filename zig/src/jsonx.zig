@@ -15,7 +15,7 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8) !Value {
 pub fn stringify(allocator: std.mem.Allocator, value: Value) ![]const u8 {
     var aw: std.Io.Writer.Allocating = .init(allocator);
     defer aw.deinit();
-    try std.json.Stringify.value(value, .{}, &aw.writer);
+    std.json.Stringify.value(value, .{}, &aw.writer) catch return error.OutOfMemory;
     return aw.toOwnedSlice();
 }
 

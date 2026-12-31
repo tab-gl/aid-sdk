@@ -865,7 +865,7 @@ pub fn sealPayload(
     const ciphertext = try allocator.alloc(u8, env_buf.items.len);
     defer allocator.free(ciphertext);
     var tag: [16]u8 = undefined;
-    std.crypto.aes_gcm.Aes256Gcm.encrypt(ciphertext, &tag, env_buf.items, "", nonce, key[0..32].*);
+    std.crypto.aead.aes_gcm.Aes256Gcm.encrypt(ciphertext, &tag, env_buf.items, "", nonce, key[0..32].*);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     const nonce_enc = try util.b64urlEncode(allocator, &nonce);
@@ -913,7 +913,7 @@ pub fn openPayload(
     @memcpy(&tag_arr, tag);
     const plaintext = try allocator.alloc(u8, ciphertext.len);
     errdefer allocator.free(plaintext);
-    std.crypto.aes_gcm.Aes256Gcm.decrypt(plaintext, tag_arr, ciphertext, "", nonce_arr, key[0..32].*) catch {
+    std.crypto.aead.aes_gcm.Aes256Gcm.decrypt(plaintext, tag_arr, ciphertext, "", nonce_arr, key[0..32].*) catch {
         allocator.free(plaintext);
         return null;
     };

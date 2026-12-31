@@ -150,7 +150,7 @@ pub const StdTransport = struct {
         allocator.free(headers);
     }
 
-    fn networkError(detail: *AidError, e: anytype) Failure {
+    fn networkError(detail: *AidError, e: anyerror) Failure {
         const msg = switch (e) {
             error.ConnectionRefused => "Connection refused",
             error.HostNotFound => "Host not found",

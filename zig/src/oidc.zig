@@ -99,7 +99,7 @@ pub fn resolveSigningAlgorithms(
         try list.append(allocator, alg);
     }
     if (list.items.len == 0) {
-        list.deinit(allocator);
+        // errdefer above releases the list on this error return.
         return detail.set(.token, "Identity provider does not advertise any accepted asymmetric ID token signing algorithm");
     }
     // Borrowed slices: re-dupe so the result is independently owned.

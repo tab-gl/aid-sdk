@@ -226,18 +226,18 @@ pub fn parseIpv6(text: []const u8) ?[16]u8 {
     }
 
     while (rest.len > 0) {
-        // Embedded IPv4 (last 32 bits)?
-        if (std.mem.indexOfScalar(u8, rest, '.') != null) {
+        const end = std.mem.indexOfScalar(u8, rest, ':') orelse rest.len;
+        const piece = rest[0..end];
+        // Embedded IPv4 (last 32 bits)? Only when this piece carries the dots.
+        if (std.mem.indexOfScalar(u8, piece, '.') != null) {
             if (group_count + 2 > 8) return null;
-            const v4 = parseIpv4(rest) orelse return null;
+            const v4 = parseIpv4(piece) orelse return null;
             groups[group_count] = (@as(u16, v4[0]) << 8) | v4[1];
             groups[group_count + 1] = (@as(u16, v4[2]) << 8) | v4[3];
             group_count += 2;
             rest = "";
             break;
         }
-        const end = std.mem.indexOfScalar(u8, rest, ':') orelse rest.len;
-        const piece = rest[0..end];
         if (piece.len == 0 or piece.len > 4) return null;
         if (group_count >= 8) return null;
         const value = std.fmt.parseInt(u16, piece, 16) catch return null;

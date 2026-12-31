@@ -97,9 +97,9 @@ jobs:
           tail -n 80 /tmp/zig-conf-out.txt
           if [ $code -ne 0 ]; then
             {
-              grep -E "^FAIL |^conformance: |error:" /tmp/zig-conf-out.txt | head -n 30
+              grep -E "^FAIL |^conformance: |error:|panic|signal|Segmentation" /tmp/zig-conf-out.txt | head -n 30
               echo '--- tail ---'
-              tail -n 25 /tmp/zig-conf-out.txt
+              tail -n 80 /tmp/zig-conf-out.txt
             } > /tmp/zig-ctx.txt
             encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
             echo "::error title=Zig-conformance::$encoded"

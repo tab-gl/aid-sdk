@@ -49,6 +49,32 @@ Call `recoverSession()` at startup to restore a stored session, and use `getVali
 
 `redirectUri` is HTTPS, HTTP on a loopback host, or a reverse-domain scheme of a native app in the form `com.example.app:/callback` (RFC 8252). Other custom schemes, such as `myapp:/callback` or `com.example.app://callback`, are rejected.
 
+## Device sign-in (TVs, CLI, second screens)
+
+Sign-in for a device with no browser (RFC 8628): show a short code, let the person approve it on their phone, and poll until the session lands.
+
+```dart
+final auth = await client.requestDeviceAuthorization();
+// Show auth.formattedUserCode at auth.verificationUri (or open
+// auth.verificationUriComplete, which already carries the code).
+final session = await client.pollDeviceToken(
+  auth,
+  onPoll: (update) => print('${update.status.value}'), // pending / slowDown / approvedOnPhone
+);
+// client.cancelDeviceAuthorization(); // stop waiting
+```
+
+`authorization_pending` keeps polling and `slow_down` adds five seconds; `access_denied` and `expired_token` arrive as typed `AidTokenError`s. A completed poll verifies the ID token and stores the session like any other sign-in, so it survives a restart.
+
+Related 0.2.9 additions, all opt-in or backwards-compatible:
+
+- `AidConfig(dpop: true)` sends RFC 9449 DPoP proofs (in-memory EC P-256 keys, never persisted) on token, device-poll, refresh and authorized requests; bound tokens are presented with the `DPoP` scheme. The server client accepts the same flag plus `userInfo(token, tokenType: 'DPoP')`.
+- When discovery advertises a pushed authorization request endpoint (RFC 9126 PAR), `createAuthorizationRequest` posts the parameters there and the browser URL carries only `request_uri`.
+- `client.importSession(tokens)` adopts tokens obtained elsewhere after verifying the ID token for this client.
+- `introspectSession()` also reports `secondsRemaining`, `canRefresh` and `expiringSoon`.
+- While a state listener is attached, an expiring session refreshes itself `refreshAheadSeconds` (default 120) before expiry.
+- `signOut(revoke: false)` skips revocation; after any sign-out, `client.lastSignOutRevoked` says whether the provider accepted the revocation.
+
 ## Confidential server client
 
 ```dart

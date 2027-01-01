@@ -1,3 +1,4 @@
+import { isDpopBoundToken } from '../core/dpop.js';
 import { AIDError } from '../core/errors.js';
 import type { AID } from './client.js';
 
@@ -73,7 +74,12 @@ function canReplayBody(input: RequestInfo | URL, init?: RequestInit): boolean {
   return true;
 }
 
-function buildHeaders(input: RequestInfo | URL, init: RequestInit | undefined, token: string): Headers {
+function buildHeaders(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  token: string,
+  scheme = 'Bearer',
+): Headers {
   const headers = new Headers(
     init?.headers !== undefined
       ? init.headers
@@ -81,8 +87,27 @@ function buildHeaders(input: RequestInfo | URL, init: RequestInit | undefined, t
         ? input.headers
         : undefined,
   );
-  headers.set('Authorization', `Bearer ${token}`);
+  headers.set('Authorization', `${scheme} ${token}`);
   return headers;
+}
+
+/**
+ * Authorization scheme for the client's current token: `DPoP` when the
+ * provider bound the token to a DPoP key, otherwise `Bearer`. Read through
+ * `getSession()` when the client exposes it so plain token-provider stubs
+ * keep the historical Bearer behaviour.
+ */
+function authorizationScheme(
+  client: Pick<AID, 'getValidAccessToken' | 'refresh'>,
+): string {
+  const maybeSession = (client as Partial<Pick<AID, 'getSession'>>).getSession;
+  if (typeof maybeSession !== 'function') return 'Bearer';
+  try {
+    const tokenType = maybeSession.call(client)?.tokens.tokenType;
+    return isDpopBoundToken(tokenType) ? 'DPoP' : 'Bearer';
+  } catch {
+    return 'Bearer';
+  }
 }
 
 /**
@@ -111,9 +136,10 @@ export function createAuthorizedFetch(
       return fetchImpl(input, init);
     }
 
+    const scheme = authorizationScheme(client);
     const firstResponse = await fetchImpl(input, {
       ...init,
-      headers: buildHeaders(input, init, token),
+      headers: buildHeaders(input, init, token, scheme),
     });
 
     if (

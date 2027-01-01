@@ -1,0 +1,73 @@
+name: C SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'c/**'
+      - 'conformance/**'
+      - '.github/workflows/c.yml'
+  pull_request:
+    paths:
+      - 'c/**'
+      - 'conformance/**'
+      - '.github/workflows/c.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (C11, gcc + clang)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libcurl headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev
+      - name: Build library (with libcurl transport)
+        run: |
+          set +e
+          make -C c AID_WITH_CURL=1 > /tmp/make-out.txt 2>&1
+          code=$?
+          tail -n 80 /tmp/make-out.txt
+          if [ $code -ne 0 ]; then
+            tail -n 12 /tmp/make-out.txt | sed 's/%/%25/g; s/\r$//' | while IFS= read -r line; do echo "::error title=tail::$line"; done
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E ': (error|warning):|undefined reference|ld returned|Error [0-9]|FAIL|failed' | head -n 40 | while IFS= read -r line; do echo "::error title=C build::$line"; done
+          fi
+          exit $code
+      - name: Crypto + SDK tests
+        run: |
+          set +e
+          make -C c AID_WITH_CURL=1 test > /tmp/make-out.txt 2>&1
+          code=$?
+          tail -n 80 /tmp/make-out.txt
+          if [ $code -ne 0 ]; then
+            tail -n 12 /tmp/make-out.txt | sed 's/%/%25/g; s/\r$//' | while IFS= read -r line; do echo "::error title=tail::$line"; done
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E ': (error|warning):|undefined reference|ld returned|Error [0-9]|FAIL|failed' | head -n 40 | while IFS= read -r line; do echo "::error title=C tests::$line"; done
+          fi
+          exit $code
+      - name: Shared conformance vectors
+        run: |
+          set +e
+          make -C c AID_WITH_CURL=1 conformance > /tmp/make-out.txt 2>&1
+          code=$?
+          tail -n 80 /tmp/make-out.txt
+          if [ $code -ne 0 ]; then
+            tail -n 12 /tmp/make-out.txt | sed 's/%/%25/g; s/\r$//' | while IFS= read -r line; do echo "::error title=tail::$line"; done
+            sed 's/%/%25/g; s/\r$//' /tmp/make-out.txt | grep -E ': (error|warning):|undefined reference|ld returned|Error [0-9]|FAIL|failed' | head -n 40 | while IFS= read -r line; do echo "::error title=C conformance::$line"; done
+          fi
+          exit $code
+      - name: ASan/UBSan conformance
+        if: matrix.cc == 'gcc'
+        run: |
+          make -C c clean
+          make -C c AID_WITH_CURL=1 conformance CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"

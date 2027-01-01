@@ -1,0 +1,166 @@
+/// Device authorization grant (RFC 8628): authorization-response parsing,
+/// user-code formatting, and token-poll response classification. The poll
+/// loop itself lives on `Client` (it needs HTTP, the clock, and storage).
+namespace ace_id
+
+pub const DEVICE_GRANT_TYPE: str = "urn:ietf:params:oauth:grant-type:device_code"
+
+/// A device authorization the person approves on another device.
+pub struct DeviceAuthorization {
+    pub device_code: str = "",
+    pub user_code: str = "",
+    pub formatted_user_code: str = "",
+    pub verification_uri: str = "",
+    pub verification_uri_complete: str = "",
+    pub expires_in: i64 = 0,
+    pub interval_seconds: i64 = 5,
+    pub expires_at_ms: i64 = 0,
+}
+
+/// Formats a user code for display: uppercase `[A-Z0-9]`, chunked in fours
+/// separated by `-` (the shared `user_code_formatting` vectors).
+pub fn format_user_code(raw: str) -> str {
+    let upper: str = upper_ascii(raw.clone())
+    let b: [u8] = upper
+    let clean: Vec<u8> = []
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        if (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) {
+            clean.push(c)
+        }
+    }
+    let out: str = ""
+    for i in 0..clean.len() {
+        if i > 0u64 && i % 4u64 == 0u64 { out = "${out}-" }
+        out.push_byte(clean[i])
+    }
+    out
+}
+
+/// Parses a device authorization response. `device_code`, `user_code`,
+/// `verification_uri`, and `verification_uri_complete` are required;
+/// `expires_in` must be positive; a missing/non-positive `interval`
+/// defaults to 5 seconds.
+pub fn parse_device_authorization(json_text: str, now_ms_value: i64) -> DeviceAuthorization fails { AidError } {
+    let parsed: Option<std.json.Value> = parse_value(json_text.clone())
+    if parsed is .None {
+        fail AidError.new(.Token, "device authorization response is not valid JSON")
+    }
+    let auth: DeviceAuthorization = DeviceAuthorization {}
+    if parsed is .Some(root) {
+        auth.device_code = jget_str(root.clone(), "device_code") ?? ""
+        auth.user_code = jget_str(root.clone(), "user_code") ?? ""
+        auth.verification_uri = jget_str(root.clone(), "verification_uri") ?? ""
+        auth.verification_uri_complete = jget_str(root.clone(), "verification_uri_complete") ?? ""
+        if auth.device_code.len() == 0u64 {
+            fail AidError.new(.Token, "device authorization response is missing device_code")
+        }
+        if auth.user_code.len() == 0u64 {
+            fail AidError.new(.Token, "device authorization response is missing user_code")
+        }
+        if auth.verification_uri.len() == 0u64 {
+            fail AidError.new(.Token, "device authorization response is missing verification_uri")
+        }
+        if auth.verification_uri_complete.len() == 0u64 {
+            fail AidError.new(.Token, "device authorization response is missing verification_uri_complete")
+        }
+        let expires_in: Option<i64> = jget_i64(root.clone(), "expires_in")
+        if expires_in is .None {
+            fail AidError.new(.Token, "device authorization response is missing expires_in")
+        }
+        if expires_in is .Some(ei) {
+            if ei <= 0i64 {
+                fail AidError.new(.Token, "device authorization response has invalid expires_in")
+            }
+            auth.expires_in = ei
+        }
+        let interval: Option<i64> = jget_i64(root, "interval")
+        if interval is .Some(iv) {
+            if iv > 0i64 { auth.interval_seconds = iv }
+        }
+    }
+    auth.formatted_user_code = format_user_code(auth.user_code.clone())
+    auth.expires_at_ms = now_ms_value + auth.expires_in * 1_000i64
+    auth
+}
+
+/// States of a device authorization poll.
+@derive(std.Eq, std.Show)
+pub enum PollStatus {
+    Pending,
+    SlowDown,
+    ApprovedOnPhone,
+    Denied,
+    Expired,
+    Cancelled,
+}
+
+pub fn poll_status_name(status: PollStatus) -> str {
+    match status {
+        .Pending => "Pending",
+        .SlowDown => "SlowDown",
+        .ApprovedOnPhone => "ApprovedOnPhone",
+        .Denied => "Denied",
+        .Expired => "Expired",
+        .Cancelled => "Cancelled",
+    }
+}
+
+/// The classified outcome of one token poll attempt.
+pub struct PollOutcome {
+    pub status: PollStatus = .Pending,
+    pub interval_seconds: i64 = 5,
+    pub tokens_json: str = "",
+    pub error_message: str = "",
+}
+
+/// Classifies a token-endpoint poll response:
+/// 2xx approves (tokens attached), `authorization_pending` keeps waiting,
+/// `slow_down` adds five seconds, `access_denied`/`expired_token` are
+/// terminal with the shared messages, anything else is a terminal token
+/// error describing the HTTP status and OAuth error.
+pub fn classify_poll_response(status: u16, body_json: str, current_interval_seconds: i64) -> PollOutcome {
+    let outcome: PollOutcome = PollOutcome {}
+    outcome.interval_seconds = current_interval_seconds
+    if status >= 200u16 && status < 300u16 {
+        outcome.status = .ApprovedOnPhone
+        outcome.tokens_json = body_json.clone()
+        return outcome
+    }
+    let parsed: Option<std.json.Value> = parse_value(body_json.clone())
+    let oauth_error: str = ""
+    let oauth_desc: str = ""
+    if parsed is .Some(root) {
+        oauth_error = jget_str(root.clone(), "error") ?? ""
+        oauth_desc = jget_str(root, "error_description") ?? ""
+    }
+    if oauth_error == "authorization_pending" {
+        outcome.status = .Pending
+        return outcome
+    }
+    if oauth_error == "slow_down" {
+        outcome.status = .SlowDown
+        outcome.interval_seconds = current_interval_seconds + 5i64
+        return outcome
+    }
+    if oauth_error == "access_denied" {
+        outcome.status = .Denied
+        outcome.error_message = "The person denied the device authorization"
+        return outcome
+    }
+    if oauth_error == "expired_token" {
+        outcome.status = .Expired
+        outcome.error_message = "Device code expired before approval"
+        return outcome
+    }
+    outcome.status = .Denied
+    let message: str = "Device token error (HTTP ${status})"
+    if oauth_error.len() > 0u64 {
+        message = "${message}: ${oauth_error}"
+    }
+    if oauth_desc.len() > 0u64 {
+        message = "${message} — ${oauth_desc}"
+    }
+    outcome.error_message = sanitize_message(message.clone())
+    outcome
+}

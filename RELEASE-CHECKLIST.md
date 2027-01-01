@@ -1,3 +1,50 @@
+# v0.2.8 release checklist
+
+**Release state:** Released as `0.2.8` from the merge of PR #26 (2026-12-31). All CI gates below passed on that pull request (37 checks green). The manual gates remain open. v0.2.8 adds the RFC 8628 device authorization grant to every SDK, pushed authorization requests (RFC 9126), opt-in DPoP (RFC 9449), `importSession()`, expiry observability with proactive refresh, and sign-out revocation control. It is additions only: no public API was removed or changed, and sessions stored by v0.2.7 stay valid. The record of v0.2.7 follows further down.
+
+## v0.2.8 CI gates
+
+- [x] **TypeScript CI** (`ci.yml`): typecheck, tests, build, bundle and package checks, `check:parity` (14 capabilities, 154 vectors), `check:versions`.
+- [x] **Python SDK CI** (`python.yml`): tests including the device-flow and conformance suites.
+- [x] **Go SDK CI** (`go.yml`): tests including device flow conformance.
+- [x] **Rust SDK CI** (`rust.yml`): tests including device flow conformance.
+- [x] **Dart SDK CI** (`dart.yml`): analyze and test on Dart 3.4.0 (the declared minimum), 3.5 and stable, with the oldest and the newest dependencies; device-flow tests.
+- [x] **Flutter SDK CI** (`flutter.yml`): analyze and test on Flutter 3.22.0 (the declared minimum) and stable; device-flow tests with the fake provider.
+- [x] **PHP SDK CI** (`php.yml`): validate, syntax check, PHPStan level 8 and PHPUnit on PHP 8.2 to 8.5; device-flow tests against a local provider.
+- [x] **6-Language Conformance & SSRF Matrix** (`conformance.yml`).
+- [x] **Android SDK CI** (`android.yml`), including the Java tests and the device/DPoP unit tests.
+- [x] **iOS SDK CI** (`ios.yml`): compile and test on the iOS Simulator, including the device-flow tests.
+- [x] **Browser e2e** (`browser-e2e.yml`) and a dry run of `release.yml`.
+
+## v0.2.8 manual gates
+
+- [ ] Device sign-in against a non-production issuer in at least the TypeScript, Android and iOS SDKs: request a code, approve on the phone, deny once, let one expire.
+- [ ] Sign in with `flutter/example` on a physical Android device and an iPhone: complete, cancel, and restart the application.
+- [ ] Sign in with `examples/android-java` and `examples/php-cli` against a non-production issuer.
+- [ ] Review of the new token-endpoint code paths by a second maintainer, in particular the Android and iOS DPoP/device implementations, which have no local toolchain in the release environment.
+- [x] Set the release date in `CHANGELOG.md`.
+
+## Consumers with exact pins
+
+- [ ] `tab-gl/AceID`: `gradle/libs.versions.toml` pins `cc.ace-base:ace-id-sdk-android` at `0.2.5`. Change it together with `ACE_ID_SDK_VERSION` in `tools/fetch-ace-id-sdk.sh` and the checksum file in `gradle/`, after the GitHub release exists.
+- [ ] AIDC backend: pins the Rust crate at `0.2.6`. A normal Cargo requirement (`"0.2.6"`) accepts `0.2.8`, so `cargo update -p ace-id` is enough; an exact one (`"=0.2.6"`) has to be edited.
+
+## Publishing the new packages
+
+No workflow publishes them. Each step needs a maintainer account:
+
+- [ ] GitHub release `0.2.8`: dispatch **Android** (`.github/workflows/android.yml`) with `0.2.8` after the merge to `main`; it builds `ace-id-sdk-android-0.2.8.aar` and publishes the release with `SHA256SUMS`.
+- [ ] npm: dispatch `release.yml` with `0.2.8` (provenance publication).
+- [ ] crates.io: dispatch `crates-io.yml` with `0.2.8`.
+- [ ] Go: tag `go/v0.2.8` (the module version comes from the tag).
+- [ ] Packagist: submit once; versions come from the release tags (see v0.2.7 below).
+- [ ] `ace_id`: `dart pub publish` in `dart/`. `ace_id_flutter`: `flutter pub publish` in `flutter/`, after `ace_id` — or the `dart.yml`/`flutter.yml` publish jobs if configured.
+- [ ] PyPI: dispatch `python.yml` publish (or `python -m build` + upload) with `0.2.8`.
+- [ ] Android Maven Central: dispatch **Android Maven Central** with `0.2.8` and press Publish in the Sonatype portal (user-managed).
+- [ ] iOS: tag `0.2.8`; Swift Package Index picks the tag up.
+
+---
+
 # v0.2.7 release checklist
 
 **Release state:** Released from the merge of PR #22. v0.2.7 adds the PHP, Dart and Flutter SDKs and the Java API of the Android SDK. The CI gates passed on that pull request. The manual gates that are still open, including the second review, were not done before the release; the maintainer decided so. The record of v0.2.6 follows further down.

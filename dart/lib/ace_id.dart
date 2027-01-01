@@ -2,7 +2,9 @@
 library;
 
 export 'src/client.dart';
+export 'src/device.dart';
 export 'src/discovery.dart';
+export 'src/dpop.dart';
 export 'src/errors.dart';
 export 'src/http.dart' hide secondsToDuration;
 export 'src/jwt.dart';

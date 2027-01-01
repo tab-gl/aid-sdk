@@ -52,6 +52,19 @@ import {
   type AIDSessionListener,
   type AIDSessionState,
 } from '../core/session-state.js';
+import {
+  deviceErrorFromPayload,
+  parseDeviceAuthorization,
+  type AidDeviceAuthorization,
+  type DeviceAuthorizationOptions,
+  type DevicePollUpdate,
+  type PollDeviceTokenOptions,
+} from '../core/device.js';
+import {
+  createDpopKeyPair,
+  createDpopProof,
+  type DpopKeyPair,
+} from '../core/dpop.js';
 import { SingleFlight } from '../core/single-flight.js';
 import {
   DEFAULT_UNKNOWN_EXPIRY_REFRESH_INTERVAL_MS,
@@ -129,6 +142,8 @@ interface ResolvedAIDConfig {
   allowedSigningAlgorithms: readonly string[];
   storageKeyPrefix: string;
   syncTabs: boolean;
+  refreshAheadSeconds: number;
+  dpop: boolean;
 }
 
 export interface AIDProfileOptions {
@@ -193,6 +208,10 @@ export class AID {
    * after its network round trip so a logout cannot be undone by a late write.
    */
   private sessionEpoch = 0;
+  private dpopKeyPair?: DpopKeyPair;
+  private dpopKeyPromise?: Promise<DpopKeyPair>;
+  private devicePollAbort?: AbortController;
+  private devicePollActive = false;
 
   constructor(config: AIDConfig) {
     if (!config || typeof config !== 'object') {
@@ -222,6 +241,8 @@ export class AID {
     const expiryWarningSeconds = config.expiryWarningSeconds ?? leewaySeconds;
     const clockSkewSeconds = config.clockSkewSeconds ?? DEFAULT_CLOCK_SKEW_SECONDS;
     const maxRetries = config.maxRetries ?? 2;
+    const refreshAheadSeconds = config.refreshAheadSeconds ?? 120;
+    const dpop = config.dpop === true;
 
     this.config = {
       issuer,
@@ -244,6 +265,8 @@ export class AID {
       allowedSigningAlgorithms: config.allowedSigningAlgorithms ?? DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
       storageKeyPrefix: config.storageKeyPrefix ?? DEFAULT_STORAGE_PREFIX,
       syncTabs: config.syncTabs !== false,
+      refreshAheadSeconds,
+      dpop,
     };
     this.rawConfig = config;
     this.logger = createLogger({
@@ -321,9 +344,33 @@ export class AID {
       code_challenge_method: 'S256',
     });
     for (const [key, value] of Object.entries(authorizationOptions)) params.set(key, value);
-    // Preserve issuer-specific query parameters, but replace collisions with the
-    // SDK-owned values and never append parameters after a URL fragment.
-    for (const [key, value] of params) authorizationUrl.searchParams.set(key, value);
+    // PAR (RFC 9126): when discovery advertises a pushed endpoint, push the
+    // request there and open `authorization_endpoint?request_uri=…` instead of
+    // putting every parameter in the URL. The pushed parameters are identical;
+    // only the transport changes.
+    const parEndpoint = discovery.pushed_authorization_request_endpoint;
+    if (typeof parEndpoint === 'string' && parEndpoint.length > 0) {
+      const { response, payload } = await postFormJson(
+        parEndpoint,
+        params,
+        'Pushed authorization request failed',
+        this.config.requestTimeoutMs,
+      );
+      if (!response.ok) {
+        const err = typeof payload['error'] === 'string' ? payload['error'] : undefined;
+        throw new AIDTokenError(`Pushed authorization request failed: HTTP ${response.status}`, undefined, err);
+      }
+      const requestUri = payload['request_uri'];
+      if (typeof requestUri !== 'string' || requestUri.length === 0) {
+        throw new AIDTokenError('Pushed authorization response is missing "request_uri"');
+      }
+      authorizationUrl.searchParams.set('client_id', this.config.clientId);
+      authorizationUrl.searchParams.set('request_uri', requestUri);
+    } else {
+      // Preserve issuer-specific query parameters, but replace collisions with the
+      // SDK-owned values and never append parameters after a URL fragment.
+      for (const [key, value] of params) authorizationUrl.searchParams.set(key, value);
+    }
 
     try {
       this.config.storage.set(this.transactionKey, JSON.stringify(transaction));
@@ -476,6 +523,9 @@ export class AID {
    * authorization transaction. Returns `false` when no popup flow is active.
    */
   cancelPopupSignIn(): boolean {
+    // Popup and sheet cancel paths cancel the device poll too, so a dismissed
+    // UI never leaves a poll running in the background.
+    this.cancelDeviceAuthorization();
     if (!this.cancelActivePopupSignIn) return false;
     return this.cancelActivePopupSignIn(new AIDAuthenticationError(
       'Popup sign-in was cancelled by the user',
@@ -594,6 +644,275 @@ export class AID {
     return this.processCallback(url ?? getCurrentUrl(), undefined, 'redirect');
   }
 
+  /**
+   * Request a device authorization (RFC 8628 §3.1).
+   *
+   * The person types `formattedUserCode` at `verificationUri` on any device.
+   * The returned `deviceCode` is a secret: send it only to
+   * {@link AID#pollDeviceToken} and never log it. There is no client secret in
+   * this grant — this is a public client.
+   */
+  async requestDeviceAuthorization(options: DeviceAuthorizationOptions = {}): Promise<AidDeviceAuthorization> {
+    const discovery = await this.getDiscovery(
+      options.signal ? { signal: options.signal } : {},
+    );
+    const endpoint =
+      typeof discovery.device_authorization_endpoint === 'string' && discovery.device_authorization_endpoint.length > 0
+        ? discovery.device_authorization_endpoint
+        : `${this.config.issuer}/device/auth`;
+    const body = new URLSearchParams({
+      client_id: this.config.clientId,
+      scope: options.scope ?? this.config.scope,
+    });
+    const headers = await this.dpopHeaders('POST', endpoint);
+    const { response, payload } = await postFormJson(
+      endpoint,
+      body,
+      'Device authorization request failed',
+      this.config.requestTimeoutMs,
+      options.signal,
+      headers,
+    );
+    if (!response.ok) {
+      const err = typeof payload['error'] === 'string' ? payload['error'] : undefined;
+      throw new AIDTokenError(`Device authorization request failed: HTTP ${response.status}`, undefined, err);
+    }
+    const auth = parseDeviceAuthorization(payload);
+    this.logger.info('device.requested', 'Device authorization requested', {
+      expiresIn: auth.expiresIn,
+      intervalSeconds: auth.intervalSeconds,
+    });
+    return auth;
+  }
+
+  /**
+   * Poll the token endpoint until the person approves (RFC 8628 §3.4).
+   *
+   * `authorization_pending` keeps polling at the current interval; `slow_down`
+   * adds five seconds and keeps polling; `access_denied` and `expired_token`
+   * stop with a typed error. On success the ID token is verified (issuer,
+   * audience, expiry — there is no nonce in this grant), the session is built
+   * exactly as the code flow does, stored, and emitted as authenticated. The
+   * session survives a restart through the existing restore path.
+   *
+   * Cancellation stops the in-flight poll and leaves no timer behind; a late
+   * response after cancel never creates a session.
+   */
+  async pollDeviceToken(
+    authorization: AidDeviceAuthorization,
+    options: PollDeviceTokenOptions = {},
+  ): Promise<AIDSession> {
+    if (!authorization || typeof authorization.deviceCode !== 'string' || !authorization.deviceCode) {
+      throw new AIDError('CONFIGURATION_ERROR', 'pollDeviceToken requires a device authorization');
+    }
+    if (this.devicePollActive) {
+      throw new AIDAuthenticationError('A device authorization poll is already in progress for this client');
+    }
+    const discovery = await this.getDiscovery(
+      options.signal ? { signal: options.signal } : {},
+    );
+    if (!discovery.jwks_uri) {
+      throw new AIDDiscoveryError('Discovery document is missing "jwks_uri" (required to verify the ID token)');
+    }
+    const epoch = this.sessionEpoch;
+    const abort = new AbortController();
+    this.devicePollAbort = abort;
+    this.devicePollActive = true;
+    const callerSignal = options.signal;
+    const combined = callerSignal ? combineSignals(abort.signal, callerSignal) : abort.signal;
+    let intervalSeconds = options.intervalSeconds ?? authorization.intervalSeconds;
+    const notify = (status: DevicePollUpdate['status']): void => {
+      try {
+        options.onPoll?.({ status, intervalSeconds, expiresAt: authorization.expiresAt });
+      } catch {
+        // A poll observer must never break the poll.
+      }
+    };
+    try {
+      notify('Pending');
+      for (;;) {
+        if (combined.aborted) {
+          throw new AIDNetworkError('Device authorization poll was cancelled', combined.reason);
+        }
+        if (Date.now() >= authorization.expiresAt) {
+          throw new AIDTokenError(
+            'Device authorization expired before approval; request a new code',
+            undefined,
+            'expired_token',
+          );
+        }
+        if (this.sessionEpoch !== epoch || this.destroyed) {
+          throw new AIDAuthenticationError('Session ended while the device authorization poll was in progress');
+        }
+        const body = new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+          device_code: authorization.deviceCode,
+          client_id: this.config.clientId,
+        });
+        const headers = await this.dpopHeaders('POST', discovery.token_endpoint);
+        const { response, payload } = await postFormJson(
+          discovery.token_endpoint,
+          body,
+          'Device token request failed',
+          this.config.requestTimeoutMs,
+          combined,
+          headers,
+        );
+        if (response.ok) {
+          if (combined.aborted || this.sessionEpoch !== epoch || this.destroyed) {
+            throw new AIDAuthenticationError('Device authorization poll was cancelled before the session could be saved');
+          }
+          const tokens = parseTokenResponse(response, payload);
+          if (!tokens.idToken) throw new AIDTokenError('Token response is missing "id_token"');
+          const claims = await verifyIdToken({
+            idToken: tokens.idToken,
+            jwksUri: discovery.jwks_uri,
+            issuer: discovery.issuer,
+            audience: this.config.clientId,
+            clockToleranceSeconds: this.config.clockSkewSeconds,
+            algorithms: resolveSigningAlgorithms(
+              discovery.id_token_signing_alg_values_supported,
+              this.config.allowedSigningAlgorithms,
+            ),
+          });
+          if (combined.aborted || this.sessionEpoch !== epoch || this.destroyed) {
+            throw new AIDAuthenticationError('Device authorization poll was cancelled before the session could be saved');
+          }
+          const verifiedClaims = claims as AIDIdTokenClaims;
+          const authTime =
+            typeof verifiedClaims.auth_time === 'number' && Number.isFinite(verifiedClaims.auth_time)
+              ? verifiedClaims.auth_time
+              : undefined;
+          const session: AIDSession = {
+            user: userFromClaims(verifiedClaims),
+            tokens,
+            ...(authTime !== undefined ? { authTime } : {}),
+          };
+          this.verifiedClaimsCache = { idToken: tokens.idToken, claims: cloneClaims(verifiedClaims) };
+          const persisted = this.saveSession(session, { force: true });
+          notify('ApprovedOnPhone');
+          this.events.emit('login', { session: cloneSession(persisted), method: 'device' });
+          this.logger.info('device.completed', 'Device authorization completed', {
+            subject: persisted.user.sub,
+          });
+          return persisted;
+        }
+        const deviceError = deviceErrorFromPayload(payload);
+        if (deviceError === 'authorization_pending') {
+          await sleepAbortable(intervalSeconds * 1000, combined);
+          continue;
+        }
+        if (deviceError === 'slow_down') {
+          intervalSeconds += 5;
+          notify('SlowDown');
+          await sleepAbortable(intervalSeconds * 1000, combined);
+          continue;
+        }
+        if (deviceError === 'access_denied') {
+          throw new AIDTokenError('Device authorization was denied by the user', undefined, 'access_denied');
+        }
+        if (deviceError === 'expired_token') {
+          throw new AIDTokenError(
+            'Device authorization expired before approval; request a new code',
+            undefined,
+            'expired_token',
+          );
+        }
+        const err = typeof payload['error'] === 'string' ? payload['error'] : undefined;
+        throw new AIDTokenError(`Device token request failed: HTTP ${response.status}`, undefined, err);
+      }
+    } finally {
+      this.devicePollActive = false;
+      if (this.devicePollAbort === abort) this.devicePollAbort = undefined;
+    }
+  }
+
+  /**
+   * Cancel an in-flight device authorization poll.
+   *
+   * Stops the in-flight request and leaves no timer behind. Returns `true`
+   * when a poll was cancelled, `false` when none was in flight. A late
+   * response after cancel never creates a session.
+   */
+  cancelDeviceAuthorization(): boolean {
+    if (!this.devicePollAbort) return false;
+    this.devicePollAbort.abort(new AIDNetworkError('Device authorization poll was cancelled'));
+    return true;
+  }
+
+  /**
+   * Adopt tokens obtained outside the SDK (device grant, native SSO, migration).
+   *
+   * The `id_token` is verified against the issuer JWKS and refused when its
+   * `aud` is not this client. The session is stored through the normal path so
+   * it survives a restart. When `user` is omitted, the user is derived from the
+   * verified claims.
+   */
+  async importSession(tokens: AIDTokens, user?: AIDUser): Promise<AIDSession> {
+    if (!tokens || typeof tokens.accessToken !== 'string' || !tokens.accessToken) {
+      throw new AIDError('CONFIGURATION_ERROR', 'importSession requires tokens with an accessToken');
+    }
+    if (!tokens.idToken) {
+      throw new AIDTokenError('importSession requires an id_token to verify');
+    }
+    const discovery = await this.getDiscovery();
+    if (!discovery.jwks_uri) {
+      throw new AIDDiscoveryError('Discovery document is missing "jwks_uri" (required to verify the ID token)');
+    }
+    const claims = await verifyIdToken({
+      idToken: tokens.idToken,
+      jwksUri: discovery.jwks_uri,
+      issuer: discovery.issuer,
+      audience: this.config.clientId,
+      clockToleranceSeconds: this.config.clockSkewSeconds,
+      algorithms: resolveSigningAlgorithms(
+        discovery.id_token_signing_alg_values_supported,
+        this.config.allowedSigningAlgorithms,
+      ),
+    });
+    const verifiedClaims = claims as AIDIdTokenClaims;
+    if (user && user.sub !== verifiedClaims.sub) {
+      throw new AIDTokenError('Imported user subject does not match the ID token subject');
+    }
+    const authTime =
+      typeof verifiedClaims.auth_time === 'number' && Number.isFinite(verifiedClaims.auth_time)
+        ? verifiedClaims.auth_time
+        : undefined;
+    const session: AIDSession = {
+      user: user ?? userFromClaims(verifiedClaims),
+      tokens,
+      ...(authTime !== undefined ? { authTime } : {}),
+    };
+    this.verifiedClaimsCache = { idToken: tokens.idToken, claims: cloneClaims(verifiedClaims) };
+    const persisted = this.saveSession(session, { force: true });
+    this.events.emit('login', { session: cloneSession(persisted), method: 'import' });
+    this.logger.info('session.imported', 'Session imported from external tokens', {
+      subject: persisted.user.sub,
+    });
+    return persisted;
+  }
+
+  private async getDpopKeyPair(): Promise<DpopKeyPair> {
+    if (this.dpopKeyPair) return this.dpopKeyPair;
+    if (!this.dpopKeyPromise) {
+      this.dpopKeyPromise = createDpopKeyPair().then((kp) => {
+        this.dpopKeyPair = kp;
+        return kp;
+      });
+    }
+    return this.dpopKeyPromise;
+  }
+
+  private async dpopProofFor(method: string, url: string): Promise<string> {
+    const keyPair = await this.getDpopKeyPair();
+    return createDpopProof(keyPair, { httpMethod: method, httpUrl: url });
+  }
+
+  private async dpopHeaders(method: string, url: string): Promise<Record<string, string>> {
+    if (!this.config.dpop) return {};
+    return { DPoP: await this.dpopProofFor(method, url) };
+  }
+
   private async processCallback(
     current: string,
     isCancelled?: () => boolean,
@@ -684,6 +1003,7 @@ export class AID {
         tokenEndpoint: discovery.token_endpoint, clientId: this.config.clientId,
         code: params.code, redirectUri: transaction.redirectUri,
         codeVerifier: transaction.codeVerifier, timeoutMs: this.config.requestTimeoutMs,
+        headers: await this.dpopHeaders('POST', discovery.token_endpoint),
       });
       if (!tokens.idToken) throw new AIDTokenError('Token response is missing "id_token"');
       if (!discovery.jwks_uri) {
@@ -828,6 +1148,8 @@ export class AID {
   onAuthStateChange(listener: AIDSessionListener): () => void {
     const unsubscribe = this.state.subscribe(listener);
     this.scheduleExpiryTimers();
+    // A foreground observer arms proactive refresh (expiresAt - refreshAheadSeconds).
+    this.scheduleAutoRefresh();
     try {
       listener(this.getAuthState());
     } catch {
@@ -836,6 +1158,7 @@ export class AID {
     return () => {
       unsubscribe();
       this.reconcileExpiryTimerNeed();
+      this.scheduleAutoRefresh();
     };
   }
 
@@ -1023,6 +1346,7 @@ export class AID {
     this.destroyed = true;
     this.sessionEpoch += 1;
     this.lifecycleAbort.abort(new AIDAuthenticationError('AID client has been destroyed'));
+    this.cancelDeviceAuthorization();
     this.cancelActivePopupSignIn?.(new AIDAuthenticationError(
       'Popup sign-in was cancelled because the AID client was destroyed',
       undefined,
@@ -1175,11 +1499,21 @@ export class AID {
     return raceWithAbort(flightPromise, options.signal, 'Profile request was aborted');
   }
 
-  async signOut(options: { redirectTo?: string } = {}): Promise<void> {
+  /**
+   * Sign out, revoking the refresh token first (best effort).
+   *
+   * `revoke` defaults to `true`: the refresh token (and the device grant, when
+   * one is in flight) is revoked at the revocation endpoint before storage is
+   * cleared. Returns whether revocation succeeded. Local sign-out always
+   * completes even when revocation fails.
+   */
+  async signOut(options: { redirectTo?: string; revoke?: boolean } = {}): Promise<boolean> {
     const session = this.getSession();
+    const revoke = options.revoke !== false;
     // clearSession() also advances the epoch, so a refresh already in flight
     // cannot re-persist the session after logout.
     this.clearSession();
+    this.cancelDeviceAuthorization();
     this.cancelActivePopupSignIn?.(new AIDAuthenticationError(
       'Popup sign-in was cancelled by sign-out',
       undefined,
@@ -1194,16 +1528,18 @@ export class AID {
       )
       : undefined;
     let endSession: string | undefined;
+    let revoked = false;
 
     try {
       const discovery = await this.getDiscovery();
-      if (discovery.revocation_endpoint && session?.tokens.refreshToken) {
+      if (revoke && discovery.revocation_endpoint && session?.tokens.refreshToken) {
         try {
           await revokeToken({
             revocationEndpoint: discovery.revocation_endpoint,
             clientId: this.config.clientId, token: session.tokens.refreshToken,
             tokenTypeHint: 'refresh_token', timeoutMs: this.config.requestTimeoutMs,
           });
+          revoked = true;
         } catch {
           // Local logout must not depend on remote revocation.
           this.logger.warn('logout.revoke_failed', 'Token revocation failed; local session already cleared');
@@ -1214,6 +1550,7 @@ export class AID {
 
     this.logger.info('logout.completed', 'Local session cleared', {
       providerLogout: Boolean(endSession),
+      revoked,
     });
 
     if (endSession) {
@@ -1223,13 +1560,14 @@ export class AID {
       if (session?.tokens.idToken) url.searchParams.set('id_token_hint', session.tokens.idToken);
       if (safeRedirect) url.searchParams.set('post_logout_redirect_uri', safeRedirect);
       redirectTo(url.toString());
-      return;
+      return revoked;
     }
     if (safeRedirect) redirectTo(safeRedirect);
+    return revoked;
   }
 
   /** Alias of {@link AID#signOut} matching the cross-platform API name. */
-  async logout(options: { redirectTo?: string } = {}): Promise<void> {
+  async logout(options: { redirectTo?: string; revoke?: boolean } = {}): Promise<boolean> {
     return this.signOut(options);
   }
 
@@ -1390,6 +1728,7 @@ export class AID {
           scope: session.tokens.scope,
           timeoutMs: this.config.requestTimeoutMs,
           ...(signal ? { signal } : {}),
+          headers: await this.dpopHeaders('POST', discovery.token_endpoint),
         });
       } catch (err) {
         // Cross-tab rotation race recovery: if another tab rotated the refresh
@@ -1600,14 +1939,23 @@ export class AID {
   }
 
   private scheduleAutoRefresh(): void {
-    if (!this.autoRefreshActive || this.destroyed) return;
+    if (this.destroyed) return;
+    // Proactive refresh: when a foreground observer is attached, refresh at
+    // `expiresAt - refreshAheadSeconds` through the same single-flight lock, so
+    // calls never block on a refresh. This extends the existing timer rather
+    // than adding a second one; `autoRefresh` alone keeps the leeway schedule.
+    const proactive = this.state.listenerCount > 0 && this.config.refreshAheadSeconds > 0;
+    if (!this.autoRefreshActive && !proactive) return;
     this.cancelAutoRefresh();
     const session = this.getSession();
     if (!session || !session.tokens.refreshToken) return;
     const expiresAt = session.tokens.expiresAt;
     if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= 0) return;
 
-    const rawDelay = expiresAt - this.config.leewaySeconds * 1000 - Date.now();
+    const aheadSeconds = proactive
+      ? Math.max(this.config.refreshAheadSeconds, this.config.leewaySeconds)
+      : this.config.leewaySeconds;
+    const rawDelay = expiresAt - aheadSeconds * 1000 - Date.now();
     const clamped = Math.max(rawDelay, MIN_AUTO_REFRESH_DELAY_MS);
     const delay = cappedTimerDelay(clamped);
     const needsReschedule = clamped > MAX_TIMER_DELAY_MS;
@@ -1625,7 +1973,8 @@ export class AID {
   }
 
   private async runScheduledRefresh(): Promise<void> {
-    if (!this.autoRefreshActive || this.destroyed) return;
+    const proactive = this.state.listenerCount > 0 && this.config.refreshAheadSeconds > 0;
+    if ((!this.autoRefreshActive && !proactive) || this.destroyed) return;
     const session = this.getSession();
     if (!session?.tokens.refreshToken) return;
     try {
@@ -2092,6 +2441,7 @@ export class AID {
 interface ExchangeOpts {
   tokenEndpoint: string; clientId: string; code: string;
   redirectUri: string; codeVerifier: string; timeoutMs: number;
+  headers?: Record<string, string>;
 }
 
 async function exchangeCodeForTokens(opts: ExchangeOpts): Promise<AIDTokens> {
@@ -2102,7 +2452,7 @@ async function exchangeCodeForTokens(opts: ExchangeOpts): Promise<AIDTokens> {
   });
   // An authorization code is single-use: never retried, even on a 503.
   const { response, payload } = await postFormJson(
-    opts.tokenEndpoint, body, 'Token endpoint request failed', opts.timeoutMs,
+    opts.tokenEndpoint, body, 'Token endpoint request failed', opts.timeoutMs, undefined, opts.headers,
   );
   return parseTokenResponse(response, payload);
 }
@@ -2110,6 +2460,7 @@ async function exchangeCodeForTokens(opts: ExchangeOpts): Promise<AIDTokens> {
 interface RefreshOpts {
   tokenEndpoint: string; clientId: string; refreshToken: string;
   scope?: string; timeoutMs: number; signal?: AbortSignal;
+  headers?: Record<string, string>;
 }
 
 async function refreshTokens(opts: RefreshOpts): Promise<AIDTokens> {
@@ -2120,7 +2471,7 @@ async function refreshTokens(opts: RefreshOpts): Promise<AIDTokens> {
   // A rotating refresh token may already have been redeemed by the failed
   // attempt, so a retry could invalidate the whole session. No retries here.
   const { response, payload } = await postFormJson(
-    opts.tokenEndpoint, body, 'Token refresh request failed', opts.timeoutMs, opts.signal,
+    opts.tokenEndpoint, body, 'Token refresh request failed', opts.timeoutMs, opts.signal, opts.headers,
   );
   return parseTokenResponse(response, payload, opts.refreshToken);
 }
@@ -2145,13 +2496,14 @@ async function postFormJson(
   errorMessage: string,
   timeoutMs: number,
   callerSignal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<{ response: Response; payload: Record<string, unknown> }> {
   const timeout = withRequestTimeout(timeoutMs);
   const signal = combineSignals(timeout.signal, callerSignal);
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', ...(extraHeaders ?? {}) },
       body: body.toString(), signal, cache: 'no-store', redirect: 'manual',
     });
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399)) {
@@ -2418,6 +2770,26 @@ function readPopupMessage(value: unknown): PopupWireMessage | null {
 
 function cappedTimerDelay(delayMs: number): number {
   return Math.min(delayMs, MAX_TIMER_DELAY_MS);
+}
+
+/**
+ * Sleep until the next device poll, waking immediately if the signal aborts.
+ * Rejects with the abort reason so a cancellation stops polling promptly and
+ * never schedules another timer.
+ */
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new AIDNetworkError('Operation cancelled'));
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new AIDNetworkError('Operation cancelled'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 const RESERVED_AUTHORIZATION_PARAMETERS = new Set([

@@ -40,6 +40,27 @@ resp = client.authorized_request(
 )
 ```
 
+## Device sign-in (TVs, CLI, second screens)
+
+For devices without a convenient browser, use the OAuth 2.0 Device Authorization Grant (RFC 8628). The polling state is a first-class value (`Pending` / `SlowDown` / `ApprovedOnPhone`), and approval may also happen in the signed-in Ace ID app with a number match — on the wire both are `authorization_pending`. See [../docs/DEVICE-FLOW.md](../docs/DEVICE-FLOW.md) for the full exchange.
+
+```python
+device = client.request_device_authorization()
+print(device.formatted_user_code)            # ABCD-1234 — what the person types
+print(device.verification_uri_complete)      # link/QR target
+
+def show(update):
+    print(update.status)                     # Pending → SlowDown → ApprovedOnPhone
+
+session = client.poll_device_token(device, on_poll=show)
+print(session.user.sub)                      # stored; survives a restart
+
+# Background/threaded polls can be cancelled:
+client.cancel_device_authorization()         # True if a poll was in flight
+```
+
+`access_denied` and `expired_token` arrive as typed `AIDTokenError`s. Optional extras: `dpop=True` on `AIDConfig` sends RFC 9449 proofs (and uses the `DPoP` scheme for bound tokens); `import_session(tokens, user=None)` adopts externally obtained tokens after ID-token/audience verification; `sign_out(revoke=False)` skips revocation, with the outcome on `client.last_sign_out_revoked`; `introspect_session()` exposes `seconds_remaining`, `can_refresh`, and `expiring_soon`; attaching an `on_auth_state_change` observer arms proactive refresh at `expires_at - refresh_ahead_seconds` (default 120 s).
+
 ## Confidential server client
 
 ```python
@@ -58,7 +79,7 @@ user = server.verify_id_token(tokens.id_token, nonce=expected_nonce)
 cookie = seal_payload(session_secret, {"sub": user.sub, "access_token": tokens.access_token})
 ```
 
-## Security parity with JavaScript/TypeScript v0.2.7
+## Security parity with JavaScript/TypeScript v0.2.9
 
 - PKCE `S256` only (43–128 char verifier, CSPRNG `secrets.token_bytes`)
 - Asymmetric-only ID token verification (`RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA`); `none` and `HS*` always rejected

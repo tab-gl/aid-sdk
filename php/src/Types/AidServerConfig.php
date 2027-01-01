@@ -23,6 +23,7 @@ final class AidServerConfig
         public readonly bool $debug = false,
         public readonly ?\Closure $logger = null,
         public readonly ?array $allowedSigningAlgorithms = null,
+        public readonly bool $dpop = false,
     ) {
     }
 }

@@ -244,6 +244,11 @@ class AIDSessionInfo:
     has_refresh_token: bool
     has_id_token: bool
     auth_time: int | None
+    # Expiry observability (0.2.9): whole seconds until expiry, whether the
+    # session can be refreshed, and whether it is inside the warning window.
+    seconds_remaining: int | None = None
+    can_refresh: bool = False
+    expiring_soon: bool = False
 
 
 @dataclass
@@ -280,6 +285,8 @@ class AIDConfig:
     allowed_signing_algorithms: Sequence[str] | None = None
     storage_key_prefix: str = "aid"
     unknown_expiry_refresh_interval_ms: int = 60_000
+    refresh_ahead_seconds: int = 120
+    dpop: bool = False
 
 
 @dataclass
@@ -293,3 +300,4 @@ class AIDServerConfig:
     debug: bool = False
     logger: Callable[[Any], None] | None = None
     allowed_signing_algorithms: Sequence[str] | None = None
+    dpop: bool = False

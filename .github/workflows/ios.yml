@@ -12,7 +12,7 @@ on:
       - '.github/workflows/ios.yml'
   push:
     branches: [main]
-    tags: ['0.2.7']
+    tags: ['0.2.9']
     paths:
       - 'Sources/**'
       - 'Tests/**'
@@ -26,7 +26,7 @@ on:
       release_tag:
         description: "Swift Package semantic version to validate"
         required: true
-        default: "0.2.7"
+        default: "0.2.9"
 
 permissions:
   contents: read
@@ -52,8 +52,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
-          test "$RELEASE_TAG" = "0.2.7" || {
-            echo "This validation workflow is scoped to version 0.2.7; received: $RELEASE_TAG" >&2
+          test "$RELEASE_TAG" = "0.2.9" || {
+            echo "This validation workflow is scoped to version 0.2.9; received: $RELEASE_TAG" >&2
             exit 1
           }
           test -f Package.swift
@@ -78,5 +78,11 @@ jobs:
             echo "No available iPhone Simulator was found."
             exit 1
           fi
-          xcodebuild -scheme "$SCHEME" -destination "platform=iOS Simulator,name=$DEVICE" test
-          xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS Simulator' build
+          xcodebuild -scheme "$SCHEME" -destination "platform=iOS Simulator,name=$DEVICE" test 2>&1 | tee "$RUNNER_TEMP/xcodebuild-test.log" || {
+            grep -E 'error:|Test Case .* failed|TEST FAILED|BUILD FAILED' "$RUNNER_TEMP/xcodebuild-test.log" | head -n 80 | sed 's/^/::error::/'
+            exit 1
+          }
+          xcodebuild -scheme "$SCHEME" -destination 'generic/platform=iOS Simulator' build 2>&1 | tee "$RUNNER_TEMP/xcodebuild-build.log" || {
+            grep -E 'error:|BUILD FAILED' "$RUNNER_TEMP/xcodebuild-build.log" | head -n 80 | sed 's/^/::error::/'
+            exit 1
+          }

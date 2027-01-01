@@ -8,7 +8,7 @@ The user signs in through `ASWebAuthenticationSession` on iOS, and a Custom Tab 
 
 ```yaml
 dependencies:
-  ace_id_flutter: ^0.2.7
+  ace_id_flutter: ^0.2.9
 ```
 
 Android needs `minSdk` 24 and `compileSdk` 36, which requires the Android Gradle Plugin 8.9.1 and Gradle 8.11.1 or newer. A project created with an older Flutter has to raise them. iOS needs version 12, or 17.4 for an `https` redirect. The web and desktop are not supported.
@@ -68,6 +68,18 @@ final profile = await aceId.withAccessToken((token) => api.profile(token));
 `signOut()` clears the stored session, revokes the refresh token when the provider supports it, and returns the logout page of the provider. The browser keeps its own session until that page is opened.
 
 `aceId.client` is the underlying `AidClient`, for everything else. [`example/`](example) is a complete application.
+
+For a second screen (a TV, a tablet companion) use the device flow instead of the browser: request a code, show it, and poll until the person approves it on their phone. The session then behaves like any other sign-in.
+
+```dart
+final auth = await aceId.requestDeviceAuthorization();
+// Show auth.formattedUserCode at auth.verificationUri.
+final session = await aceId.pollDeviceToken(auth,
+    onPoll: (update) => print(update.status.value));
+// aceId.cancelDeviceAuthorization() stops the wait.
+```
+
+`signOut()` also accepts `revoke: false` to skip revocation, and `aceId.lastSignOutRevoked` reports whether the provider accepted the last revocation. The underlying client adds opt-in DPoP (`dpop: true`), PAR, `importSession`, expiry observability and proactive refresh; see the Dart SDK documentation.
 
 ## Platform setup
 

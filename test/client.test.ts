@@ -335,7 +335,7 @@ describe('AID (browser)', () => {
       aid.signOut({
         redirectTo: 'https://app.example.test/signed-out',
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
     expect(storage.get('aid:session')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);

@@ -7,6 +7,14 @@ data class AidTokens(
     val refreshToken: String? = null,
     val idToken: String? = null,
     val scope: String? = null,
+    /** The `expires_in` the provider reported, in seconds; null when absent. */
+    val expiresInSeconds: Long? = null,
+    /** Epoch seconds when these tokens were received; null for stored sessions from older SDK versions. */
+    val obtainedAt: Long? = null,
+    /** Epoch seconds when the refresh token expires, when it carries an `exp` claim. */
+    val refreshTokenExpiresAt: Long? = null,
+    /** Epoch seconds when the ID token expires, when it carries an `exp` claim. */
+    val idTokenExpiresAt: Long? = null,
 )
 
 data class AidUser(
@@ -24,4 +32,8 @@ data class AidUser(
 data class AidSession(
     val tokens: AidTokens,
     val user: AidUser,
-)
+) {
+    /** Credential-free expiry view of this session. See [AidSessionInfo]. */
+    val sessionInfo: AidSessionInfo
+        get() = AidSessionExpiry.info(tokens, System.currentTimeMillis() / 1000L)
+}

@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.2.9] - 2027-01-01
+
+### Fixed
+
+- **Android: the pushed authorization request URL now carries `client_id`.** RFC 9126 §4
+  sends `client_id` and `request_uri` together, and oidc-provider resolves the client from
+  the request parameters *before* it loads the pushed request — so a URL with only
+  `request_uri` was answered with `invalid_request` ("the request is missing something Ace
+  ID requires, such as PKCE"), which names the wrong parameter. Sign-in on any provider
+  that advertises `pushed_authorization_request_endpoint` failed at the browser step on
+  0.2.8; the other SDKs already sent both. Covered by `ParAuthorizationUrlTest`.
+
+### Compatibility
+
+Additions only in 0.2.8; 0.2.9 is a one-line fix on top, no public API changed, and
+sessions stored by 0.2.7 or 0.2.8 stay valid.
+
+## [0.2.8] - 2026-12-31
+
+### Compatibility
+
+All nine SDKs move together to `0.2.8`, and this release also adds C, Zig, and Blood SDKs at the same version. This release is additions only: no public API of an existing SDK was removed or changed, and sessions stored by `0.2.7` stay valid — the new device grant saves sessions through the same storage path as a browser sign-in. Consumers with an exact pin stay on their version until they change it, as before.
+
+### Added
+
+- **Device authorization grant (RFC 8628) in every SDK**: `requestDeviceAuthorization()` / `pollDeviceToken()` / `cancelDeviceAuthorization()` (idiomatic names per language: `request_device_authorization()` in Rust and Python, `RequestDeviceAuthorization`/`PollDeviceToken` in Go, `AceID.requestDeviceAuthorization` on Android, and the same names on iOS) for sign-in on a second screen. The poll is a first-class state machine — Pending, SlowDown, ApprovedOnPhone — where `authorization_pending` keeps waiting, `slow_down` adds five seconds and is never swallowed, and `access_denied`/`expired_token` surface as typed token errors carrying the OAuth code. The ID token is verified without a nonce, the session is stored through the normal path with login method `device`, and cancelling stops the wait without signing in. Flutter forwards the three methods to the Dart client.
+- **Pushed authorization requests (RFC 9126)**: when discovery advertises `pushed_authorization_request_endpoint`, the authorize parameters are pushed there first and the browser URL carries only `request_uri`; otherwise the legacy query URL is used. PAR posts are never retried.
+- **Opt-in DPoP (RFC 9449)**: a `dpop` flag (off by default) makes the SDK mint ES256 proofs from an ephemeral in-memory P-256 key — public JWK only, no `kid`, 60-second TTL — on token, device, refresh and UserInfo requests, and address bound tokens with the `DPoP` scheme. Private keys are never persisted or logged.
+- **`importSession()`**: adopt tokens obtained elsewhere (for example by a companion surface) as the local session. The ID token is verified exactly like a browser sign-in's, without a nonce, and an expected user can be checked by subject.
+- **Expiry observability and proactive refresh**: token expiry details (access-token expiry and lifetime, refresh-token and ID-token expiry when the tokens carry an `exp` claim, seconds remaining) are exposed without credentials, and `refreshAheadSeconds` (default 120) refreshes shortly before expiry when an observer/listener is attached, through the existing single-flight path.
+- **Sign-out revocation control**: `signOut` revokes the refresh token by default (`revoke: false` to skip), local sign-out proceeds when revocation fails, device polls are cancelled, and the outcome is reported (`lastSignOutRevoked` in most SDKs, the boolean return in TypeScript).
+- **New SDKs**: the **C SDK** (pure C11 with optional libcurl transport), the **Zig SDK**, and the **Blood SDK** (package `ace_id`, toolchain pinned in `blood/package.blood`) implement the same flows and validation rules as the other SDKs, each with its own CI workflow and conformance runner.
+- **Conformance suite**: 139 → 154 shared vectors with a `device_flow` category (request parsing, user-code formatting, the poll sequence, terminal errors, ID-token audience, DPoP proof shape). The API parity report now spans 14 capabilities including `device_flow`, with no blank cells.
+
 ## [0.2.7] - 2026-12-23
 
 ### Compatibility

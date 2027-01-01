@@ -6,7 +6,7 @@ import (
 )
 
 // Version is the Ace ID Go SDK version.
-const Version = "0.2.7"
+const Version = "0.2.9"
 
 // Storage persists Ace ID sessions and temporary OAuth transactions.
 type Storage interface {
@@ -116,6 +116,9 @@ type SessionInfo struct {
 	IssuedAt           *int64        `json:"issuedAt,omitempty"`
 	ExpiresAt          *int64        `json:"expiresAt,omitempty"`
 	ExpiresInSeconds   *int64        `json:"expiresInSeconds,omitempty"`
+	SecondsRemaining   *int64        `json:"secondsRemaining,omitempty"`
+	CanRefresh         bool          `json:"canRefresh"`
+	ExpiringSoon       bool          `json:"expiringSoon"`
 	IsExpiringSoon     bool          `json:"isExpiringSoon"`
 	IsExpired          bool          `json:"isExpired"`
 	HasRefreshToken    bool          `json:"hasRefreshToken"`
@@ -183,6 +186,8 @@ type DiscoveryDocument struct {
 	JWKSURI                          string   `json:"jwks_uri,omitempty"`
 	RevocationEndpoint               string   `json:"revocation_endpoint,omitempty"`
 	EndSessionEndpoint               string   `json:"end_session_endpoint,omitempty"`
+	DeviceAuthorizationEndpoint        string   `json:"device_authorization_endpoint,omitempty"`
+	PushedAuthorizationRequestEndpoint string   `json:"pushed_authorization_request_endpoint,omitempty"`
 	ResponseTypesSupported           []string `json:"response_types_supported,omitempty"`
 	GrantTypesSupported              []string `json:"grant_types_supported,omitempty"`
 	CodeChallengeMethodsSupported    []string `json:"code_challenge_methods_supported,omitempty"`
@@ -207,6 +212,8 @@ type Config struct {
 	AdditionalRedirectOrigins       []string
 	AllowedSigningAlgorithms        []string
 	UnknownExpiryRefreshInterval    time.Duration
+	RefreshAheadSeconds             int64
+	DPoP                            bool
 	Debug                           bool
 	Logger                          Logger
 	HTTPClient                      *http.Client
@@ -221,6 +228,7 @@ type ServerConfig struct {
 	RequestTimeout           time.Duration
 	MaxRetries               int
 	AllowedSigningAlgorithms []string
+	DPoP                     bool
 	Debug                    bool
 	Logger                   Logger
 	HTTPClient               *http.Client

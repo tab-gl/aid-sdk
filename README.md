@@ -5,34 +5,34 @@ JavaScript/TypeScript, Python, Go, Rust, Dart, Flutter, PHP, Android, and iOS SD
 **Documentation:** [docs.ace-base.cc/projects/ace-id-sdk](https://docs.ace-base.cc/projects/ace-id-sdk)  
 **Source:** [tab-gl/aid-sdk](https://github.com/tab-gl/aid-sdk)
 
-## Release target: v0.2.7
+## Release target: v0.2.9
 
-The coordinated v0.2.7 artifacts are built and validated by CI, a shared **139-vector cross-language OIDC conformance suite** (`conformance/oidc-vectors.json`), an automated source-verified [API Parity Report](docs/API-PARITY.md), and the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). Python, Go, Rust, Dart, Flutter, and PHP SDKs live in `python/`, `go/`, `rust/`, `dart/`, `flutter/`, and `php/` with dedicated CI workflows.
+The coordinated v0.2.9 artifacts are built and validated by CI, a shared **154-vector cross-language OIDC conformance suite** (`conformance/oidc-vectors.json`), an automated source-verified [API Parity Report](docs/API-PARITY.md), and the main-only release workflow. npm publication uses provenance; Android Maven Central publication is user-managed after staging; the iOS deliverable is a tagged Swift source archive (not a binary framework). Python, Go, Rust, Dart, Flutter, and PHP SDKs live in `python/`, `go/`, `rust/`, `dart/`, `flutter/`, and `php/` with dedicated CI workflows.
 
 **Key documentation:**
 - [Security Architecture & Production Guide](docs/SECURITY-ARCHITECTURE.md) (Mermaid sequence diagrams, threat model, framework presets, provider compatibility matrix, deployment checklist)
 - [Cross-Language Error Specification](docs/ERROR-SPECIFICATION.md)
 - [API-Surface & Conformance Parity Report](docs/API-PARITY.md)
-- [Migration Guide: v0.2.5 → v0.2.6](docs/MIGRATION-0.2.5-TO-0.2.6.md)
+- [Migration Guide: v0.2.5 → v0.2.6](docs/MIGRATION-0.2.5-TO-0.2.6.md) (v0.2.9 adds the device grant and related features with no breaking changes)
 - [Browser Storage Security](docs/STORAGE-SECURITY.md)
 - [Security Policy](SECURITY.md) · [SDK Support Policy](SUPPORT.md) · [Release Checklist](RELEASE-CHECKLIST.md)
 
-| Platform | v0.2.7 artifact / path |
+| Platform | v0.2.9 artifact / path |
 | --- | --- |
-| JavaScript / TypeScript | `ace-id@0.2.7` on [npm](https://www.npmjs.com/package/ace-id) |
+| JavaScript / TypeScript | `ace-id@0.2.9` on [npm](https://www.npmjs.com/package/ace-id) |
 | Python (3.10+) | [`python/`](python/README.md) (`pip install ace-id`) |
 | Go (1.22+, zero external deps) | [`go/`](go/README.md) (`github.com/tab-gl/aid-sdk/go`) |
 | Rust (1.75+, async Tokio) | [`rust/`](rust/README.md) (crate `ace-id`) |
 | Dart (3.4+) | [`dart/`](dart/README.md) (package `ace_id`) |
 | Flutter (3.22+, Android and iOS) | [`flutter/`](flutter/README.md) (package `ace_id_flutter`) |
 | PHP (8.2+) | [`php/`](php/README.md) (package `tab-gl/ace-id`) |
-| Android (Kotlin and Java) | `ace-id-sdk-android-0.2.7.aar`; Maven Central staging/publish workflow |
-| iOS (Swift Package) | [Swift Package Index](https://swiftpackageindex.com/tab-gl/aid-sdk) · `0.2.7` source tag and archive; no binary framework |
+| Android (Kotlin and Java) | `ace-id-sdk-android-0.2.9.aar`; Maven Central staging/publish workflow |
+| iOS (Swift Package) | [Swift Package Index](https://swiftpackageindex.com/tab-gl/aid-sdk) · `0.2.9` source tag and archive; no binary framework |
 
 ## JavaScript / TypeScript
 
 ```bash
-npm install ace-id@0.2.7
+npm install ace-id@0.2.9
 ```
 
 Node.js runtimes require Node 20 or newer for the global Web Crypto API. Browser use requires Web Crypto in a secure context (HTTPS or localhost).
@@ -85,6 +85,18 @@ const redirectedSession = await redirectClient.handleCallback();
 ```
 
 Use the same storage configuration for both clients so the app reads the session produced by either flow. The opener validates the callback origin/path, state and optional OIDC `iss` response parameter, exchanges the code once, verifies the ID token, and stores the session. The popup relays only the callback URL through a source- and origin-checked `postMessage` handshake; tokens are never sent between windows. `handlePopupCallback()` closes the popup after the opener reports completion. Keep each callback page on its registered origin/path and avoid stripping its query before the SDK handles it. Closing the popup cancels the attempt, and a late token response cannot create a session. Call `cancelPopupSignIn()` to cancel an in-progress popup from the host UI; it returns `false` when no popup flow is active. Refreshing or navigating the opener while a popup is pending also cancels the attempt and closes the popup. Popups are not a good mobile default, and browser `Cross-Origin-Opener-Policy` settings can sever the opener connection. A runnable static [popup demo, setup guide and browser test record](examples/popup/README.md) are included.
+
+### Device sign-in (TVs, CLI, second screens)
+
+`requestDeviceAuthorization()` / `pollDeviceToken()` / `cancelDeviceAuthorization()` implement the OAuth 2.0 Device Authorization Grant (RFC 8628): show the grouped `formattedUserCode` (`ABCD-1234`), poll with first-class `Pending` / `SlowDown` / `ApprovedOnPhone` states, and land in the same stored, verified session as the browser flows — including GitHub-style approval where the signed-in Ace ID app confirms with a number match. See [docs/DEVICE-FLOW.md](docs/DEVICE-FLOW.md) for the exact HTTP exchange, and `examples/browser-typescript/device.ts` for a runnable screen.
+
+```ts
+const device = await aid.requestDeviceAuthorization();
+showCode(device.formattedUserCode, device.verificationUriComplete);
+const session = await aid.pollDeviceToken(device, {
+  onPoll: (update) => renderWaiting(update.status),
+});
+```
 
 The SDK's optional `ace-id/ui` subpath provides a framework-agnostic sign-in sheet with configurable provider buttons; the issuer still controls account selection and consent. Pass supported OIDC hints such as `prompt` or `loginHint` through authorization options. If your issuer documents a provider-selection parameter, pass it with `additionalParameters` (there is no universal OIDC `provider` parameter). The React adapter also exposes `signInWithPopup()` and `handlePopupCallback()` through `useAceIDActions()`.
 
@@ -177,16 +189,16 @@ See also: [Storage Security Guide](docs/STORAGE-SECURITY.md) · [Security Audit 
 All three server/CLI SDKs implement the same OIDC Authorization Code + PKCE (`S256`) public client (`AID` / `Client` / `AidClient`), confidential HTTP Basic server client (`AIDServer` / `ServerClient` / `AidServerClient`), asymmetric-only JWKS verification, single-flight refresh and profile deduplication, AES-256-GCM sealed session payloads, and redacted logging:
 
 - **Python (`python/`)**: `pip install ace-id` — see [`python/README.md`](python/README.md)
-- **Go (`go/`)**: `go get github.com/tab-gl/aid-sdk/go@v0.2.7` (zero external dependencies) — see [`go/README.md`](go/README.md)
-- **Rust (`rust/`)**: `ace-id = "0.2.7"` (async Tokio + `rustls`) — see [`rust/README.md`](rust/README.md)
+- **Go (`go/`)**: `go get github.com/tab-gl/aid-sdk/go@v0.2.9` (zero external dependencies) — see [`go/README.md`](go/README.md)
+- **Rust (`rust/`)**: `ace-id = "0.2.9"` (async Tokio + `rustls`) — see [`rust/README.md`](rust/README.md)
 
 ## Dart, Flutter and PHP
 
-The Dart and PHP SDKs have the same public client (`AidClient`) and confidential server client (`AidServerClient`) as the SDKs above, and run the same conformance vectors. The three packages are not on pub.dev or Packagist yet; use them from this repository until then.
+The Dart and PHP SDKs have the same public client (`AidClient`) and confidential server client (`AidServerClient`) as the SDKs above, and run the same conformance vectors. Each is published under its own registry:
 
-- **Dart (`dart/`)**: servers, command-line tools and desktop applications — see [`dart/README.md`](dart/README.md)
-- **Flutter (`flutter/`)**: adds the system browser session, Keychain/Keystore storage and an observable session state to the Dart SDK — see [`flutter/README.md`](flutter/README.md)
-- **PHP (`php/`)**: command-line tools and web backends — see [`php/README.md`](php/README.md)
+- **PHP (`php/`)** — command-line tools and web backends: `composer require tab-gl/ace-id` ([Packagist](https://packagist.org/packages/tab-gl/ace-id)) · see [`php/README.md`](php/README.md)
+- **Dart (`dart/`)** — servers, command-line tools and desktop applications: `dart pub add ace_id` (pub.dev) · see [`dart/README.md`](dart/README.md)
+- **Flutter (`flutter/`)** — adds the system browser session, Keychain/Keystore storage and an observable session state to the Dart SDK: `flutter pub add ace_id_flutter` (pub.dev) · see [`flutter/README.md`](flutter/README.md)
 
 ```dart
 final aceId = AceIdFlutter(const AidConfig(
@@ -256,11 +268,11 @@ sink. Without a `logger` or `debug: true`, the SDK logs nothing.
 
 ## Android (Maven Central)
 
-Use after the v0.2.7 Maven Central publication has completed:
+Use after the v0.2.9 Maven Central publication has completed:
 
 ```kotlin
 dependencies {
-    implementation("cc.ace-base:ace-id-android:0.2.7")
+    implementation("cc.ace-base:ace-id-android:0.2.9")
 }
 ```
 
@@ -288,6 +300,23 @@ death (`hasPendingAuthorization()`), refreshes are single-flight, and
 `AidNetworkPolicy` bounds timeouts and retries. Optional biometric session unlock
 is available through `androidx.biometric`. Full guide:
 [Android guide](https://docs.ace-base.cc/projects/ace-id-sdk-android).
+
+For a second screen, request a device code, show it, and poll until the person
+approves it on their phone — the session then behaves like any other sign-in.
+`signOut()` revokes the refresh token by default (`revoke = false` to skip) and
+reports the provider's answer through `lastSignOutRevoked`. Opt-in DPoP
+(`dpop = true`), PAR when the provider advertises it, `importSession()`,
+expiry observability (`sessionInfo`) and observer-armed proactive refresh
+(`refreshAheadSeconds`) match the other SDKs:
+
+```kotlin
+val authorization = aceID.requestDeviceAuthorization()
+statusText.text = authorization.formattedUserCode
+val session = aceID.pollDeviceToken(context, authorization, onPoll = { update ->
+    if (update.status == AidDevicePollStatus.SLOW_DOWN) showWaitingLonger()
+})
+showDashboard(session.user)
+```
 
 ### Java
 

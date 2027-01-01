@@ -21,7 +21,7 @@ on:
       release_tag:
         description: "Version for the AAR artifact"
         required: true
-        default: "0.2.7"
+        default: "0.2.9"
 
 permissions:
   contents: read
@@ -59,14 +59,14 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          test "$RELEASE_TAG" = "0.2.7" || {
-            echo "This build is scoped to version 0.2.7; received: $RELEASE_TAG" >&2
+          test "$RELEASE_TAG" = "0.2.9" || {
+            echo "This build is scoped to version 0.2.9; received: $RELEASE_TAG" >&2
             exit 1
           }
 
       - name: Build and test Android library
         working-directory: android
-        run: gradle --no-daemon test assemble
+        run: ../.github/scripts/annotate.sh "gradle test assemble" gradle --no-daemon test assemble
 
       - name: Verify Maven publication (unsigned dry run)
         working-directory: android

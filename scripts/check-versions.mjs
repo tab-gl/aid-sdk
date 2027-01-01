@@ -54,11 +54,18 @@ export const CARRIERS = [
   ['.github/workflows/ios.yml', new RegExp(`"\\$RELEASE_TAG" = "${V}"`)],
   ['.github/workflows/release.yml', new RegExp(`default: "${V}"`)],
   ['.github/workflows/release.yml', new RegExp(`"\\$RELEASE_VERSION" = "${V}"`)],
+  ['c/include/ace_id.h', new RegExp(`AID_VERSION "${V}"`)],
+  ['zig/build.zig.zon', new RegExp(`\\.version = "${V}"`)],
+  ['zig/src/client.zig', new RegExp(`VERSION = "${V}"`)],
+  ['blood/package.blood', new RegExp(`^    version: "${V}"`, 'm')],
+  ['blood/src/types.blood', new RegExp(`^pub const VERSION: str = "${V}"`, 'm')],
 ];
 
 /** Records of past releases: they keep the number of their release. */
 export const HISTORICAL = [
   'CHANGELOG.md',
+  'dart/CHANGELOG.md',
+  'flutter/CHANGELOG.md',
   'RELEASE-CHECKLIST.md',
   'SUPPORT.md',
   'docs/BENCHMARK-REPORT.md',

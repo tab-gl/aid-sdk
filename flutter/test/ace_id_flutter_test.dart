@@ -192,6 +192,64 @@ void main() {
     });
   });
 
+  group('device sign-in', () {
+    test('requests a code, polls pending then approved', () async {
+      provider.devicePollErrors.add('authorization_pending');
+      final auth = await aceId.requestDeviceAuthorization();
+      expect(auth.formattedUserCode, 'ABCD-1234');
+      final seen = <AidDevicePollStatus>[];
+      final session = await aceId.pollDeviceToken(auth,
+          intervalSeconds: 0.01, onPoll: (update) => seen.add(update.status));
+      expect(session.user.sub, 'user-1');
+      expect(seen, [
+        AidDevicePollStatus.pending,
+        AidDevicePollStatus.approvedOnPhone,
+      ]);
+      expect(aceId.state.value.status, AidSessionStatus.authenticated);
+      aceId.dispose();
+    });
+
+    test('slow_down observer cancellation stops the poll', () async {
+      provider.devicePollErrors.addAll(['authorization_pending', 'slow_down']);
+      final auth = await aceId.requestDeviceAuthorization();
+      final seen = <AidDevicePollStatus>[];
+      await expectLater(
+        aceId.pollDeviceToken(auth, intervalSeconds: 0.01, onPoll: (update) {
+          seen.add(update.status);
+          if (update.status == AidDevicePollStatus.slowDown) {
+            aceId.cancelDeviceAuthorization();
+          }
+        }),
+        throwsError<AidNetworkError>(),
+      );
+      expect(seen, [
+        AidDevicePollStatus.pending,
+        AidDevicePollStatus.slowDown,
+      ]);
+      expect(await aceId.getSession(), isNull);
+    });
+
+    test('denial is a typed token error', () async {
+      provider.devicePollErrors.add('access_denied');
+      final auth = await aceId.requestDeviceAuthorization();
+      await expectLater(
+        aceId.pollDeviceToken(auth, intervalSeconds: 0.01),
+        throwsA(isA<AidTokenError>()
+            .having((error) => error.oauthError, 'oauthError', 'access_denied')),
+      );
+      aceId.dispose();
+    });
+  });
+
+  test('signOut can skip revocation', () async {
+    storage.set('aid:session', jsonEncode(createMockSession().toJson()));
+    await aceId.restoreSession();
+    await aceId.signOut(revoke: false);
+    expect(aceId.lastSignOutRevoked, isFalse);
+    expect(provider.requests, isNot(contains('/revoke')));
+    aceId.dispose();
+  });
+
   test('signing out clears the session and returns the logout page', () async {
     storage.set('aid:session', jsonEncode(createMockSession().toJson()));
     await aceId.restoreSession();

@@ -1,4 +1,5 @@
 import { userFromClaims } from './claims.js';
+import { isDpopBoundToken } from './dpop.js';
 import { AIDAuthenticationError, AIDNetworkError, AIDProfileError } from './errors.js';
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -26,6 +27,13 @@ import type { AIDUser } from './types.js';
 export interface FetchProfileOptions {
   userinfoEndpoint: string;
   accessToken: string;
+  /**
+   * Token type reported by the provider. `DPoP` uses the `DPoP` authorization
+   * scheme for a sender-constrained token; anything else uses `Bearer`.
+   */
+  tokenType?: string;
+  /** Optional DPoP proof header value for a sender-constrained token. */
+  dpopProof?: string;
   /** Subject the profile must match. */
   expectedSubject?: string;
   timeoutMs?: number;
@@ -56,7 +64,11 @@ export async function fetchUserProfile(options: FetchProfileOptions): Promise<Pr
       userinfoEndpoint,
       {
         method: 'GET',
-        headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+        headers: {
+          Authorization: `${isDpopBoundToken(options.tokenType) ? 'DPoP' : 'Bearer'} ${accessToken}`,
+          Accept: 'application/json',
+          ...(options.dpopProof ? { DPoP: options.dpopProof } : {}),
+        },
       },
       {
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),

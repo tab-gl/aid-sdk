@@ -67,6 +67,8 @@ internal object OidcDiscovery {
         val jwksUri = optionalEndpoint(doc.optString("jwks_uri"), "jwks_uri", normalizedIssuer)
         val endSessionEndpoint = optionalEndpoint(doc.optString("end_session_endpoint"), "end_session_endpoint", normalizedIssuer)
         val revocationEndpoint = optionalEndpoint(doc.optString("revocation_endpoint"), "revocation_endpoint", normalizedIssuer)
+        val pushedAuthorizationRequestEndpoint = optionalEndpoint(doc.optString("pushed_authorization_request_endpoint"), "pushed_authorization_request_endpoint", normalizedIssuer)
+        val deviceAuthorizationEndpoint = optionalEndpoint(doc.optString("device_authorization_endpoint"), "device_authorization_endpoint", normalizedIssuer)
         return OidcConfiguration(
             issuer = discoveredIssuer,
             authorizationEndpoint = authorizationEndpoint,
@@ -78,6 +80,8 @@ internal object OidcDiscovery {
             codeChallengeMethodsSupported = doc.optJSONArray("code_challenge_methods_supported").strings(),
             responseTypesSupported = doc.optJSONArray("response_types_supported").strings(),
             grantTypesSupported = doc.optJSONArray("grant_types_supported").strings(),
+            pushedAuthorizationRequestEndpoint = pushedAuthorizationRequestEndpoint,
+            deviceAuthorizationEndpoint = deviceAuthorizationEndpoint,
         )
     }
 

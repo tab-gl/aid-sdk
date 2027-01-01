@@ -13,6 +13,10 @@ internal class AidSessionStore(
             .put("refresh_token", session.tokens.refreshToken)
             .put("id_token", session.tokens.idToken)
             .put("scope", session.tokens.scope)
+        session.tokens.expiresInSeconds?.let { tokens.put("expires_in_seconds", it) }
+        session.tokens.obtainedAt?.let { tokens.put("obtained_at", it) }
+        session.tokens.refreshTokenExpiresAt?.let { tokens.put("refresh_expires_at", it) }
+        session.tokens.idTokenExpiresAt?.let { tokens.put("id_expires_at", it) }
         storage.put(
             "session",
             JSONObject()
@@ -36,6 +40,10 @@ internal class AidSessionStore(
                     refreshToken = tokens.optString("refresh_token").takeIf { it.isNotBlank() },
                     idToken = tokens.optString("id_token").takeIf { it.isNotBlank() },
                     scope = tokens.optString("scope").takeIf { it.isNotBlank() },
+                    expiresInSeconds = tokens.optLong("expires_in_seconds", -1L).takeIf { it >= 0 },
+                    obtainedAt = tokens.optLong("obtained_at", -1L).takeIf { it >= 0 },
+                    refreshTokenExpiresAt = tokens.optLong("refresh_expires_at", -1L).takeIf { it >= 0 },
+                    idTokenExpiresAt = tokens.optLong("id_expires_at", -1L).takeIf { it >= 0 },
                 ),
                 user = user,
             )

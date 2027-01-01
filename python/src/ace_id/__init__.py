@@ -7,7 +7,26 @@ from .client import (
     user_from_claims,
     validate_aid_config,
 )
+from .device import (
+    DEVICE_FLOW_ERROR_CODES,
+    DeviceAuthorization,
+    DeviceFlowErrorCode,
+    DevicePollStatus,
+    DevicePollUpdate,
+    device_error_from_payload,
+    format_user_code,
+    parse_device_authorization,
+)
 from .discovery import DEFAULT_DISCOVERY_CACHE_TTL_S, DiscoveryCache, fetch_discovery
+from .dpop import (
+    DPOP_PROOF_TTL_SECONDS,
+    DpopKeyPair,
+    authorization_scheme,
+    create_dpop_key_pair,
+    create_dpop_proof,
+    is_dpop_bound_token,
+    jwk_thumbprint,
+)
 from .errors import (
     AIDAuthenticationError,
     AIDCallbackError,
@@ -76,7 +95,7 @@ from .types import (
     AIDUser,
 )
 
-__version__ = "0.2.7"
+__version__ = "0.2.8"
 
 __all__ = [
     "__version__",
@@ -156,4 +175,19 @@ __all__ = [
     "is_retryable_error",
     "create_mock_session",
     "create_mock_storage",
+    "DeviceAuthorization",
+    "DevicePollUpdate",
+    "DeviceFlowErrorCode",
+    "DevicePollStatus",
+    "DEVICE_FLOW_ERROR_CODES",
+    "format_user_code",
+    "parse_device_authorization",
+    "device_error_from_payload",
+    "DpopKeyPair",
+    "DPOP_PROOF_TTL_SECONDS",
+    "create_dpop_key_pair",
+    "create_dpop_proof",
+    "is_dpop_bound_token",
+    "authorization_scheme",
+    "jwk_thumbprint",
 ]

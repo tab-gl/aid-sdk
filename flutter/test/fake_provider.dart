@@ -34,6 +34,12 @@ final class FakeProvider implements AidHttpTransport {
   /// Holds token responses back until it completes.
   Completer<void>? tokenGate;
 
+  /// Whether discovery advertises the pushed authorization request endpoint.
+  bool advertisePar = false;
+
+  /// Device-flow poll errors to return, in order, before approving.
+  final List<String> devicePollErrors = [];
+
   (String, String)? _grant;
 
   /// The callback URL of a user who approves the request.
@@ -54,6 +60,10 @@ final class FakeProvider implements AidHttpTransport {
           'token_endpoint': '$issuer/token',
           'jwks_uri': '$issuer/jwks',
           'end_session_endpoint': '$issuer/logout',
+          if (advertisePar)
+            'pushed_authorization_request_endpoint': '$issuer/par',
+          'device_authorization_endpoint': '$issuer/device',
+          'revocation_endpoint': '$issuer/revoke',
           'code_challenge_methods_supported': ['S256'],
           'id_token_signing_alg_values_supported': ['EdDSA'],
         }),
@@ -68,6 +78,16 @@ final class FakeProvider implements AidHttpTransport {
           ]
         }),
       '/token' => await _token(Uri.splitQueryString(request.body!)),
+      '/device' => _json({
+          'device_code': 'device-code-1',
+          'user_code': 'ABCD1234',
+          'verification_uri': '$issuer/device-verify',
+          'verification_uri_complete': '$issuer/device-verify?user_code=ABCD-1234',
+          'expires_in': 600,
+          'interval': 5,
+        }),
+      '/par' => _json({'request_uri': 'urn:example:par-1', 'expires_in': 60}),
+      '/revoke' => _json(<String, Object?>{}),
       _ => HttpResponse(404),
     };
   }
@@ -76,6 +96,11 @@ final class FakeProvider implements AidHttpTransport {
     await tokenGate?.future;
     if (tokenError case final error?) {
       return _json({'error': error}, 400);
+    }
+    if (form['grant_type'] ==
+            'urn:ietf:params:oauth:grant-type:device_code' &&
+        devicePollErrors.isNotEmpty) {
+      return _json({'error': devicePollErrors.removeAt(0)}, 400);
     }
     String? nonce;
     if (form['grant_type'] == 'authorization_code') {

@@ -131,6 +131,9 @@ def introspect_session(
             has_refresh_token=False,
             has_id_token=False,
             auth_time=None,
+            seconds_remaining=None,
+            can_refresh=False,
+            expiring_soon=False,
         )
     known = has_known_expiry(session.tokens)
     expires_at = session.tokens.expires_at if known else None
@@ -152,6 +155,9 @@ def introspect_session(
         has_refresh_token=bool(session.tokens.refresh_token),
         has_id_token=bool(session.tokens.id_token),
         auth_time=session.auth_time,
+        seconds_remaining=int(remaining_ms // 1000) if remaining_ms is not None else None,
+        can_refresh=bool(session.tokens.refresh_token) and known,
+        expiring_soon=remaining_ms is not None and remaining_ms <= expiry_warning_seconds * 1000.0,
     )
 
 

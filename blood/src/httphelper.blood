@@ -1,0 +1,147 @@
+/// HTTP plumbing over the `http.Client` service: request building, bounded
+/// retries with `Retry-After` support, redirect refusal, and response
+/// materialization. Errors surface as `AidError` (network category) with
+/// sanitized messages. The 10s timeout and 256 KiB / 128 KiB response caps
+/// match the other SDKs.
+namespace ace_id
+
+/// A materialized HTTP response.
+pub struct HttpResult {
+    pub status: u16 = 0u16,
+    pub headers: Vec<KvPair> = [],
+    pub body: str = "",
+}
+
+/// First value of header `name` (ASCII case-insensitive).
+pub fn http_result_header(result: HttpResult, name: str) -> Option<str> {
+    for i in 0..result.headers.len() {
+        if eq_ignore_case(result.headers[i].key.clone(), name.clone()) {
+            return .Some(result.headers[i].value.clone())
+        }
+    }
+    .None
+}
+
+/// Retryable statuses: 408, 425, 429, and 5xx except 501/505 (shared
+/// `retryable_http_status` vectors).
+pub fn is_retryable_status(status: u16) -> bool {
+    if status == 408u16 || status == 425u16 || status == 429u16 { return true }
+    status >= 500u16 && status <= 599u16 && status != 501u16 && status != 505u16
+}
+
+priv fn backoff_ms(attempt: u64, retry_after_ms: Option<i64>) -> i64 {
+    if retry_after_ms is .Some(ra) {
+        if ra > 3_000i64 { return 3_000i64 }
+        if ra < 0i64 { return 0i64 }
+        return ra
+    }
+    if attempt >= 4u64 { return 3_000i64 }
+    (250u64 << attempt).to_i64()
+}
+
+priv fn build_request(
+    method: str,
+    url: str,
+    headers: Vec<KvPair>,
+    body: Option<str>,
+    max_response_bytes: u64,
+) -> http.ClientRequest fails { AidError } {
+    let mut_req: http.ClientRequest = if method == "POST" {
+        http.ClientRequest.post(url.clone())
+    } else if method == "PUT" {
+        http.ClientRequest.put(url.clone())
+    } else if method == "PATCH" {
+        http.ClientRequest.patch(url.clone())
+    } else if method == "DELETE" {
+        http.ClientRequest.delete(url.clone())
+    } else {
+        http.ClientRequest.get(url.clone())
+    }
+    let timeout: http.ClientTimeout = http.ClientTimeout { total_ms: 10_000 }
+    let req: http.ClientRequest = mut_req.with_timeout(timeout)
+    req = req.with_max_response_bytes(max_response_bytes)
+    for i in 0..headers.len() {
+        let header_result: http.ClientRequest = try {
+            req.with_header(headers[i].key.clone(), headers[i].value.clone())?
+        } catch {
+            e => fail AidError.new(.Network, sanitize_message("invalid request header")),
+        }
+        req = header_result
+    }
+    if body is .Some(text) {
+        let body_bytes: Vec<u8> = []
+        body_bytes.push_str(text)
+        req = req.with_bytes_body(body_bytes)
+    }
+    req
+}
+
+/// Executes one HTTP request through the `http.Client` service with bounded
+/// retries (`max_retries` additional attempts on transport errors and
+/// retryable statuses, honoring `Retry-After`). Redirects are refused.
+/// Needs `{ http.Client, std.sys.Clock }`.
+pub fn do_http(
+    method: str,
+    url: str,
+    headers: Vec<KvPair>,
+    body: Option<str>,
+    max_retries: u64,
+    max_response_bytes: u64,
+) -> HttpResult needs { http.Client, std.sys.Clock } fails { AidError } {
+    let attempt: u64 = 0u64
+    loop {
+        let req: http.ClientRequest = build_request(method.clone(), url.clone(), headers.clone(), body.clone(), max_response_bytes)?
+        let response: Option<http.ClientResponse> = try {
+            .Some(http.Client.execute(req)?)
+        } catch {
+            e => .None,
+        }
+        if response is .None {
+            if attempt < max_retries {
+                sleep_ms(backoff_ms(attempt, .None))
+                attempt += 1u64
+                continue
+            }
+            fail AidError.with_cause(
+                .Network,
+                "HTTP request failed",
+                sanitize_message("${method} ${url}"),
+            )
+        }
+        if response is .Some(resp) {
+            let result: HttpResult = HttpResult {}
+            result.status = resp.status
+            let entries: [http.ClientHeader] = resp.headers.entries()
+            for i in 0..entries.len() {
+                let entry: http.ClientHeader = entries[i].clone()
+                let value: Vec<u8> = entry.value.clone()
+                result.headers.push(KvPair { key: entry.name.clone(), value: value.into_str_lossy() })
+            }
+            if resp.status >= 300u16 && resp.status < 400u16 {
+                fail AidError.new(.Network, "HTTP ${resp.status} redirect response received (redirects are disabled)")
+            }
+            let body_text: Option<str> = try {
+                .Some(resp.text()?)
+            } catch {
+                e => .None,
+            }
+            if body_text is .None {
+                fail AidError.new(.Network, "HTTP response body is not valid UTF-8")
+            }
+            if body_text is .Some(text) {
+                result.body = text
+            }
+            if is_retryable_status(result.status) && attempt < max_retries {
+                let ra_header: Option<str> = http_result_header(result.clone(), "Retry-After")
+                let ra_ms: Option<i64> = .None
+                if ra_header is .Some(raw) {
+                    ra_ms = parse_retry_after_ms(raw, now_ms())
+                }
+                sleep_ms(backoff_ms(attempt, ra_ms))
+                attempt += 1u64
+                continue
+            }
+            return result
+        }
+    }
+}

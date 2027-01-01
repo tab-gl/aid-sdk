@@ -138,6 +138,9 @@ pub struct AidSessionInfo {
     pub issued_at: Option<i64>,
     pub expires_at: Option<i64>,
     pub expires_in_seconds: Option<i64>,
+    pub seconds_remaining: Option<i64>,
+    pub can_refresh: bool,
+    pub expiring_soon: bool,
     pub is_expiring_soon: bool,
     pub is_expired: bool,
     pub has_refresh_token: bool,
@@ -166,6 +169,82 @@ pub struct AidAuthorizationRequest {
     pub nonce: String,
     pub code_verifier: String,
     pub code_challenge: String,
+}
+
+/// First-class waiting state of a device authorization poll.
+///
+/// `Pending` covers both browser approval and GitHub-style mobile
+/// verification (the signed-in Ace ID app confirms with a number match):
+/// on the wire both are `authorization_pending`, and the SDK must not
+/// treat a pending poll as an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DevicePollStatus {
+    Pending,
+    SlowDown,
+    ApprovedOnPhone,
+}
+
+impl DevicePollStatus {
+    /// Stable string form shared by every Ace ID SDK.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DevicePollStatus::Pending => "Pending",
+            DevicePollStatus::SlowDown => "SlowDown",
+            DevicePollStatus::ApprovedOnPhone => "ApprovedOnPhone",
+        }
+    }
+}
+
+/// Normalized RFC 8628 §3.2 device authorization response.
+///
+/// `device_code` is a secret: it is sent only to the token endpoint and
+/// must never be logged. `formatted_user_code` is the human-facing
+/// grouping (ABCD-1234) the provider's page shows; `expires_at` is Unix
+/// milliseconds derived from the reported `expires_in`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceAuthorization {
+    pub device_code: String,
+    pub user_code: String,
+    pub formatted_user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: String,
+    pub expires_in_seconds: f64,
+    pub expires_at: i64,
+    pub interval_seconds: f64,
+}
+
+/// One polling state transition delivered to the poll observer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DevicePollUpdate {
+    pub status: DevicePollStatus,
+    pub interval_seconds: f64,
+    pub expires_at: i64,
+}
+
+/// Options customizing a device token poll.
+#[derive(Clone, Default)]
+pub struct DevicePollOptions {
+    /// Observer invoked on every poll transition. A panicking observer
+    /// must not break the poll; observers should be cheap and non-blocking.
+    pub on_poll: Option<Arc<dyn Fn(DevicePollUpdate) + Send + Sync>>,
+    /// Overrides the provider-advertised poll interval.
+    pub interval_seconds: Option<f64>,
+}
+
+/// Options customizing sign-out. `revoke` defaults to `true`.
+#[derive(Debug, Clone, Copy)]
+pub struct AidSignOutOptions<'a> {
+    pub redirect_to: Option<&'a str>,
+    pub revoke: bool,
+}
+
+impl<'a> Default for AidSignOutOptions<'a> {
+    fn default() -> Self {
+        Self {
+            redirect_to: None,
+            revoke: true,
+        }
+    }
 }
 
 /// Result of exchanging an OAuth authorization callback.
@@ -215,6 +294,10 @@ pub struct DiscoveryDocument {
     #[serde(default)]
     pub end_session_endpoint: Option<String>,
     #[serde(default)]
+    pub device_authorization_endpoint: Option<String>,
+    #[serde(default)]
+    pub pushed_authorization_request_endpoint: Option<String>,
+    #[serde(default)]
     pub response_types_supported: Vec<String>,
     #[serde(default)]
     pub grant_types_supported: Vec<String>,
@@ -243,6 +326,8 @@ pub struct AidConfig {
     pub additional_redirect_origins: Vec<String>,
     pub allowed_signing_algorithms: Option<Vec<String>>,
     pub unknown_expiry_refresh_interval: Duration,
+    pub refresh_ahead_seconds: i64,
+    pub dpop: bool,
     pub debug: bool,
     pub logger: Option<Arc<dyn AidLogger>>,
     pub http_client: Option<reqwest::Client>,
@@ -271,6 +356,8 @@ impl AidConfig {
             additional_redirect_origins: Vec::new(),
             allowed_signing_algorithms: None,
             unknown_expiry_refresh_interval: Duration::from_secs(300),
+            refresh_ahead_seconds: 120,
+            dpop: false,
             debug: false,
             logger: None,
             http_client: None,
@@ -288,6 +375,7 @@ pub struct AidServerConfig {
     pub request_timeout: Duration,
     pub max_retries: u32,
     pub allowed_signing_algorithms: Option<Vec<String>>,
+    pub dpop: bool,
     pub debug: bool,
     pub logger: Option<Arc<dyn AidLogger>>,
     pub http_client: Option<reqwest::Client>,
@@ -307,6 +395,7 @@ impl AidServerConfig {
             request_timeout: Duration::from_secs(10),
             max_retries: 1,
             allowed_signing_algorithms: None,
+            dpop: false,
             debug: false,
             logger: None,
             http_client: None,

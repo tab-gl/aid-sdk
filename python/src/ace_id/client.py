@@ -13,12 +13,26 @@ from typing import Any, Callable, Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .discovery import DiscoveryCache
+from .device import (
+    DeviceAuthorization,
+    DevicePollUpdate,
+    device_error_from_payload,
+    parse_device_authorization,
+)
+from .dpop import (
+    DpopKeyPair,
+    authorization_scheme,
+    create_dpop_key_pair,
+    create_dpop_proof,
+    is_dpop_bound_token,
+)
 from .errors import (
     AIDAuthenticationError,
     AIDCallbackError,
     AIDConfigurationError,
     AIDDiscoveryError,
     AIDError,
+    AIDNetworkError,
     AIDProfileError,
     AIDStorageError,
     AIDTokenError,
@@ -231,6 +245,10 @@ def validate_aid_config(config: AIDConfig) -> AIDConfigReport:
         )
     if config.leeway_seconds < 0:
         checks.append(AIDConfigCheck("leeway-seconds", "fail", "leeway_seconds must be non-negative."))
+    if config.refresh_ahead_seconds < 0:
+        checks.append(
+            AIDConfigCheck("refresh-ahead-seconds", "fail", "refresh_ahead_seconds must be non-negative.")
+        )
     if config.clock_skew_seconds < 0:
         checks.append(
             AIDConfigCheck("clock-skew-seconds", "fail", "clock_skew_seconds must be non-negative.")
@@ -431,6 +449,14 @@ class AID:
         self._refresh_result: tuple[AIDSession | None, BaseException | None] = (None, None)
         self._profile_event: threading.Event | None = None
         self._profile_result: tuple[AIDUser | None, BaseException | None] = (None, None)
+        self._refresh_ahead_seconds = config.refresh_ahead_seconds
+        self._dpop = config.dpop
+        self._dpop_key_pair: DpopKeyPair | None = None
+        self._device_poll_active = False
+        self._device_poll_cancel = threading.Event()
+        self._proactive_timer: threading.Timer | None = None
+        self._destroyed = False
+        self._last_sign_out_revoked = False
 
         self._update_state_from_session(self.get_session())
 
@@ -480,9 +506,36 @@ class AID:
                 **auth_params,
             }
         )
-        auth_url = urlunsplit(
-            (parsed_auth.scheme, parsed_auth.netloc, parsed_auth.path, urlencode(query_items), "")
-        )
+        # PAR (RFC 9126): when discovery advertises a pushed endpoint, push the
+        # request there and open authorization_endpoint?request_uri=... instead
+        # of putting every parameter in the URL. The pushed parameters are
+        # identical; only the transport changes.
+        par_endpoint = discovery.get("pushed_authorization_request_endpoint")
+        if isinstance(par_endpoint, str) and par_endpoint:
+            resp, payload = _post_form_json(
+                par_endpoint,
+                query_items,
+                timeout_s=self._timeout_s,
+                error_message="Pushed authorization request failed",
+                transport=self._transport,
+            )
+            if not (200 <= resp.status < 300):
+                oauth_err = payload.get("error") if isinstance(payload.get("error"), str) else None
+                raise AIDTokenError(
+                    f"Pushed authorization request failed: HTTP {resp.status}", oauth_error=oauth_err
+                )
+            request_uri = payload.get("request_uri")
+            if not isinstance(request_uri, str) or not request_uri:
+                raise AIDTokenError('Pushed authorization response is missing "request_uri"')
+            par_query = dict(parse_qsl(parsed_auth.query, keep_blank_values=True))
+            par_query.update({"client_id": self._client_id, "request_uri": request_uri})
+            auth_url = urlunsplit(
+                (parsed_auth.scheme, parsed_auth.netloc, parsed_auth.path, urlencode(par_query), "")
+            )
+        else:
+            auth_url = urlunsplit(
+                (parsed_auth.scheme, parsed_auth.netloc, parsed_auth.path, urlencode(query_items), "")
+            )
         try:
             self._storage.set(self._transaction_key, json.dumps(tx))
         except Exception as exc:
@@ -561,6 +614,7 @@ class AID:
                     "client_id": self._client_id,
                     "code_verifier": tx["codeVerifier"],
                 },
+                headers=self._dpop_headers("POST", discovery["token_endpoint"]),
                 timeout_s=self._timeout_s,
                 error_message="Token endpoint request failed",
                 transport=self._transport,
@@ -611,6 +665,296 @@ class AID:
             raise
         finally:
             self._clear_transaction_for_state(params.state)
+
+    def request_device_authorization(
+        self, *, scope: str | None = None
+    ) -> DeviceAuthorization:
+        """Request a device authorization (RFC 8628 section 3.1).
+
+        The person types ``formatted_user_code`` at ``verification_uri`` on
+        any device. The returned ``device_code`` is a secret: send it only to
+        :meth:`poll_device_token` and never log it. There is no client secret
+        in this grant — this is a public client.
+        """
+        discovery = self._discovery.get(self._issuer)
+        endpoint = discovery.get("device_authorization_endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            endpoint = f"{self._issuer}/device/auth"
+        resp, payload = _post_form_json(
+            endpoint,
+            {"client_id": self._client_id, "scope": scope or self._scope},
+            headers=self._dpop_headers("POST", endpoint),
+            timeout_s=self._timeout_s,
+            error_message="Device authorization request failed",
+            transport=self._transport,
+        )
+        if not (200 <= resp.status < 300):
+            oauth_err = payload.get("error") if isinstance(payload.get("error"), str) else None
+            raise AIDTokenError(
+                f"Device authorization request failed: HTTP {resp.status}", oauth_error=oauth_err
+            )
+        authorization = parse_device_authorization(payload)
+        self._logger.info(
+            "device.requested",
+            "Device authorization requested",
+            {"expiresIn": authorization.expires_in, "intervalSeconds": authorization.interval_seconds},
+        )
+        return authorization
+
+    def poll_device_token(
+        self,
+        authorization: DeviceAuthorization,
+        *,
+        on_poll: Callable[[DevicePollUpdate], None] | None = None,
+        interval_seconds: float | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> AIDSession:
+        """Poll the token endpoint until the person approves (RFC 8628 section 3.4).
+
+        ``authorization_pending`` keeps polling at the current interval;
+        ``slow_down`` adds five seconds and keeps polling; ``access_denied``
+        and ``expired_token`` stop with a typed error. On success the ID
+        token is verified (issuer, audience, expiry — there is no nonce in
+        this grant), the session is built exactly as the code flow does,
+        stored, and emitted as authenticated. The session survives a restart
+        through the existing restore path.
+
+        Cancellation (via :meth:`cancel_device_authorization` or
+        ``cancel_event``) stops the in-flight poll and leaves no timer
+        behind; a late response after cancel never creates a session.
+        """
+        if not isinstance(authorization, DeviceAuthorization) or not authorization.device_code:
+            raise AIDConfigurationError("poll_device_token requires a DeviceAuthorization")
+        with self._lock:
+            if self._device_poll_active:
+                raise AIDAuthenticationError(
+                    "A device authorization poll is already in progress for this client"
+                )
+            if self._destroyed:
+                raise AIDAuthenticationError("AID client has been destroyed")
+            self._device_poll_active = True
+            internal_cancel = threading.Event()
+            self._device_poll_cancel = internal_cancel
+            epoch = self._session_epoch
+
+        def is_cancelled() -> bool:
+            return internal_cancel.is_set() or (cancel_event is not None and cancel_event.is_set())
+
+        def notify(status: str, interval: float) -> None:
+            if on_poll is None:
+                return
+            try:
+                on_poll(
+                    DevicePollUpdate(
+                        status=status,  # type: ignore[arg-type]
+                        interval_seconds=interval,
+                        expires_at=authorization.expires_at,
+                    )
+                )
+            except Exception:
+                # A poll observer must never break the poll.
+                pass
+
+        def sleep_cancellable(seconds: float) -> None:
+            deadline = time.monotonic() + max(0.0, seconds)
+            while True:
+                if is_cancelled():
+                    raise AIDNetworkError("Device authorization poll was cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                time.sleep(min(0.05, remaining))
+
+        interval = float(
+            interval_seconds if interval_seconds is not None else authorization.interval_seconds
+        )
+        try:
+            discovery = self._discovery.get(self._issuer)
+            jwks_uri = discovery.get("jwks_uri")
+            if not isinstance(jwks_uri, str) or not jwks_uri:
+                raise AIDDiscoveryError(
+                    'Discovery document is missing "jwks_uri" (required to verify the ID token)'
+                )
+            notify("Pending", interval)
+            while True:
+                if is_cancelled():
+                    raise AIDNetworkError("Device authorization poll was cancelled")
+                if time.time() * 1000.0 >= authorization.expires_at:
+                    raise AIDTokenError(
+                        "Device authorization expired before approval; request a new code",
+                        oauth_error="expired_token",
+                    )
+                with self._lock:
+                    if self._session_epoch != epoch or self._destroyed:
+                        raise AIDAuthenticationError(
+                            "Session ended while the device authorization poll was in progress"
+                        )
+                resp, payload = _post_form_json(
+                    discovery["token_endpoint"],
+                    {
+                        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code": authorization.device_code,
+                        "client_id": self._client_id,
+                    },
+                    headers=self._dpop_headers("POST", discovery["token_endpoint"]),
+                    timeout_s=self._timeout_s,
+                    error_message="Device token request failed",
+                    transport=self._transport,
+                )
+                if 200 <= resp.status < 300:
+                    if is_cancelled():
+                        raise AIDAuthenticationError(
+                            "Device authorization poll was cancelled before the session could be saved"
+                        )
+                    tokens = _parse_token_response(resp, payload)
+                    if not tokens.id_token:
+                        raise AIDTokenError('Token response is missing "id_token"')
+                    claims = verify_id_token(
+                        id_token=tokens.id_token,
+                        jwks_uri=jwks_uri,
+                        issuer=discovery["issuer"],
+                        audience=self._client_id,
+                        nonce=None,
+                        nonce_required=False,
+                        clock_tolerance_seconds=self._clock_skew_seconds,
+                        algorithms=resolve_signing_algorithms(
+                            discovery.get("id_token_signing_alg_values_supported"), self._allowed_algs
+                        ),
+                        jwks_cache=self._jwks_cache,
+                    )
+                    with self._lock:
+                        if self._session_epoch != epoch or self._destroyed or is_cancelled():
+                            raise AIDAuthenticationError(
+                                "Device authorization poll was cancelled before the session could be saved"
+                            )
+                        auth_time = claims.get("auth_time")
+                        session = AIDSession(
+                            user=user_from_claims(claims),
+                            tokens=tokens,
+                            auth_time=int(auth_time)
+                            if isinstance(auth_time, (int, float)) and not isinstance(auth_time, bool)
+                            else None,
+                            issuer=self._issuer,
+                            client_id=self._client_id,
+                        )
+                        self._verified_claims_cache = (tokens.id_token, dict(claims))
+                    self._save_session(session, force=True)
+                    notify("ApprovedOnPhone", interval)
+                    self._emit_event("login", {"session": session, "method": "device"})
+                    self._logger.info(
+                        "device.completed", "Device authorization completed", {"subject": session.user.sub}
+                    )
+                    return session
+                device_error = device_error_from_payload(payload)
+                if device_error == "authorization_pending":
+                    sleep_cancellable(interval)
+                    continue
+                if device_error == "slow_down":
+                    interval += 5.0
+                    notify("SlowDown", interval)
+                    sleep_cancellable(interval)
+                    continue
+                if device_error == "access_denied":
+                    raise AIDTokenError(
+                        "Device authorization was denied by the user", oauth_error="access_denied"
+                    )
+                if device_error == "expired_token":
+                    raise AIDTokenError(
+                        "Device authorization expired before approval; request a new code",
+                        oauth_error="expired_token",
+                    )
+                oauth_err = payload.get("error") if isinstance(payload.get("error"), str) else None
+                raise AIDTokenError(
+                    f"Device token request failed: HTTP {resp.status}", oauth_error=oauth_err
+                )
+        finally:
+            with self._lock:
+                self._device_poll_active = False
+                if self._device_poll_cancel is internal_cancel:
+                    self._device_poll_cancel = threading.Event()
+
+    def cancel_device_authorization(self) -> bool:
+        """Cancel an in-flight device authorization poll.
+
+        Stops the in-flight poll and leaves no timer behind. Returns ``True``
+        when a poll was cancelled, ``False`` when none was in flight. A late
+        response after cancel never creates a session.
+        """
+        with self._lock:
+            if not self._device_poll_active:
+                return False
+            self._device_poll_cancel.set()
+            return True
+
+    def import_session(
+        self, tokens: AIDTokens, user: AIDUser | None = None
+    ) -> AIDSession:
+        """Adopt tokens obtained outside the SDK (device grant, native SSO, migration).
+
+        The ``id_token`` is verified against the issuer JWKS and refused when
+        its ``aud`` is not this client. The session is stored through the
+        normal path so it survives a restart. When ``user`` is omitted, the
+        user is derived from the verified claims.
+        """
+        if not isinstance(tokens, AIDTokens) or not tokens.access_token:
+            raise AIDConfigurationError("import_session requires tokens with an access_token")
+        if not tokens.id_token:
+            raise AIDTokenError('import_session requires an "id_token" to verify')
+        discovery = self._discovery.get(self._issuer)
+        jwks_uri = discovery.get("jwks_uri")
+        if not isinstance(jwks_uri, str) or not jwks_uri:
+            raise AIDDiscoveryError(
+                'Discovery document is missing "jwks_uri" (required to verify the ID token)'
+            )
+        claims = verify_id_token(
+            id_token=tokens.id_token,
+            jwks_uri=jwks_uri,
+            issuer=discovery["issuer"],
+            audience=self._client_id,
+            nonce=None,
+            nonce_required=False,
+            clock_tolerance_seconds=self._clock_skew_seconds,
+            algorithms=resolve_signing_algorithms(
+                discovery.get("id_token_signing_alg_values_supported"), self._allowed_algs
+            ),
+            jwks_cache=self._jwks_cache,
+        )
+        if user is not None and user.sub != claims.get("sub"):
+            raise AIDTokenError("Imported user subject does not match the ID token subject")
+        auth_time = claims.get("auth_time")
+        session = AIDSession(
+            user=user if user is not None else user_from_claims(claims),
+            tokens=tokens,
+            auth_time=int(auth_time)
+            if isinstance(auth_time, (int, float)) and not isinstance(auth_time, bool)
+            else None,
+            issuer=self._issuer,
+            client_id=self._client_id,
+        )
+        with self._lock:
+            self._verified_claims_cache = (tokens.id_token, dict(claims))
+        self._save_session(session, force=True)
+        self._emit_event("login", {"session": session, "method": "import"})
+        self._logger.info(
+            "session.imported", "Session imported from external tokens", {"subject": session.user.sub}
+        )
+        return session
+
+    def _get_dpop_key_pair(self) -> DpopKeyPair:
+        with self._lock:
+            if self._dpop_key_pair is None:
+                self._dpop_key_pair = create_dpop_key_pair()
+            return self._dpop_key_pair
+
+    def _dpop_proof(self, http_method: str, http_url: str) -> str:
+        return create_dpop_proof(
+            self._get_dpop_key_pair(), http_method=http_method, http_url=http_url
+        )
+
+    def _dpop_headers(self, http_method: str, http_url: str) -> dict[str, str]:
+        if not self._dpop:
+            return {}
+        return {"DPoP": self._dpop_proof(http_method, http_url)}
 
     def get_session(self) -> AIDSession | None:
         try:
@@ -680,6 +1024,8 @@ class AID:
     def on_auth_state_change(self, listener: Callable[[AIDSessionState], None]) -> Callable[[], None]:
         with self._lock:
             self._state_listeners.append(listener)
+        # A foreground observer arms proactive refresh (expiresAt - ahead).
+        self._schedule_proactive_refresh()
         try:
             listener(self.get_auth_state())
         except Exception:
@@ -689,6 +1035,7 @@ class AID:
             with self._lock:
                 if listener in self._state_listeners:
                     self._state_listeners.remove(listener)
+            self._schedule_proactive_refresh()
 
         return unsubscribe
 
@@ -886,9 +1233,30 @@ class AID:
                     self._profile_event = None
             ev.set()
 
-    def sign_out(self, *, redirect_to: str | None = None) -> str | None:
-        """Clear local session, best-effort revoke refresh token, and return logout URL if applicable."""
+    @property
+    def last_sign_out_revoked(self) -> bool:
+        """Whether the most recent :meth:`sign_out` revocation succeeded.
+
+        ``sign_out`` historically returns the provider logout URL, so the
+        revocation outcome is reported here instead of changing that return
+        type. ``False`` when revocation was skipped (``revoke=False``, no
+        refresh token, or no revocation endpoint) or failed.
+        """
+        return self._last_sign_out_revoked
+
+    def sign_out(
+        self, *, redirect_to: str | None = None, revoke: bool = True
+    ) -> str | None:
+        """Clear local session, best-effort revoke refresh token, and return logout URL if applicable.
+
+        ``revoke`` defaults to ``True``: the refresh token (and any in-flight
+        device grant) is revoked at the revocation endpoint before storage is
+        cleared. Whether revocation succeeded is reported by
+        :attr:`last_sign_out_revoked`. Local sign-out always completes even
+        when revocation fails.
+        """
         session = self.get_session()
+        self.cancel_device_authorization()
         self._clear_session("local")
         self._storage.remove(self._transaction_key)
         safe_redirect = (
@@ -900,19 +1268,31 @@ class AID:
         try:
             discovery = self._discovery.get(self._issuer)
             revocation_ep = discovery.get("revocation_endpoint")
-            if isinstance(revocation_ep, str) and session and session.tokens.refresh_token:
+            self._last_sign_out_revoked = False
+            if (
+                revoke
+                and isinstance(revocation_ep, str)
+                and session
+                and session.tokens.refresh_token
+            ):
                 try:
-                    _post_form_json(
+                    resp, _payload = _post_form_json(
                         revocation_ep,
                         {
                             "token": session.tokens.refresh_token,
                             "client_id": self._client_id,
                             "token_type_hint": "refresh_token",
                         },
+                        headers=self._dpop_headers("POST", revocation_ep),
                         timeout_s=self._timeout_s,
                         error_message="Token revocation failed",
                         transport=self._transport,
                     )
+                    self._last_sign_out_revoked = 200 <= resp.status < 300
+                    if not self._last_sign_out_revoked:
+                        self._logger.warn(
+                            "logout.revoke_failed", "Token revocation failed; local session cleared"
+                        )
                 except Exception:
                     self._logger.warn("logout.revoke_failed", "Token revocation failed; local session cleared")
             ep = discovery.get("end_session_endpoint")
@@ -931,8 +1311,10 @@ class AID:
             return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(q), ""))
         return safe_redirect
 
-    def logout(self, *, redirect_to: str | None = None) -> str | None:
-        return self.sign_out(redirect_to=redirect_to)
+    def logout(
+        self, *, redirect_to: str | None = None, revoke: bool = True
+    ) -> str | None:
+        return self.sign_out(redirect_to=redirect_to, revoke=revoke)
 
     def authorized_request(
         self,
@@ -946,7 +1328,11 @@ class AID:
         timeout_s: float | None = None,
         max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     ) -> HttpResponse:
-        """Send an HTTP request attaching Bearer token ONLY to allowlisted origins, retrying once on 401."""
+        """Attach the access token ONLY to allowlisted origins, retrying once on 401.
+
+        A DPoP-bound token is sent with the ``DPoP`` scheme (plus a fresh
+        proof when DPoP is enabled); other tokens use ``Bearer``.
+        """
         origins = {
             url_origin(urlsplit(o))
             for o in (allowed_origins if allowed_origins is not None else [self._redirect_uri])
@@ -969,10 +1355,19 @@ class AID:
                 max_bytes=max_bytes, transport=self._transport,
             )
 
+        def auth_headers(access_token: str) -> dict[str, str]:
+            current = self.get_session()
+            scheme = authorization_scheme(current.tokens.token_type if current else None)
+            return {
+                **req_headers,
+                "Authorization": f"{scheme} {access_token}",
+                **self._dpop_headers(method.upper(), url),
+            }
+
         first = request_with_retry(
             method,
             url,
-            headers={**req_headers, "Authorization": f"Bearer {token}"},
+            headers=auth_headers(token),
             body=body,
             timeout_s=effective_timeout,
             max_bytes=max_bytes,
@@ -989,7 +1384,7 @@ class AID:
         return request_with_retry(
             method,
             url,
-            headers={**req_headers, "Authorization": f"Bearer {refreshed}"},
+            headers=auth_headers(refreshed),
             body=body,
             timeout_s=effective_timeout,
             max_bytes=max_bytes,
@@ -1029,9 +1424,15 @@ class AID:
 
     def destroy(self) -> None:
         with self._lock:
+            self._destroyed = True
             self._state_listeners.clear()
             self._event_listeners.clear()
             self._verified_claims_cache = None
+            timer = self._proactive_timer
+            self._proactive_timer = None
+        if timer is not None:
+            timer.cancel()
+        self.cancel_device_authorization()
 
     def _perform_refresh(self) -> AIDSession:
         session = self.get_session()
@@ -1062,6 +1463,7 @@ class AID:
             resp, payload = _post_form_json(
                 discovery["token_endpoint"],
                 form,
+                headers=self._dpop_headers("POST", discovery["token_endpoint"]),
                 timeout_s=self._timeout_s,
                 error_message="Token refresh request failed",
                 transport=self._transport,
@@ -1134,11 +1536,17 @@ class AID:
         access_token = self.get_valid_access_token()
         if not access_token:
             raise AIDAuthenticationError("No usable access token for the profile request")
+        current = self.get_session() or session
+        profile_headers = {
+            "Authorization": f"{authorization_scheme(current.tokens.token_type)} {access_token}",
+            "Accept": "application/json",
+            **self._dpop_headers("GET", ep),
+        }
         try:
             resp = request_with_retry(
                 "GET",
                 ep,
-                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+                headers=profile_headers,
                 timeout_s=self._timeout_s,
                 max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
                 retry=RetryPolicy(max_retries=self._max_retries),
@@ -1224,7 +1632,60 @@ class AID:
                 fn(next_state)
             except Exception:
                 pass
+        self._schedule_proactive_refresh()
         return next_state
+
+    def _schedule_proactive_refresh(self) -> None:
+        """(Re)arm the single proactive-refresh timer for the current session.
+
+        When a foreground observer is attached, refresh at
+        ``expires_at - refresh_ahead_seconds`` through the same single-flight
+        refresh lock, so calls never block on a refresh. This extends the
+        existing state-change path rather than adding a second scheduler;
+        the timer is a daemon so it never keeps a process alive.
+        """
+        with self._lock:
+            timer = self._proactive_timer
+            self._proactive_timer = None
+            listener_count = len(self._state_listeners)
+            destroyed = self._destroyed
+            status = self._state.status
+        if timer is not None:
+            timer.cancel()
+        if (
+            destroyed
+            or listener_count == 0
+            or self._refresh_ahead_seconds <= 0
+            or status == "refresh-failed"
+        ):
+            return
+        session = self.get_session()
+        if not session or not session.tokens.refresh_token:
+            return
+        expires_at = session.tokens.expires_at
+        if expires_at is None or not math.isfinite(expires_at) or expires_at <= 0:
+            return
+        delay = expires_at / 1000.0 - self._refresh_ahead_seconds - time.time()
+        new_timer = threading.Timer(max(0.0, delay), self._run_proactive_refresh)
+        new_timer.daemon = True
+        with self._lock:
+            if self._destroyed:
+                return
+            self._proactive_timer = new_timer
+        new_timer.start()
+
+    def _run_proactive_refresh(self) -> None:
+        with self._lock:
+            self._proactive_timer = None
+            listener_count = len(self._state_listeners)
+        if self._destroyed or listener_count == 0:
+            return
+        try:
+            self.refresh()
+        except Exception as exc:
+            # _perform_refresh already emitted the error event and recorded
+            # the refresh-failed state; log one line for operators.
+            self._logger.warn("proactive_refresh.failed", "Proactive token refresh failed", {"error": exc})
 
     def _emit_event(self, event: str, payload: dict[str, Any]) -> None:
         with self._lock:
@@ -1308,6 +1769,19 @@ class AIDServer:
         self._jwks_cache = jwks_cache or JwksCache(
             timeout_s=config.request_timeout_s, transport=transport
         )
+        self._dpop = config.dpop
+        self._dpop_key_pair: DpopKeyPair | None = None
+
+    def _dpop_headers(self, http_method: str, http_url: str) -> dict[str, str]:
+        if not self._dpop:
+            return {}
+        if self._dpop_key_pair is None:
+            self._dpop_key_pair = create_dpop_key_pair()
+        return {
+            "DPoP": create_dpop_proof(
+                self._dpop_key_pair, http_method=http_method, http_url=http_url
+            )
+        }
 
     def _basic_header(self) -> str:
         raw = f"{self._client_id}:{self._client_secret}".encode("utf-8")
@@ -1370,7 +1844,10 @@ class AIDServer:
         resp, payload = _post_form_json(
             doc["token_endpoint"],
             form,
-            headers={"Authorization": self._basic_header()},
+            headers={
+                "Authorization": self._basic_header(),
+                **self._dpop_headers("POST", doc["token_endpoint"]),
+            },
             timeout_s=self._timeout_s,
             error_message="Token endpoint request failed",
             transport=self._transport,
@@ -1421,14 +1898,18 @@ class AIDServer:
         resp, payload = _post_form_json(
             doc["token_endpoint"],
             form,
-            headers={"Authorization": self._basic_header()},
+            headers={
+                "Authorization": self._basic_header(),
+                **self._dpop_headers("POST", doc["token_endpoint"]),
+            },
             timeout_s=self._timeout_s,
             error_message="Token refresh request failed",
             transport=self._transport,
         )
         return _parse_token_response(resp, payload, previous_refresh_token=refresh_token)
 
-    def user_info(self, access_token: str) -> AIDUser:
+    def user_info(self, access_token: str, *, token_type: str | None = None) -> AIDUser:
+        """Fetch UserInfo; a DPoP-bound token uses the ``DPoP`` scheme/proof."""
         if not access_token:
             raise AIDAuthenticationError("access_token is required")
         doc = self.discovery()
@@ -1439,7 +1920,11 @@ class AIDServer:
             resp = request_with_retry(
                 "GET",
                 ep,
-                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+                headers={
+                    "Authorization": f"{authorization_scheme(token_type)} {access_token}",
+                    "Accept": "application/json",
+                    **self._dpop_headers("GET", ep),
+                },
                 timeout_s=self._timeout_s,
                 max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
                 retry=RetryPolicy(max_retries=1),

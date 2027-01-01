@@ -1,0 +1,658 @@
+/// OpenID Connect primitives: issuer discovery, signing-algorithm
+/// resolution, ID token claim validation, JWKS-backed signature
+/// verification (via `pkg/jwt`'s external-verifier callback, since its
+/// built-in verifier is HMAC/EdDSA-only), PKCE, token-response
+/// normalization, and AES-256-GCM sealed payloads for transactions.
+namespace ace_id
+
+/// Advertised provider endpoints (empty string when not advertised).
+pub struct Discovery {
+    pub issuer: str = "",
+    pub authorization_endpoint: str = "",
+    pub token_endpoint: str = "",
+    pub jwks_uri: str = "",
+    pub userinfo_endpoint: str = "",
+    pub revocation_endpoint: str = "",
+    pub end_session_endpoint: str = "",
+    pub pushed_authorization_request_endpoint: str = "",
+    pub device_authorization_endpoint: str = "",
+    pub signing_algs: Vec<str> = [],
+}
+
+pub const DEFAULT_SIGNING_ALGS: [str; 10] = [
+    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512",
+    "ES256", "ES384", "ES512", "EdDSA",
+];
+
+priv fn str_list_contains(list: Vec<str>, value: str) -> bool {
+    for i in 0..list.len() {
+        if list[i] == value { return true }
+    }
+    false
+}
+
+/// Intersects provider-advertised algorithms with the configured allowlist
+/// (defaulting to the asymmetric set). Symmetric/`none` entries in an
+/// explicit allowlist are a configuration error; an empty intersection is
+/// a token error, mirroring the Go SDK.
+pub fn resolve_signing_algorithms(advertised: Vec<str>, allowed: Vec<str>) -> Vec<str> fails { AidError } {
+    let defaults: Vec<str> = []
+    for i in 0..DEFAULT_SIGNING_ALGS.len() {
+        defaults.push(DEFAULT_SIGNING_ALGS[i].clone())
+    }
+    let allow: Vec<str> = if allowed.len() == 0u64 { defaults.clone() } else { allowed.clone() }
+    for i in 0..allow.len() {
+        if !str_list_contains(defaults.clone(), allow[i].clone()) {
+            fail AidError.new(.Configuration, "Unsupported or non-asymmetric signing algorithm \"${allow[i]}\"")
+        }
+    }
+    if advertised.len() == 0u64 { return allow }
+    let resolved: Vec<str> = []
+    for i in 0..advertised.len() {
+        let alg: str = advertised[i].clone()
+        if str_list_contains(allow.clone(), alg.clone()) && !str_list_contains(resolved.clone(), alg.clone()) {
+            resolved.push(alg)
+        }
+    }
+    if resolved.len() == 0u64 {
+        fail AidError.new(.Token, "Identity provider does not advertise any accepted asymmetric ID token signing algorithm")
+    }
+    resolved
+}
+
+/// Discovery cache TTL from a `Cache-Control` header: `no-store`/`no-cache`
+/// disable caching; `max-age` lowers (never raises) the default TTL.
+pub fn discovery_ttl_from_headers(cache_control: str, default_ms: i64) -> i64 {
+    let lower: str = lower_ascii(cache_control.clone())
+    if contains_ci(lower.clone(), "no-store") || contains_ci(lower.clone(), "no-cache") {
+        return 0i64
+    }
+    let at: Option<u64> = index_of(lower.clone(), "max-age=")
+    if at is .Some(start) {
+        let end: u64 = start + 8u64
+        let b: [u8] = lower.clone()
+        while end < b.len() && b[end] >= 48u8 && b[end] <= 57u8 {
+            end += 1u64
+        }
+        let seconds: Option<i64> = parse_i64_text(lower[start + 8u64..end])
+        if seconds is .Some(s) {
+            let ms: i64 = s * 1_000i64
+            if ms < default_ms { return ms }
+            return default_ms
+        }
+    }
+    default_ms
+}
+
+priv fn endpoint_field(doc: std.json.Value, key: str, issuer: str) -> str fails { AidError } {
+    let value: Option<str> = jget_str(doc, key)
+    if value is .None { return "" }
+    if value is .Some(url) {
+        if !is_safe_endpoint(url.clone(), issuer.clone()) {
+            fail AidError.new(.Discovery, "discovery document has an invalid \"${key}\" endpoint")
+        }
+        return url
+    }
+    ""
+}
+
+/// Fetches `{issuer}/.well-known/openid-configuration`, checks the document
+/// issuer against the normalized issuer, and validates every advertised
+/// endpoint. Returns the discovery document and its cache TTL in ms.
+pub fn fetch_discovery(
+    issuer_normalized: str,
+    max_retries: u64,
+    default_ttl_ms: i64,
+) -> (Discovery, i64) needs { http.Client, std.sys.Clock } fails { AidError } {
+    let url: str = "${issuer_normalized}/.well-known/openid-configuration"
+    let accept: Vec<KvPair> = []
+    accept.push(KvPair { key: "Accept", value: "application/json" })
+    let resp: HttpResult = do_http("GET", url.clone(), accept, .None, max_retries, MAX_RESPONSE_BYTES)?
+    if resp.status != 200u16 {
+        fail AidError.new(.Discovery, "discovery request failed with HTTP ${resp.status}")
+    }
+    let parsed: Option<std.json.Value> = parse_value(resp.body.clone())
+    if parsed is .None {
+        fail AidError.new(.Discovery, "discovery document is not valid JSON")
+    }
+    let doc: Discovery = Discovery {}
+    let ttl: i64 = default_ttl_ms
+    if parsed is .Some(root) {
+        let doc_issuer: Option<str> = jget_str(root.clone(), "issuer")
+        if doc_issuer is .None {
+            fail AidError.new(.Discovery, "discovery document is missing \"issuer\"")
+        }
+        if doc_issuer is .Some(raw_issuer) {
+            let normalized_doc: Option<str> = normalize_issuer(raw_issuer.clone())
+            if normalized_doc is .None || (normalized_doc ?? "") != issuer_normalized {
+                fail AidError.new(.Discovery, "discovery document issuer does not match the configured issuer")
+            }
+            doc.issuer = issuer_normalized.clone()
+        }
+        doc.authorization_endpoint = endpoint_field(root.clone(), "authorization_endpoint", issuer_normalized.clone())?
+        doc.token_endpoint = endpoint_field(root.clone(), "token_endpoint", issuer_normalized.clone())?
+        doc.jwks_uri = endpoint_field(root.clone(), "jwks_uri", issuer_normalized.clone())?
+        doc.userinfo_endpoint = endpoint_field(root.clone(), "userinfo_endpoint", issuer_normalized.clone())?
+        doc.revocation_endpoint = endpoint_field(root.clone(), "revocation_endpoint", issuer_normalized.clone())?
+        doc.end_session_endpoint = endpoint_field(root.clone(), "end_session_endpoint", issuer_normalized.clone())?
+        doc.pushed_authorization_request_endpoint = endpoint_field(root.clone(), "pushed_authorization_request_endpoint", issuer_normalized.clone())?
+        doc.device_authorization_endpoint = endpoint_field(root.clone(), "device_authorization_endpoint", issuer_normalized.clone())?
+        let algs: Option<std.json.Value> = jget(root.clone(), "id_token_signing_alg_values_supported")
+        if algs is .Some(list) {
+            for i in 0..jlen(list.clone()) {
+                let entry: Option<std.json.Value> = jat(list.clone(), i)
+                if entry is .Some(v) {
+                    let text: Option<str> = v.as_str()
+                    if text is .Some(t) { doc.signing_algs.push(t) }
+                }
+            }
+        }
+        let cache_control: Option<str> = http_result_header(resp.clone(), "Cache-Control")
+        ttl = discovery_ttl_from_headers(cache_control ?? "", default_ttl_ms)
+    }
+    (doc, ttl)
+}
+
+/// Options for ID token claim validation.
+pub struct ClaimsOptions {
+    pub issuer: str = "",
+    pub audience: str = "",
+    pub nonce: str = "",
+    pub nonce_required: bool = false,
+    pub max_age_seconds: i64 = -1,
+    pub now_seconds: i64 = 0,
+    pub clock_skew_seconds: i64 = 60,
+}
+
+/// Validates verified ID token claims (OIDC Core §3.1.3.7 as in the other
+/// SDKs). Returns `.None` when valid, else the failure message.
+pub fn validate_id_token_claims(claims: std.json.Value, opts: ClaimsOptions) -> Option<str> {
+    let iss: Option<str> = jget_str(claims.clone(), "iss")
+    if iss is .None {
+        return .Some("ID token has an invalid issuer claim")
+    }
+    if iss is .Some(iss_text) {
+        let normalized_claim: Option<str> = normalize_issuer(iss_text.clone())
+        let normalized_expected: Option<str> = normalize_issuer(opts.issuer.clone())
+        if normalized_claim is .None || normalized_expected is .None {
+            return .Some("ID token has an invalid issuer claim")
+        }
+        if (normalized_claim ?? "") != (normalized_expected ?? "") {
+            return .Some("ID token issuer does not match the configured issuer")
+        }
+    }
+    let sub: Option<str> = jget_str(claims.clone(), "sub")
+    if sub is .None || (sub ?? "").len() == 0u64 {
+        return .Some("ID token is missing \"sub\"")
+    }
+    let aud: Option<std.json.Value> = jget(claims.clone(), "aud")
+    if aud is .None {
+        return .Some("ID token is missing a valid \"aud\" claim")
+    }
+    if aud is .Some(aud_value) {
+        if aud_value.is_str() {
+            if (aud_value.as_str() ?? "") != opts.audience.clone() {
+                return .Some("ID token audience does not match clientID")
+            }
+        } else if aud_value.is_array() {
+            let found: bool = false
+            for i in 0..jlen(aud_value.clone()) {
+                let item: Option<std.json.Value> = jat(aud_value.clone(), i)
+                if item is .Some(entry) {
+                    if (entry.as_str() ?? "") == opts.audience.clone() { found = true }
+                }
+            }
+            if !found {
+                return .Some("ID token audience does not include clientID")
+            }
+            if jlen(aud_value.clone()) > 1u64 {
+                let azp: Option<str> = jget_str(claims.clone(), "azp")
+                if (azp ?? "") != opts.audience.clone() {
+                    return .Some("Multi-audience ID token must have matching \"azp\" claim")
+                }
+            }
+        } else {
+            return .Some("ID token is missing a valid \"aud\" claim")
+        }
+    }
+    let azp_raw: Option<std.json.Value> = jget(claims.clone(), "azp")
+    if azp_raw is .Some(azp_value) {
+        if !azp_value.is_str() || (azp_value.as_str() ?? "") != opts.audience.clone() {
+            return .Some("ID token \"azp\" does not match clientID")
+        }
+    }
+    let skew: f64 = if opts.clock_skew_seconds > 0i64 {
+        opts.clock_skew_seconds.to_f64()
+    } else {
+        0.0
+    }
+    let now: f64 = opts.now_seconds.to_f64()
+    let exp: Option<f64> = jget_f64(claims.clone(), "exp")
+    if exp is .None {
+        return .Some("ID token is missing numeric \"exp\"")
+    }
+    if exp is .Some(exp_value) {
+        if !std.f64.is_finite(exp_value) || now - skew >= exp_value {
+            return .Some("ID token has expired")
+        }
+    }
+    let iat: Option<f64> = jget_f64(claims.clone(), "iat")
+    if iat is .None {
+        return .Some("ID token is missing numeric \"iat\"")
+    }
+    if iat is .Some(iat_value) {
+        if iat_value > now + skew {
+            return .Some("ID token \"iat\" is in the future")
+        }
+    }
+    let nbf_raw: Option<std.json.Value> = jget(claims.clone(), "nbf")
+    if nbf_raw is .Some(_) {
+        let nbf: Option<f64> = jget_f64(claims.clone(), "nbf")
+        if nbf is .None {
+            return .Some("ID token \"nbf\" claim must be a finite number")
+        }
+        if nbf is .Some(nbf_value) {
+            if !std.f64.is_finite(nbf_value) {
+                return .Some("ID token \"nbf\" claim must be a finite number")
+            }
+            if now + skew < nbf_value {
+                return .Some("ID token is not yet valid (nbf)")
+            }
+        }
+    }
+    if opts.nonce.len() > 0u64 {
+        let claim_nonce: Option<str> = jget_str(claims.clone(), "nonce")
+        if opts.nonce_required && (claim_nonce is .None || (claim_nonce ?? "").len() == 0u64) {
+            return .Some("ID token is missing expected \"nonce\"")
+        }
+        if claim_nonce is .Some(cn) {
+            let a: [u8] = cn
+            let b: [u8] = opts.nonce.clone()
+            if !ct_equal(a, b) {
+                return .Some("ID token \"nonce\" mismatch")
+            }
+        }
+    } else if opts.nonce_required {
+        return .Some("Expected nonce is required for ID token verification")
+    }
+    if opts.max_age_seconds >= 0i64 {
+        let auth_time: Option<f64> = jget_f64(claims.clone(), "auth_time")
+        if auth_time is .None {
+            return .Some("ID token is missing \"auth_time\" required by max_age")
+        }
+        if auth_time is .Some(at_value) {
+            if at_value > now + skew {
+                return .Some("ID token \"auth_time\" is in the future")
+            }
+            if now - at_value > opts.max_age_seconds.to_f64() + skew {
+                return .Some("ID token \"auth_time\" exceeds requested max_age")
+            }
+        }
+    }
+    .None
+}
+
+/// An integer claim as `i64` (0 when absent/non-integral), for session
+/// bookkeeping fields such as `auth_time`.
+pub fn int_from_claims(claims: std.json.Value, key: str) -> i64 {
+    jget_i64(claims, key) ?? 0i64
+}
+
+/// One JWK from a JWKS document (string fields only).
+pub struct JwkKey {
+    pub kid: str = "",
+    pub kty: str = "",
+    pub alg: str = "",
+    pub use_: str = "",
+    pub n: str = "",
+    pub e: str = "",
+    pub x: str = "",
+    pub y: str = "",
+    pub crv: str = "",
+}
+
+/// Keys in a JWKS document whose `kid` matches (all keys when `kid` is empty).
+pub fn find_jwk_keys(jwks_json: str, kid: str) -> Vec<JwkKey> {
+    let out: Vec<JwkKey> = []
+    let parsed: Option<std.json.Value> = parse_value(jwks_json.clone())
+    if parsed is .Some(root) {
+        let keys: Option<std.json.Value> = jget(root.clone(), "keys")
+        if keys is .Some(list) {
+            for i in 0..jlen(list.clone()) {
+                let entry: Option<std.json.Value> = jat(list.clone(), i)
+                if entry is .Some(obj) {
+                    let key: JwkKey = JwkKey {}
+                    key.kid = jget_str(obj.clone(), "kid") ?? ""
+                    key.kty = jget_str(obj.clone(), "kty") ?? ""
+                    key.alg = jget_str(obj.clone(), "alg") ?? ""
+                    key.use_ = jget_str(obj.clone(), "use") ?? ""
+                    key.n = jget_str(obj.clone(), "n") ?? ""
+                    key.e = jget_str(obj.clone(), "e") ?? ""
+                    key.x = jget_str(obj.clone(), "x") ?? ""
+                    key.y = jget_str(obj.clone(), "y") ?? ""
+                    key.crv = jget_str(obj, "crv") ?? ""
+                    if kid.len() == 0u64 || key.kid == kid.clone() {
+                        out.push(key)
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn header_has_forbidden(header_json: str) -> bool {
+    let forbidden: [str; 5] = ["jwk", "jku", "x5u", "x5c", "crit"]
+    let parsed: Option<std.json.Value> = parse_value(header_json.clone())
+    if parsed is .None { return true }
+    if parsed is .Some(root) {
+        let keys: Vec<str> = jkeys(root.clone())
+        for i in 0..keys.len() {
+            for k in 0..forbidden.len() {
+                if keys[i] == forbidden[k] { return true }
+            }
+        }
+        return false
+    }
+    true
+}
+
+priv fn key_matches_policy(key: JwkKey, alg: str) -> bool {
+    if key.use_.len() > 0u64 && key.use_ != "sig" { return false }
+    if key.alg.len() > 0u64 && key.alg != alg.clone() { return false }
+    true
+}
+
+priv fn verify_with_key(key: JwkKey, alg: str, signing_input: [u8], signature: [u8]) -> bool {
+    if !key_matches_policy(key.clone(), alg.clone()) { return false }
+    if key.kty == "RSA" {
+        if key.n.len() == 0u64 || key.e.len() == 0u64 { return false }
+        let n_bytes: Option<Vec<u8>> = b64url_decode(key.n.clone())
+        let e_bytes: Option<Vec<u8>> = b64url_decode(key.e.clone())
+        if n_bytes is .None || e_bytes is .None { return false }
+        if n_bytes is .Some(n) {
+            if e_bytes is .Some(e) {
+                if alg == "RS256" || alg == "RS384" || alg == "RS512" {
+                    return rsa_verify_pkcs1(alg.clone(), n.view_of(), e.view_of(), signature, signing_input)
+                }
+                if alg == "PS256" || alg == "PS384" || alg == "PS512" {
+                    return rsa_verify_pss(alg.clone(), n.view_of(), e.view_of(), signature, signing_input)
+                }
+            }
+        }
+        return false
+    }
+    if key.kty == "EC" {
+        if key.x.len() == 0u64 || key.y.len() == 0u64 { return false }
+        let x_bytes: Option<Vec<u8>> = b64url_decode(key.x.clone())
+        let y_bytes: Option<Vec<u8>> = b64url_decode(key.y.clone())
+        if x_bytes is .None || y_bytes is .None { return false }
+        if x_bytes is .Some(x) {
+            if y_bytes is .Some(y) {
+                if alg == "ES256" && key.crv == "P-256" {
+                    return ecdsa_verify_p256(x.view_of(), y.view_of(), signature, signing_input)
+                }
+                if alg == "ES384" && key.crv == "P-384" {
+                    return ecdsa_verify_p384(x.view_of(), y.view_of(), signature, signing_input)
+                }
+                if alg == "ES512" && key.crv == "P-521" {
+                    return ecdsa_verify_p521(x.view_of(), y.view_of(), signature, signing_input)
+                }
+            }
+        }
+        return false
+    }
+    if key.kty == "OKP" {
+        if alg != "EdDSA" || key.crv != "Ed25519" || key.x.len() == 0u64 { return false }
+        let x_bytes: Option<Vec<u8>> = b64url_decode(key.x.clone())
+        if x_bytes is .Some(x) {
+            return ed25519_verify(x.view_of(), signature, signing_input)
+        }
+        return false
+    }
+    false
+}
+
+/// Verifies `signing_input`/`signature` against the keys for `kid` in a
+/// JWKS document. Fails closed (`false`) on any problem.
+pub fn verify_signature_with_jwks(
+    jwks_json: str,
+    kid: str,
+    alg: str,
+    signing_input: [u8],
+    signature: [u8],
+) -> bool {
+    let keys: Vec<JwkKey> = find_jwk_keys(jwks_json.clone(), kid.clone())
+    for i in 0..keys.len() {
+        if verify_with_key(keys[i].clone(), alg.clone(), signing_input, signature) {
+            return true
+        }
+    }
+    false
+}
+
+/// Verifies an ID token end-to-end (header policy, signature via
+/// `jwt.verify_with`, claims via `validate_id_token_claims`) and returns
+/// the verified claims, or `.None` on any failure.
+pub fn verify_id_token_with_jwks(
+    token: str,
+    jwks_json: str,
+    allowed_algs: Vec<str>,
+    opts: ClaimsOptions,
+) -> Option<std.json.Value> {
+    let segments: Vec<str> = split_byte(token.clone(), 46u8)
+    if segments.len() != 3u64 { return .None }
+    let header_bytes: Option<Vec<u8>> = b64url_decode(segments[0].clone())
+    if header_bytes is .None { return .None }
+    let header_text: str = ""
+    if header_bytes is .Some(hb) {
+        header_text = hb.clone().into_str_lossy()
+    }
+    if header_has_forbidden(header_text.clone()) { return .None }
+    let header_parsed: Option<std.json.Value> = parse_value(header_text.clone())
+    if header_parsed is .None { return .None }
+    let kid: str = ""
+    if header_parsed is .Some(hv) {
+        kid = jget_str(hv, "kid") ?? ""
+    }
+    if kid.len() == 0u64 { return .None }
+    let skew_u64: u64 = if opts.clock_skew_seconds > 0i64 {
+        opts.clock_skew_seconds.to_u64()
+    } else {
+        0u64
+    }
+    let validation: jwt.Validation = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now: opts.now_seconds,
+        leeway: skew_u64,
+        require_exp: false,
+    }
+    let allowed_slice: [str] = allowed_algs.view_of()
+    let jwks_capture: str = jwks_json.clone()
+    let kid_capture: str = kid.clone()
+    let verified: Option<jwt.RawToken> = try {
+        .Some(jwt.verify_with(token.clone(), allowed_slice, validation, jwt.MAX_EXTERNAL_SIG_BYTES) { hdr, input, sig =>
+            verify_signature_with_jwks(jwks_capture.clone(), kid_capture.clone(), hdr.alg.clone(), input, sig)
+        }?)
+    } catch {
+        e => .None,
+    }
+    if verified is .None { return .None }
+    if verified is .Some(raw) {
+        let claims: Option<std.json.Value> = parse_value(raw.payload_json.clone())
+        if claims is .None { return .None }
+        if claims is .Some(claims_value) {
+            let problem: Option<str> = validate_id_token_claims(claims_value.clone(), opts.clone())
+            if problem is .Some(_) { return .None }
+            return .Some(claims_value)
+        }
+    }
+    .None
+}
+
+/// The `kid` header of a JWT (unverified routing hint), when parseable.
+pub fn jwt_header_kid(token: str) -> Option<str> {
+    let segments: Vec<str> = split_byte(token.clone(), 46u8)
+    if segments.len() != 3u64 { return .None }
+    let header_bytes: Option<Vec<u8>> = b64url_decode(segments[0].clone())
+    if header_bytes is .Some(hb) {
+        let header_text: str = hb.clone().into_str_lossy()
+        let parsed: Option<std.json.Value> = parse_value(header_text)
+        if parsed is .Some(root) {
+            return jget_str(root, "kid")
+        }
+    }
+    .None
+}
+
+/// An S256 PKCE challenge for a code verifier.
+pub fn pkce_challenge(verifier: str) -> str {
+    let vb: [u8] = verifier
+    let digest: [u8; 32] = std.crypto.sha256(vb)
+    b64url_encode(digest)
+}
+
+/// A fresh PKCE code verifier (43 base64url characters from 32 random bytes).
+pub fn create_code_verifier() -> str needs { std.sys.Random } fails { AidError } {
+    random_string(32u64)?
+}
+
+/// Normalizes a token endpoint JSON response into `Tokens`: requires a
+/// non-empty `access_token`, defaults `token_type` to `Bearer`, falls back
+/// to the previous refresh token, and stamps expiry/obtained times.
+pub fn normalize_token_response(
+    json_text: str,
+    previous_refresh_token: str,
+    now_ms_value: i64,
+) -> Tokens fails { AidError } {
+    let parsed: Option<std.json.Value> = parse_value(json_text.clone())
+    if parsed is .None {
+        fail AidError.new(.Authentication, "token response is not valid JSON")
+    }
+    let tokens: Tokens = Tokens {}
+    if parsed is .Some(root) {
+        tokens.access_token = jget_str(root.clone(), "access_token") ?? ""
+        if tokens.access_token.len() == 0u64 {
+            fail AidError.new(.Authentication, "token response is missing access_token")
+        }
+        let token_type: Option<str> = jget_str(root.clone(), "token_type")
+        if token_type is .Some(tt) {
+            if tt.len() > 0u64 { tokens.token_type = tt }
+        }
+        tokens.id_token = jget_str(root.clone(), "id_token") ?? ""
+        tokens.refresh_token = jget_str(root.clone(), "refresh_token") ?? ""
+        if tokens.refresh_token.len() == 0u64 {
+            tokens.refresh_token = previous_refresh_token.clone()
+        }
+        let expires_in: Option<f64> = jget_f64(root.clone(), "expires_in")
+        if expires_in is .Some(ei) {
+            tokens.expires_in = .Some(ei)
+            tokens.expires_at = .Some(now_ms_value + (ei * 1_000.0).to_i64())
+        }
+        tokens.scope = jget_str(root, "scope") ?? ""
+    }
+    tokens.obtained_at = now_ms_value
+    tokens
+}
+
+/// Seals `payload_json` (any JSON text) into an AES-256-GCM envelope
+/// `{exp, data}` keyed by SHA-256(secret), formatted
+/// `b64url(nonce).b64url(ciphertext).b64url(tag)`. `.None` on failure.
+pub fn seal_payload(
+    secret: str,
+    payload_json: str,
+    now_ms_value: i64,
+    ttl_ms: i64,
+) -> Option<str> needs { std.sys.Random } {
+    let sb: [u8] = secret
+    let key_digest: [u8; 32] = std.crypto.sha256(sb)
+    let key: Option<std.crypto.AesGcmKey> = try {
+        .Some(std.crypto.AesGcmKey.new(key_digest)?)
+    } catch {
+        e => .None,
+    }
+    if key is .None { return .None }
+    let raw_nonce: Option<Vec<u8>> = try {
+        .Some(std.sys.Random.bytes(12u64)?)
+    } catch {
+        e => .None,
+    }
+    if key is .Some(aes_key) {
+        if raw_nonce is .Some(nonce) {
+            let expires: i64 = now_ms_value + ttl_ms
+            let plain: str = "{\"exp\":${expires},\"data\":${payload_json}}"
+            let pb: [u8] = plain
+            let sealed: std.bytes.Bytes = std.bytes.Bytes.new()
+            let sealed_ok: bool = try {
+                aes_key.seal(nonce.view_of(), b"", pb, mut sealed)?
+                true
+            } catch {
+                e => false,
+            }
+            if !sealed_ok { return .None }
+            let sealed_bytes: [u8] = sealed.view_of()
+            if sealed_bytes.len() < 16u64 { return .None }
+            let ct_end: u64 = sealed_bytes.len() - 16u64
+            return .Some("${b64url_encode(nonce.view_of())}.${b64url_encode(sealed_bytes[0..ct_end])}.${b64url_encode(sealed_bytes[ct_end..sealed_bytes.len()])}")
+        }
+    }
+    .None
+}
+
+/// Opens a sealed payload (see `seal_payload`): returns the inner JSON
+/// text when the tag verifies and `exp` is still in the future, else `.None`.
+pub fn open_payload(secret: str, sealed_text: str, now_ms_value: i64) -> Option<str> {
+    let parts: Vec<str> = split_byte(sealed_text.clone(), 46u8)
+    if parts.len() != 3u64 { return .None }
+    let nonce: Option<Vec<u8>> = b64url_decode(parts[0].clone())
+    let ciphertext: Option<Vec<u8>> = b64url_decode(parts[1].clone())
+    let tag: Option<Vec<u8>> = b64url_decode(parts[2].clone())
+    if nonce is .None || ciphertext is .None || tag is .None { return .None }
+    if nonce is .Some(nonce_bytes) {
+        if ciphertext is .Some(ct_bytes) {
+            if tag is .Some(tag_bytes) {
+                if nonce_bytes.len() != 12u64 || tag_bytes.len() != 16u64 { return .None }
+                let sb: [u8] = secret
+                let key_digest: [u8; 32] = std.crypto.sha256(sb)
+                let key: Option<std.crypto.AesGcmKey> = try {
+                    .Some(std.crypto.AesGcmKey.new(key_digest)?)
+                } catch {
+                    e => .None,
+                }
+                if key is .Some(aes_key) {
+                    let combined: Vec<u8> = ct_bytes.clone()
+                    combined.push_bytes(tag_bytes.view_of())
+                    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+                    let opened: bool = try {
+                        aes_key.open(nonce_bytes.view_of(), b"", combined.view_of(), mut out)?
+                        true
+                    } catch {
+                        e => false,
+                    }
+                    if !opened { return .None }
+                    let plain_bytes: [u8] = out.view_of()
+                    let plain: Option<str> = try {
+                        .Some(std.bytes.to_str(plain_bytes)?)
+                    } catch {
+                        e => .None,
+                    }
+                    if plain is .Some(text) {
+                        let envelope: Option<std.json.Value> = parse_value(text.clone())
+                        if envelope is .Some(env) {
+                            let exp: Option<i64> = jget_i64(env.clone(), "exp")
+                            if exp is .None { return .None }
+                            if exp is .Some(exp_value) {
+                                if exp_value <= now_ms_value { return .None }
+                            }
+                            let data: Option<std.json.Value> = jget(env, "data")
+                            if data is .Some(value) {
+                                return .Some(value.encode())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .None
+}

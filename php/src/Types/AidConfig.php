@@ -37,6 +37,8 @@ final class AidConfig
         public readonly ?array $allowedSigningAlgorithms = null,
         public readonly string $storageKeyPrefix = 'aid',
         public readonly int $unknownExpiryRefreshIntervalMs = Session::DEFAULT_UNKNOWN_EXPIRY_REFRESH_INTERVAL_MS,
+        public readonly int $refreshAheadSeconds = 120,
+        public readonly bool $dpop = false,
     ) {
     }
 }

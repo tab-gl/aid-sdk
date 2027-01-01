@@ -105,8 +105,11 @@ class AceIdFlutter {
   /// Returns the provider's logout page, or [redirectTo] when there is none.
   /// The session in the browser lives on until that page is opened, so the next
   /// sign-in may finish without asking for credentials.
-  Future<String?> signOut({String? redirectTo}) =>
-      client.signOut(redirectTo: redirectTo);
+  Future<String?> signOut({String? redirectTo, bool revoke = true}) =>
+      client.signOut(redirectTo: redirectTo, revoke: revoke);
+
+  /// Whether the last sign-out actually revoked the refresh token.
+  bool get lastSignOutRevoked => client.lastSignOutRevoked;
 
   /// The stored session, or null. Its access token may have expired.
   Future<AidSession?> getSession() => client.getSession();
@@ -135,6 +138,38 @@ class AceIdFlutter {
   /// Forget a sign-in that the user abandoned.
   Future<void> cancelPendingAuthorization() =>
       client.cancelPendingAuthorization();
+
+  /// Start a device sign-in (RFC 8628): a second screen shows a short code
+  /// and the person approves it on their phone.
+  ///
+  /// Show [AidDeviceAuthorization.formattedUserCode] at
+  /// [AidDeviceAuthorization.verificationUri], then wait with
+  /// [pollDeviceToken].
+  Future<AidDeviceAuthorization> requestDeviceAuthorization() =>
+      client.requestDeviceAuthorization();
+
+  /// Poll tokens for a device authorization until approval, denial, expiry or
+  /// [cancelDeviceAuthorization].
+  ///
+  /// `authorization_pending` keeps waiting, `slow_down` adds five seconds to
+  /// the interval, and `access_denied` / `expired_token` are terminal typed
+  /// token errors. [onPoll] reports every transition; rebuild the code screen
+  /// from it.
+  Future<AidSession> pollDeviceToken(
+    AidDeviceAuthorization authorization, {
+    void Function(AidDevicePollUpdate update)? onPoll,
+    num? intervalSeconds,
+  }) =>
+      client.pollDeviceToken(authorization,
+          onPoll: onPoll, intervalSeconds: intervalSeconds);
+
+  /// Stop an in-flight device poll. Returns whether one was running.
+  bool cancelDeviceAuthorization() => client.cancelDeviceAuthorization();
+
+  /// Adopt tokens obtained elsewhere after verifying them for this client.
+  Future<AidSession> importSession(AidTokens tokens,
+          {AidUser? expectedUser}) =>
+      client.importSession(tokens, expectedUser: expectedUser);
 
   /// Stop listening to links and state changes. The stored session is kept.
   void dispose() {

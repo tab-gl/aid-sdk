@@ -119,12 +119,12 @@ export class AIDMultiProvider {
     return client.handleCallback(url);
   }
 
-  async signOut(providerId?: string, options?: { redirectTo?: string }): Promise<void> {
+  async signOut(providerId?: string, options?: { redirectTo?: string; revoke?: boolean }): Promise<boolean> {
     const client = this.get(providerId ?? this.activeId);
     return client.signOut(options);
   }
 
-  async signOutAll(options?: { redirectTo?: string }): Promise<void> {
+  async signOutAll(options?: { redirectTo?: string; revoke?: boolean }): Promise<void> {
     const list = [...this.clients.values()];
     for (let i = 0; i < list.length; i += 1) {
       const client = list[i] as AID;

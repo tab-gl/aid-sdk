@@ -34,11 +34,11 @@ jobs:
         with:
           components: clippy
       - name: Clippy
-        run: cargo clippy --all-targets
+        run: ../.github/scripts/annotate.sh "clippy" cargo clippy --all-targets
       - name: Run tests
         run: |
           set -o pipefail
           cargo test --verbose 2>&1 | tee "$RUNNER_TEMP/rust-test.log" || {
-            grep -E '(FAILED|panicked at|assertion|error\[)' "$RUNNER_TEMP/rust-test.log" | head -n 30 | sed 's/^/::error::/'
+            grep -E '(FAILED|panicked at|assertion|error\[|missing field)' -A2 "$RUNNER_TEMP/rust-test.log" | head -n 60 | sed 's/^/::error::/'
             exit 1
           }

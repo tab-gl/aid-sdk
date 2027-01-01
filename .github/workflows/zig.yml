@@ -1,0 +1,107 @@
+name: Zig SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'zig/**'
+      - 'conformance/**'
+      - '.github/workflows/zig.yml'
+  pull_request:
+    paths:
+      - 'zig/**'
+      - 'conformance/**'
+      - '.github/workflows/zig.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Zig 0.15.1)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: zig
+    steps:
+      - uses: actions/checkout@v4
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.15.1
+      - name: Build
+        run: |
+          set +e
+          zig build > /tmp/zig-build-out.txt 2>&1
+          code=$?
+          tail -n 160 /tmp/zig-build-out.txt
+          if [ $code -ne 0 ]; then
+            first=$(grep -nE '(^| )error:' /tmp/zig-build-out.txt | head -n 1 | cut -d: -f1)
+            if [ -n "$first" ]; then
+              lo=$((first > 2 ? first - 2 : 1))
+              hi=$((first + 40))
+              sed -n "${lo},${hi}p" /tmp/zig-build-out.txt
+            else
+              head -n 20 /tmp/zig-build-out.txt
+            fi > /tmp/zig-ctx.txt
+            encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
+            echo "::error title=Zig-build::$encoded"
+          fi
+          exit $code
+      - name: Unit and flow tests
+        run: |
+          set +e
+          zig build test > /tmp/zig-test-out.txt 2>&1
+          code=$?
+          tail -n 160 /tmp/zig-test-out.txt
+          if [ $code -ne 0 ]; then
+            python3 - <<'PY'
+          import re, pathlib
+          lines = pathlib.Path('/tmp/zig-test-out.txt').read_text(errors='replace').splitlines()
+          out = [l for l in lines if 'run test' in l and 'passed,' in l][:1]
+          idx = [i for i, l in enumerate(lines) if re.match(r"error: '[^']+' (failed|leaked)", l)]
+          first_leak = True
+          for n, i in enumerate(idx):
+              out.append(lines[i][:150])
+              end = idx[n + 1] if n + 1 < len(idx) else len(lines)
+              block = lines[i + 1:end]
+              if 'leaked:' in lines[i] and first_leak:
+                  first_leak = False
+                  out.extend('  ' + l[:140] for l in block[:16])
+              elif 'failed:' in lines[i]:
+                  keep = [l for l in block if 'expected this' in l or 'instead found' in l or re.search(r'src/[\w.]+\.zig:\d+', l)]
+                  out.extend('  ' + l[:150] for l in keep[:6])
+              else:
+                  frames = []
+                  for l in block:
+                      m = re.search(r'(src/[\w.]+\.zig:\d+)', l)
+                      if m and m.group(1) not in frames:
+                          frames.append(m.group(1))
+                      if len(frames) >= 3:
+                          break
+                  out.append('  alloc: ' + ' <- '.join(frames))
+          text = '\n'.join(out)
+          if lines[-36:]:
+              text += '\n--- tail ---\n' + '\n'.join(lines[-36:])
+          pathlib.Path('/tmp/zig-ctx.txt').write_text(text[:3400])
+          PY
+            encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
+            echo "::error title=Zig-test::$encoded"
+          fi
+          exit $code
+      - name: Shared conformance vectors
+        run: |
+          set +e
+          zig build conformance > /tmp/zig-conf-out.txt 2>&1
+          code=$?
+          tail -n 80 /tmp/zig-conf-out.txt
+          if [ $code -ne 0 ]; then
+            {
+              grep -E "^FAIL |^conformance: |error:|panic|signal|Segmentation" /tmp/zig-conf-out.txt | head -n 30
+              echo '--- tail ---'
+              tail -n 80 /tmp/zig-conf-out.txt
+            } > /tmp/zig-ctx.txt
+            encoded=$(sed -e 's/\r$//' -e 's/%/%25/g' -e 's/$/%0A/' /tmp/zig-ctx.txt | tr -d '\n')
+            echo "::error title=Zig-conformance::$encoded"
+          fi
+          exit $code

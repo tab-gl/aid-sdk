@@ -1,6 +1,6 @@
 package tab.aid.sdk
 
-data class OidcConfiguration(
+data class OidcConfiguration @JvmOverloads constructor(
     val issuer: String,
     val authorizationEndpoint: String,
     val tokenEndpoint: String,
@@ -11,4 +11,6 @@ data class OidcConfiguration(
     val codeChallengeMethodsSupported: List<String> = emptyList(),
     val responseTypesSupported: List<String> = emptyList(),
     val grantTypesSupported: List<String> = emptyList(),
+    val pushedAuthorizationRequestEndpoint: String? = null,
+    val deviceAuthorizationEndpoint: String? = null,
 )

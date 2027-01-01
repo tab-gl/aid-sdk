@@ -57,7 +57,7 @@ export interface AuthContextValue {
   signInWithPopup(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<AIDCallbackResult>;
   handleCallback(url?: string): Promise<AIDCallbackResult>;
   handlePopupCallback(url?: string): Promise<void>;
-  signOut(options?: { redirectTo?: string }): Promise<void>;
+  signOut(options?: { redirectTo?: string; revoke?: boolean }): Promise<boolean>;
   fetchProfile(): Promise<AIDUser>;
 }
 
@@ -187,13 +187,13 @@ export function AuthProvider({ client, children, hydrateOnMount = true }: AuthPr
     }
   }, [client]);
 
-  const signOut = useCallback(async (options?: { redirectTo?: string }) => {
+  const signOut = useCallback(async (options?: { redirectTo?: string; revoke?: boolean }) => {
     setError(null);
     setSession(null);
     setReturnTo(null);
     setStatus('unauthenticated');
     try {
-      await client.signOut(options ?? {});
+      return await client.signOut(options ?? {});
     } catch (cause) {
       setError(toError(cause));
       setStatus('error');
@@ -280,8 +280,8 @@ export function useAceIDClaims<T extends AIDIdTokenClaims = AIDIdTokenClaims>():
 export function useAceIDActions(): {
   signIn(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<void>;
   signInWithPopup(options?: AIDAuthorizationOptions & { returnTo?: string }): Promise<AIDCallbackResult>;
-  signOut(options?: { redirectTo?: string }): Promise<void>;
-  logout(options?: { redirectTo?: string }): Promise<void>;
+  signOut(options?: { redirectTo?: string; revoke?: boolean }): Promise<boolean>;
+  logout(options?: { redirectTo?: string; revoke?: boolean }): Promise<boolean>;
   refresh(): Promise<void>;
   recoverSession(): Promise<AIDSession | null>;
   handleCallback(url?: string): Promise<AIDCallbackResult>;

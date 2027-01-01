@@ -1,7 +1,9 @@
 //! Official Rust SDK for Ace ID (OpenID Connect Authorization Code + PKCE).
 
 pub mod client;
+pub mod device;
 pub mod discovery;
+pub mod dpop;
 pub mod errors;
 pub mod http;
 pub mod jwt;
@@ -13,12 +15,20 @@ pub mod storage;
 pub mod testing;
 pub mod types;
 
-pub const VERSION: &str = "0.2.7";
+pub const VERSION: &str = "0.2.8";
 
 pub use client::{
     normalize_token_response, user_from_claims, validate_aid_config, AidClient, AidServerClient,
 };
+pub use device::{
+    device_error_from_payload, format_user_code, parse_device_authorization,
+    DEVICE_FLOW_ERROR_CODES,
+};
 pub use discovery::{fetch_discovery, DiscoveryCache, DEFAULT_DISCOVERY_CACHE_TTL};
+pub use dpop::{
+    authorization_scheme, create_dpop_key_pair, is_dpop_bound_token, jwk_thumbprint, DpopKeyPair,
+    DPOP_PROOF_TTL_SECONDS, DPOP_TYP,
+};
 pub use errors::{AidError, AidErrorCategory, AidErrorCode, AidResult};
 pub use http::{is_retryable_status, HttpResponse, RetryPolicy};
 pub use jwt::{
@@ -41,5 +51,6 @@ pub use types::{
     AidAuthorizationOptions, AidAuthorizationRequest, AidCallbackResult, AidConfig, AidConfigCheck,
     AidConfigReport, AidEvent, AidLogEntry, AidLogger, AidServerConfig, AidSession,
     AidSessionHealth, AidSessionInfo, AidSessionState, AidSessionStatus, AidStorage, AidTokens,
-    AidUser, DiscoveryDocument,
+    AidUser, AidSignOutOptions, DeviceAuthorization, DevicePollOptions, DevicePollStatus,
+    DevicePollUpdate, DiscoveryDocument,
 };

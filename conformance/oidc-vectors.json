@@ -1,5 +1,5 @@
 {
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Shared cross-language OIDC protocol, security, and error-specification conformance vectors executed by the TypeScript, Python, Go, Rust, Dart, and PHP SDK test suites.",
   "pkce_s256": [
     {
@@ -680,5 +680,194 @@
     { "id": "reject-rebind-nat64-metadata", "hostname": "id.example.com", "addresses": ["64:ff9b::169.254.169.254"], "valid": false },
     { "id": "reject-rebind-link-local-v6", "hostname": "id.example.com", "addresses": ["fe80::1"], "valid": false },
     { "id": "reject-dual-record-mixed-public-private", "hostname": "id.example.com", "addresses": ["93.184.216.34", "10.0.0.5"], "valid": false }
-  ]
+  ],
+  "device_flow": {
+    "request_parse": [
+      {
+        "id": "valid-device-authorization-response",
+        "payload": {
+          "device_code": "device-secret-abc",
+          "user_code": "ABCD1234",
+          "verification_uri": "https://identity.example.test/device",
+          "verification_uri_complete": "https://identity.example.test/device?user_code=ABCD-1234",
+          "expires_in": 600,
+          "interval": 5
+        },
+        "expected": {
+          "userCode": "ABCD1234",
+          "formattedUserCode": "ABCD-1234",
+          "verificationUri": "https://identity.example.test/device",
+          "verificationUriComplete": "https://identity.example.test/device?user_code=ABCD-1234",
+          "expiresIn": 600,
+          "intervalSeconds": 5
+        }
+      },
+      {
+        "id": "default-interval-when-omitted",
+        "payload": {
+          "device_code": "device-secret-xyz",
+          "user_code": "WXYZ9876",
+          "verification_uri": "https://identity.example.test/device",
+          "verification_uri_complete": "https://identity.example.test/device?user_code=WXYZ-9876",
+          "expires_in": 300
+        },
+        "expected": {
+          "userCode": "WXYZ9876",
+          "formattedUserCode": "WXYZ-9876",
+          "expiresIn": 300,
+          "intervalSeconds": 5
+        }
+      },
+      {
+        "id": "reject-missing-device-code",
+        "payload": {
+          "user_code": "ABCD1234",
+          "verification_uri": "https://identity.example.test/device",
+          "verification_uri_complete": "https://identity.example.test/device?user_code=ABCD-1234",
+          "expires_in": 600
+        },
+        "expectedValid": false
+      },
+      {
+        "id": "reject-missing-user-code",
+        "payload": {
+          "device_code": "device-secret-abc",
+          "verification_uri": "https://identity.example.test/device",
+          "verification_uri_complete": "https://identity.example.test/device?user_code=ABCD-1234",
+          "expires_in": 600
+        },
+        "expectedValid": false
+      },
+      {
+        "id": "reject-invalid-expires-in",
+        "payload": {
+          "device_code": "device-secret-abc",
+          "user_code": "ABCD1234",
+          "verification_uri": "https://identity.example.test/device",
+          "verification_uri_complete": "https://identity.example.test/device?user_code=ABCD-1234",
+          "expires_in": 0
+        },
+        "expectedValid": false
+      }
+    ],
+    "user_code_formatting": [
+      {
+        "id": "group-eight",
+        "input": "ABCD1234",
+        "expected": "ABCD-1234"
+      },
+      {
+        "id": "already-grouped",
+        "input": "ABCD-1234",
+        "expected": "ABCD-1234"
+      },
+      {
+        "id": "group-twelve",
+        "input": "ABCDEFGHIJKL",
+        "expected": "ABCD-EFGH-IJKL"
+      },
+      {
+        "id": "short-code-unchanged",
+        "input": "AB12",
+        "expected": "AB12"
+      }
+    ],
+    "poll_sequence": [
+      {
+        "id": "pending-then-slow-down-then-approved",
+        "steps": [
+          {
+            "httpStatus": 400,
+            "body": {
+              "error": "authorization_pending"
+            },
+            "expectedState": "Pending",
+            "delaySeconds": 5
+          },
+          {
+            "httpStatus": 400,
+            "body": {
+              "error": "slow_down"
+            },
+            "expectedState": "SlowDown",
+            "delaySeconds": 10
+          },
+          {
+            "httpStatus": 400,
+            "body": {
+              "error": "authorization_pending"
+            },
+            "expectedState": "Pending",
+            "delaySeconds": 10
+          },
+          {
+            "httpStatus": 200,
+            "body": {
+              "access_token": "device-access-token",
+              "token_type": "Bearer",
+              "expires_in": 3600,
+              "refresh_token": "device-refresh-token",
+              "scope": "openid profile email"
+            },
+            "expectedState": "ApprovedOnPhone"
+          }
+        ]
+      }
+    ],
+    "terminal_errors": [
+      {
+        "id": "denied",
+        "error": "access_denied",
+        "httpStatus": 400,
+        "retryable": false
+      },
+      {
+        "id": "expired",
+        "error": "expired_token",
+        "httpStatus": 400,
+        "retryable": false
+      }
+    ],
+    "id_token_audience": [
+      {
+        "id": "reject-wrong-audience",
+        "aud": "other-client",
+        "clientId": "aid-sdk-test",
+        "expectedValid": false
+      },
+      {
+        "id": "accept-matching-audience",
+        "aud": "aid-sdk-test",
+        "clientId": "aid-sdk-test",
+        "expectedValid": true
+      }
+    ],
+    "dpop_proof_shape": {
+      "typ": "dpop+jwt",
+      "alg": "ES256",
+      "htm": "POST",
+      "htu": "https://identity.example.test/token",
+      "headerFields": [
+        "typ",
+        "alg",
+        "jwk"
+      ],
+      "jwkFields": [
+        "kty",
+        "crv",
+        "x",
+        "y"
+      ],
+      "jwkCrv": "P-256",
+      "payloadFields": [
+        "jti",
+        "htm",
+        "htu",
+        "iat"
+      ],
+      "forbiddenHeaderFields": [
+        "kid"
+      ]
+    }
+  }
 }

@@ -64,6 +64,12 @@ data class AidAuthorizationOptions(
     }
 }
 
+/** A pushed authorization request (RFC 9126): the `request_uri` for the authorize URL. */
+data class AidPushedAuthorization(
+    val requestUri: String,
+    val expiresInSeconds: Long,
+)
+
 data class AuthorizationRequest(
     val url: String,
     val state: String,

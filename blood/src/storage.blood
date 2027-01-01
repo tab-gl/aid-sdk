@@ -1,0 +1,153 @@
+/// Key/value storage for sessions and transactions. `MemoryStorage` is the
+/// default; `PrefixedStorage` namespaces keys for one client;
+/// `FileStorage` persists one JSON document per key under a directory
+/// (file name = hex SHA-256 of the key), mirroring the other SDKs.
+namespace ace_id
+
+/// One stored entry.
+pub struct StorageEntry {
+    pub key: str,
+    pub value: str,
+}
+
+/// In-memory storage (linear scan; sessions/transactions are tiny).
+pub struct MemoryStorage {
+    pub entries: Vec<StorageEntry> = [],
+}
+
+pub fn MemoryStorage.new() -> MemoryStorage {
+    MemoryStorage {}
+}
+
+/// The value stored under `key`, if any.
+pub fn MemoryStorage.get(store: MemoryStorage, key: str) -> Option<str> {
+    for i in 0..store.entries.len() {
+        if store.entries[i].key == key {
+            return .Some(store.entries[i].value.clone())
+        }
+    }
+    .None
+}
+
+/// Stores `value` under `key`, replacing any previous value.
+pub fn MemoryStorage.set(mut store: MemoryStorage, key: str, value: str) {
+    let kept: Vec<StorageEntry> = []
+    let replaced: bool = false
+    for i in 0..store.entries.len() {
+        let entry: StorageEntry = store.entries[i].clone()
+        if entry.key == key && !replaced {
+            kept.push(StorageEntry { key: key.clone(), value: value.clone() })
+            replaced = true
+        } else {
+            kept.push(entry)
+        }
+    }
+    if !replaced {
+        kept.push(StorageEntry { key: key.clone(), value: value.clone() })
+    }
+    store.entries = kept
+}
+
+/// Removes `key` if present.
+pub fn MemoryStorage.remove(mut store: MemoryStorage, key: str) {
+    let kept: Vec<StorageEntry> = []
+    for i in 0..store.entries.len() {
+        if store.entries[i].key != key {
+            kept.push(store.entries[i].clone())
+        }
+    }
+    store.entries = kept
+}
+
+/// Storage scoped to a `prefix:` key namespace over a `MemoryStorage`.
+pub struct PrefixedStorage {
+    pub inner: MemoryStorage,
+    pub prefix: str,
+}
+
+pub fn PrefixedStorage.new(inner: MemoryStorage, prefix: str) -> PrefixedStorage {
+    PrefixedStorage { inner: inner.clone(), prefix: prefix.clone() }
+}
+
+pub fn PrefixedStorage.get(store: PrefixedStorage, key: str) -> Option<str> {
+    store.inner.get(prefixed_key(store.prefix.clone(), key.clone()))
+}
+
+/// Stores under `prefix:key`.
+pub fn PrefixedStorage.set(mut store: PrefixedStorage, key: str, value: str) {
+    let inner: MemoryStorage = store.inner.clone()
+    inner.set(prefixed_key(store.prefix.clone(), key.clone()), value)
+    store.inner = inner
+}
+
+/// Removes `prefix:key`.
+pub fn PrefixedStorage.remove(mut store: PrefixedStorage, key: str) {
+    let inner: MemoryStorage = store.inner.clone()
+    inner.remove(prefixed_key(store.prefix.clone(), key.clone()))
+    store.inner = inner
+}
+
+/// One JSON document per key in a directory.
+pub struct FileStorage {
+    pub dir: str,
+}
+
+pub fn FileStorage.new(dir: str) -> FileStorage {
+    FileStorage { dir: dir.clone() }
+}
+
+priv fn file_storage_path(dir: str, key: str) -> str {
+    let kb: [u8] = key
+    let digest: [u8; 32] = std.crypto.sha256(kb)
+    "${dir}/${hex_encode(digest)}.json"
+}
+
+/// Reads the document for `key` (missing, oversized, or unreadable files
+/// yield `.None`). Needs the `std.sys.Fs` service.
+pub fn FileStorage.get(store: FileStorage, key: str) -> Option<str> needs { std.sys.Fs } {
+    let path: str = file_storage_path(store.dir.clone(), key.clone())
+    let text: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        e => .None,
+    }
+    if text is .Some(t) {
+        if t.len() > 4_194_304u64 { return .None }
+        return .Some(t)
+    }
+    .None
+}
+
+/// Writes the document for `key` atomically (via `std.sys.Fs.write`).
+pub fn FileStorage.set(store: FileStorage, key: str, value: str) -> bool needs { std.sys.Fs } {
+    let path: str = file_storage_path(store.dir.clone(), key.clone())
+    let bytes: Vec<u8> = []
+    bytes.push_str(value)
+    let dir: str = store.dir.clone()
+    let ensured: bool = try {
+        std.sys.Fs.create_dir_mode(dir, 0o700u32)?
+        true
+    } catch {
+        e => false,
+    }
+    let _ = ensured
+    let written: bool = try {
+        std.sys.Fs.write(path, bytes)?
+        true
+    } catch {
+        e => false,
+    }
+    written
+}
+
+/// Deletes the document for `key`; missing files are not an error.
+pub fn FileStorage.remove(store: FileStorage, key: str) needs { std.sys.Fs } {
+    let path: str = file_storage_path(store.dir.clone(), key.clone())
+    let done: bool = try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        e => false,
+    }
+    let _ = done
+}

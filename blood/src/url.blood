@@ -1,0 +1,856 @@
+/// URL handling for the SDK: issuer normalization (with SSRF guards),
+/// origin computation, `returnTo` resolution and allow-listing, callback
+/// URL assertion/parsing, and resolved-IP (DNS-rebinding) validation. Pure
+/// functions mirroring the `url` module of the other SDKs and the shared
+/// conformance vectors.
+namespace ace_id
+
+/// One `key=value` pair (query strings and form bodies).
+pub struct KvPair {
+    pub key: str,
+    pub value: str,
+}
+
+/// Parsed callback query parameters (first value wins per name).
+pub struct CallbackParams {
+    pub code: Option<str> = .None,
+    pub state: Option<str> = .None,
+    pub oauth_error: Option<str> = .None,
+    pub error_description: Option<str> = .None,
+    pub error_uri: Option<str> = .None,
+    pub iss: Option<str> = .None,
+    pub session_state: Option<str> = .None,
+}
+
+pub struct UrlParts {
+    pub scheme: str = "",
+    pub host: str = "",
+    pub port: Option<u64> = .None,
+    pub path: str = "",
+    pub query: str = "",
+    pub has_query: bool = false,
+    pub has_userinfo: bool = false,
+    pub has_fragment: bool = false,
+}
+
+priv fn is_scheme_char(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)
+        || b == 43u8 || b == 45u8 || b == 46u8
+}
+
+priv fn find_byte(s: str, needle: u8) -> Option<u64> {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if b[i] == needle { return .Some(i) }
+    }
+    .None
+}
+
+pub fn split_byte(s: str, sep: u8) -> Vec<str> {
+    let b: [u8] = s
+    let out: Vec<str> = []
+    let start: u64 = 0u64
+    for i in 0..b.len() {
+        if b[i] == sep {
+            out.push(s[start..i].clone())
+            start = i + 1u64
+        }
+    }
+    out.push(s[start..b.len()].clone())
+    out
+}
+
+/// Parses `scheme://authority/path?query#fragment` into parts. The host is
+/// lowercased (brackets kept for IPv6 literals); paths are kept verbatim.
+/// Returns `.None` for control characters, a missing/invalid scheme, an
+/// empty host, or a malformed port.
+pub fn parse_url(raw: str) -> Option<UrlParts> {
+    if has_controls(raw) { return .None }
+    let scheme_end: Option<u64> = index_of(raw, "://")
+    if scheme_end is .None { return .None }
+    if scheme_end is .Some(sep) {
+        if sep == 0u64 { return .None }
+        let sb: [u8] = raw
+        for i in 0..sep {
+            let c: u8 = sb[i]
+            let alpha: bool = (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8)
+            if i == 0u64 {
+                if !alpha { return .None }
+            } else if !is_scheme_char(c) {
+                return .None
+            }
+        }
+        let parts: UrlParts = UrlParts {}
+        parts.scheme = lower_ascii(raw[0..sep])
+        let rest: str = raw[sep + 3u64..raw.len()].clone()
+        let frag_at: Option<u64> = find_byte(rest, 35u8)
+        if frag_at is .Some(fi) {
+            parts.has_fragment = true
+            rest = rest[0..fi].clone()
+        }
+        let q_at: Option<u64> = find_byte(rest, 63u8)
+        if q_at is .Some(qi) {
+            parts.has_query = true
+            parts.query = rest[qi + 1u64..rest.len()].clone()
+            rest = rest[0..qi].clone()
+        }
+        let slash_at: Option<u64> = find_byte(rest, 47u8)
+        let authority: str = rest.clone()
+        if slash_at is .Some(si) {
+            authority = rest[0..si].clone()
+            parts.path = rest[si..rest.len()].clone()
+        }
+        // Userinfo: everything up to the last '@'.
+        if index_of(authority, "@") is .Some(_) {
+            parts.has_userinfo = true
+            let last_at: u64 = 0u64
+            let ab: [u8] = authority
+            for i in 0..ab.len() {
+                if ab[i] == 64u8 { last_at = i }
+            }
+            authority = authority[last_at + 1u64..authority.len()].clone()
+        }
+        if authority.len() == 0u64 { return .None }
+        let ab2: [u8] = authority
+        if ab2[0] == 91u8 {
+            // IPv6 literal.
+            let close_at: u64 = 0u64
+            let found: bool = false
+            for i in 0..ab2.len() {
+                if ab2[i] == 93u8 { close_at = i; found = true; break }
+            }
+            if !found { return .None }
+            if close_at == 1u64 { return .None }
+            parts.host = lower_ascii(authority[0..close_at + 1u64])
+            if close_at + 1u64 < ab2.len() {
+                if ab2[close_at + 1u64] != 58u8 { return .None }
+                let port_text: str = authority[close_at + 2u64..authority.len()].clone()
+                let parsed_port: Option<u64> = parse_port_text(port_text)
+                if parsed_port is .None { return .None }
+                parts.port = parsed_port
+            }
+            return .Some(parts)
+        }
+        // Hostname / IPv4 with optional :port.
+        let colon_at: Option<u64> = find_byte(authority, 58u8)
+        if colon_at is .Some(ci) {
+            if find_byte(authority[ci + 1u64..authority.len()], 58u8) is .Some(_) { return .None }
+            let port_text: str = authority[ci + 1u64..authority.len()].clone()
+            let parsed_port: Option<u64> = parse_port_text(port_text)
+            if parsed_port is .None { return .None }
+            parts.port = parsed_port
+            parts.host = lower_ascii(authority[0..ci])
+        } else {
+            parts.host = lower_ascii(authority.clone())
+        }
+        if parts.host.len() == 0u64 { return .None }
+        return .Some(parts)
+    }
+    .None
+}
+
+priv fn parse_port_text(s: str) -> Option<u64> {
+    let value: Option<u64> = parse_u64_text(s)
+    if value is .Some(port) {
+        if port >= 1u64 && port <= 65_535u64 { return .Some(port) }
+    }
+    .None
+}
+
+/// `scheme://host[:port]`, dropping default ports. Empty when unparsable.
+pub fn url_origin(parts: UrlParts) -> str {
+    let origin: str = "${parts.scheme}://${parts.host}"
+    if parts.port is .Some(port) {
+        let is_default: bool = (parts.scheme == "https" && port == 443u64)
+            || (parts.scheme == "http" && port == 80u64)
+        if !is_default { origin = "${origin}:${port}" }
+    }
+    origin
+}
+
+/// Origin of a URL string, or "" when unparsable.
+pub fn origin_of(raw: str) -> str {
+    let parts: Option<UrlParts> = parse_url(raw)
+    if parts is .Some(p) { return url_origin(p) }
+    ""
+}
+
+/// IP literal decomposition used by the SSRF guards.
+pub struct IpAddr {
+    pub is_v6: bool = false,
+    pub octets: Vec<u64> = [],
+    pub groups: Vec<u64> = [],
+}
+
+/// Strict dotted-quad IPv4 parsing (4 decimal parts, no leading zeros).
+pub fn parse_ipv4(s: str) -> Option<Vec<u64>> {
+    let parts: Vec<str> = split_byte(s, 46u8)
+    if parts.len() != 4u64 { return .None }
+    let out: Vec<u64> = []
+    for i in 0..4u64 {
+        let part: str = parts[i].clone()
+        let pb: [u8] = part
+        if pb.len() == 0u64 || pb.len() > 3u64 { return .None }
+        if pb.len() > 1u64 && pb[0] == 48u8 { return .None }
+        let value: Option<u64> = parse_u64_text(part)
+        if value is .None { return .None }
+        if value is .Some(v) {
+            if v > 255u64 { return .None }
+            out.push(v)
+        }
+    }
+    .Some(out)
+}
+
+priv fn parse_hex_group(s: str) -> Option<u64> {
+    let b: [u8] = s
+    if b.len() == 0u64 || b.len() > 4u64 { return .None }
+    let value: u64 = 0u64
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        let digit: u64 = 0u64
+        if c >= 48u8 && c <= 57u8 {
+            digit = (c - 48u8).to_u64()
+        } else if c >= 97u8 && c <= 102u8 {
+            digit = (c - 87u8).to_u64()
+        } else if c >= 65u8 && c <= 70u8 {
+            digit = (c - 55u8).to_u64()
+        } else {
+            return .None
+        }
+        value = value * 16u64 + digit
+    }
+    .Some(value)
+}
+
+priv fn parse_group_list(s: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    if s.len() == 0u64 { return .Some(out) }
+    let parts: Vec<str> = split_byte(s, 58u8)
+    for i in 0..parts.len() {
+        let g: Option<u64> = parse_hex_group(parts[i].clone())
+        if g is .None { return .None }
+        if g is .Some(v) { out.push(v) }
+    }
+    .Some(out)
+}
+
+/// IPv6 parsing with `::` compression and an optional embedded IPv4 tail.
+pub fn parse_ipv6(s: str) -> Option<Vec<u64>> {
+    let text: str = s.clone()
+    if index_of(s, ".") is .Some(_) {
+        let last_colon: Option<u64> = index_of(s, ":")
+        let found_colon: bool = false
+        let colon_at: u64 = 0u64
+        let b: [u8] = s
+        for i in 0..b.len() {
+            if b[i] == 58u8 { colon_at = i; found_colon = true }
+        }
+        let _ = last_colon
+        if !found_colon { return .None }
+        let v4text: str = s[colon_at + 1u64..s.len()].clone()
+        let v4: Option<Vec<u64>> = parse_ipv4(v4text)
+        if v4 is .None { return .None }
+        if v4 is .Some(octets) {
+            let hi: u64 = octets[0] * 256u64 + octets[1]
+            let lo: u64 = octets[2] * 256u64 + octets[3]
+            text = "${s[0..colon_at]}:${hex_u64(hi)}:${hex_u64(lo)}"
+        }
+    }
+    let dbl: Option<u64> = index_of(text, "::")
+    if dbl is .Some(at) {
+        if index_of(text[at + 2u64..text.len()], "::") is .Some(_) { return .None }
+        let left: Option<Vec<u64>> = parse_group_list(text[0..at])
+        let right: Option<Vec<u64>> = parse_group_list(text[at + 2u64..text.len()])
+        if left is .None || right is .None { return .None }
+        if left is .Some(lg) {
+            if right is .Some(rg) {
+                if lg.len() + rg.len() > 7u64 { return .None }
+                let out: Vec<u64> = []
+                for i in 0..lg.len() { out.push(lg[i]) }
+                let zeros: u64 = 8u64 - lg.len() - rg.len()
+                while zeros > 0u64 {
+                    out.push(0u64)
+                    zeros -= 1u64
+                }
+                for i in 0..rg.len() { out.push(rg[i]) }
+                return .Some(out)
+            }
+        }
+        return .None
+    }
+    let groups: Option<Vec<u64>> = parse_group_list(text)
+    if groups is .Some(g) {
+        if g.len() == 8u64 { return .Some(g) }
+    }
+    .None
+}
+
+priv fn hex_u64(v: u64) -> str {
+    if v == 0u64 { return "0" }
+    let digits: str = "0123456789abcdef"
+    let db: [u8] = digits
+    let rev: Vec<u8> = []
+    let remaining: u64 = v
+    while remaining > 0u64 {
+        rev.push(db[(remaining % 16u64)])
+        remaining = remaining / 16u64
+    }
+    let out: Vec<u8> = []
+    let i: u64 = rev.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push(rev[i])
+    }
+    out.into_str_lossy()
+}
+
+/// Parses an IP literal (brackets optional for IPv6).
+pub fn parse_ip(s: str) -> Option<IpAddr> {
+    let text: str = trim(s)
+    let b: [u8] = text
+    if b.len() >= 2u64 && b[0] == 91u8 && b[b.len() - 1u64] == 93u8 {
+        text = text[1..b.len() - 1u64].clone()
+    }
+    let v4: Option<Vec<u64>> = parse_ipv4(text)
+    if v4 is .Some(octets) {
+        return .Some(IpAddr { is_v6: false, octets: octets, groups: [] })
+    }
+    let v6: Option<Vec<u64>> = parse_ipv6(text)
+    if v6 is .Some(groups) {
+        return .Some(IpAddr { is_v6: true, octets: [], groups: groups })
+    }
+    .None
+}
+
+priv fn embedded_v4(ip: IpAddr) -> Option<Vec<u64>> {
+    if !ip.is_v6 { return .None }
+    if ip.groups.len() != 8u64 { return .None }
+    let mapped: bool = ip.groups[0] == 0u64 && ip.groups[1] == 0u64 && ip.groups[2] == 0u64
+        && ip.groups[3] == 0u64 && ip.groups[4] == 0u64 && ip.groups[5] == 0xffffu64
+    let nat64: bool = ip.groups[0] == 0x64u64 && ip.groups[1] == 0xff9bu64
+        && ip.groups[2] == 0u64 && ip.groups[3] == 0u64 && ip.groups[4] == 0u64 && ip.groups[5] == 0u64
+    if mapped || nat64 {
+        let hi: u64 = ip.groups[6]
+        let lo: u64 = ip.groups[7]
+        let out: Vec<u64> = []
+        out.push(hi / 256u64)
+        out.push(hi % 256u64)
+        out.push(lo / 256u64)
+        out.push(lo % 256u64)
+        return .Some(out)
+    }
+    .None
+}
+
+priv fn v4_is_prohibited(octets: Vec<u64>) -> bool {
+    if octets.len() != 4u64 { return false }
+    let a: u64 = octets[0]
+    let b: u64 = octets[1]
+    a == 0u64 || a == 10u64 || (a == 100u64 && b >= 64u64 && b <= 127u64)
+        || (a == 169u64 && b == 254u64) || (a == 172u64 && b >= 16u64 && b <= 31u64)
+        || (a == 192u64 && b == 168u64) || a >= 224u64
+}
+
+priv fn v4_is_loopback(octets: Vec<u64>) -> bool {
+    octets.len() == 4u64 && octets[0] == 127u64
+}
+
+/// Whether a parsed IP is in a reserved/prohibited range (SSRF guard).
+/// Loopback literals themselves are not prohibited here; mapped/NAT64 forms
+/// embedding a prohibited or loopback IPv4 are.
+pub fn ip_is_prohibited(ip: IpAddr) -> bool {
+    if !ip.is_v6 { return v4_is_prohibited(ip.octets.clone()) }
+    if ip.groups.len() != 8u64 { return true }
+    let embedded: Option<Vec<u64>> = embedded_v4(ip.clone())
+    if embedded is .Some(octets) {
+        return v4_is_prohibited(octets) || v4_is_loopback(octets)
+    }
+    let all_zero: bool = true
+    for i in 0..8u64 {
+        if ip.groups[i] != 0u64 { all_zero = false }
+    }
+    if all_zero { return true }
+    let g0: u64 = ip.groups[0]
+    if g0 & 0xffc0u64 == 0xfe80u64 { return true }
+    if g0 & 0xfe00u64 == 0xfc00u64 { return true }
+    if g0 & 0xff00u64 == 0xff00u64 { return true }
+    false
+}
+
+/// Whether a parsed IP is a loopback address.
+pub fn ip_is_loopback(ip: IpAddr) -> bool {
+    if !ip.is_v6 { return v4_is_loopback(ip.octets.clone()) }
+    if ip.groups.len() != 8u64 { return false }
+    let is_v6_loopback: bool = true
+    for i in 0..7u64 {
+        if ip.groups[i] != 0u64 { is_v6_loopback = false }
+    }
+    if is_v6_loopback && ip.groups[7] == 1u64 { return true }
+    let embedded: Option<Vec<u64>> = embedded_v4(ip)
+    if embedded is .Some(octets) { return v4_is_loopback(octets) }
+    false
+}
+
+priv fn strip_trailing_dots(host: str) -> str {
+    let end: u64 = host.len()
+    let b: [u8] = host
+    while end > 0u64 && b[end - 1u64] == 46u8 {
+        end -= 1u64
+    }
+    if end == host.len() { return host.clone() }
+    host[0..end].clone()
+}
+
+priv fn has_unicode_dot(host: str) -> bool {
+    let b: [u8] = host
+    let i: u64 = 0u64
+    while i + 2u64 < b.len() {
+        // U+3002 (E3 80 82), U+FF0E (EF BC 8E), U+FF61 (EF BD A1)
+        if b[i] == 0xe3u8 && b[i + 1u64] == 0x80u8 && b[i + 2u64] == 0x82u8 { return true }
+        if b[i] == 0xefu8 && b[i + 1u64] == 0xbcu8 && b[i + 2u64] == 0x8eu8 { return true }
+        if b[i] == 0xefu8 && b[i + 1u64] == 0xbdu8 && b[i + 2u64] == 0xa1u8 { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Whether a host name/literal must never be contacted (metadata
+/// endpoints, private/reserved IP literals, zone ids, unicode-dot tricks).
+pub fn host_is_prohibited(host: str) -> bool {
+    let bare: str = strip_trailing_dots(lower_ascii(trim(host)))
+    if bare.len() == 0u64 { return true }
+    if index_of(bare, "%") is .Some(_) { return true }
+    if has_unicode_dot(bare) { return true }
+    if bare == "metadata.google.internal" || bare == "metadata.internal" || bare == "instance-data" {
+        return true
+    }
+    let ip: Option<IpAddr> = parse_ip(bare)
+    if ip is .Some(parsed) { return ip_is_prohibited(parsed) }
+    false
+}
+
+/// Detects obfuscated numeric host syntax (`2130706433`, `0x7f000001`,
+/// `127.1`, `0177.0.0.1`, unicode dots) that some resolvers reinterpret.
+pub fn has_obfuscated_host_syntax(host: str) -> bool {
+    let bare: str = strip_trailing_dots(lower_ascii(trim(host)))
+    let b: [u8] = bare
+    if b.len() >= 2u64 && b[0] == 91u8 && b[b.len() - 1u64] == 93u8 {
+        bare = bare[1..b.len() - 1u64].clone()
+    }
+    if index_of(bare, "%") is .Some(_) { return true }
+    if has_unicode_dot(bare) { return true }
+    let bb: [u8] = bare
+    let all_numericish: bool = bb.len() > 0u64
+    for i in 0..bb.len() {
+        let c: u8 = bb[i]
+        let digit_or_dot: bool = (c >= 48u8 && c <= 57u8) || c == 46u8
+        if !digit_or_dot { all_numericish = false }
+    }
+    if all_numericish {
+        if parse_ipv4(bare) is .Some(_) { return false }
+        return true
+    }
+    // Hex forms like 0x7f000001 / 0xa9fea9fe.
+    if index_of(bare, "0x") is .Some(at) {
+        let numericish: bool = at == 0u64
+        for i in 0..bb.len() {
+            let c: u8 = bb[i]
+            let ok: bool = (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8) || c == 120u8 || c == 46u8
+            if !ok { numericish = false }
+        }
+        if numericish { return true }
+    }
+    false
+}
+
+/// Whether a host denotes loopback: `localhost` (or a subdomain), a 127/8
+/// literal, `::1`, or mapped equivalents.
+pub fn host_is_loopback(host: str) -> bool {
+    let bare: str = strip_trailing_dots(lower_ascii(trim(host)))
+    let b: [u8] = bare
+    if b.len() >= 2u64 && b[0] == 91u8 && b[b.len() - 1u64] == 93u8 {
+        bare = bare[1..b.len() - 1u64].clone()
+    }
+    if bare == "localhost" || ends_with(bare.clone(), ".localhost") { return true }
+    let ip: Option<IpAddr> = parse_ip(bare)
+    if ip is .Some(parsed) { return ip_is_loopback(parsed) }
+    false
+}
+
+/// Validates DNS answers against rebinding: any prohibited address rejects
+/// the set, and a non-loopback hostname must not resolve to loopback.
+pub fn validate_resolved_ips(hostname: str, addresses: Vec<str>) -> bool {
+    let loopback_host: bool = host_is_loopback(hostname.clone())
+    for i in 0..addresses.len() {
+        let ip: Option<IpAddr> = parse_ip(addresses[i].clone())
+        if ip is .None { return false }
+        if ip is .Some(parsed) {
+            if ip_is_prohibited(parsed.clone()) { return false }
+            if ip_is_loopback(parsed) && !loopback_host { return false }
+        }
+    }
+    true
+}
+
+/// HTTPS anywhere, or HTTP to a loopback host.
+pub fn url_is_secure_parts(parts: UrlParts) -> bool {
+    if parts.scheme == "https" { return parts.host.len() > 0u64 }
+    if parts.scheme == "http" { return host_is_loopback(parts.host.clone()) }
+    false
+}
+
+/// Whether a URL string is secure (see `url_is_secure_parts`).
+pub fn url_is_secure(raw: str) -> bool {
+    let parts: Option<UrlParts> = parse_url(raw)
+    if parts is .Some(p) { return url_is_secure_parts(p) }
+    false
+}
+
+/// RFC 3986 §5.2.4 dot-segment removal (empty segments collapse).
+pub fn remove_dot_segments(path: str) -> str {
+    if path.len() == 0u64 { return "" }
+    let absolute: bool = starts_with(path.clone(), "/")
+    let segments: Vec<str> = split_byte(path.clone(), 47u8)
+    let stack: Vec<str> = []
+    for i in 0..segments.len() {
+        let seg: str = segments[i].clone()
+        if seg == "." {
+            continue
+        } else if seg == ".." {
+            if stack.len() > 0u64 {
+                let kept: Vec<str> = []
+                for j in 0..stack.len() - 1u64 {
+                    kept.push(stack[j].clone())
+                }
+                stack = kept
+            }
+        } else if seg.len() == 0u64 {
+            continue
+        } else {
+            stack.push(seg)
+        }
+    }
+    let out: str = ""
+    if absolute { out = "/" }
+    for i in 0..stack.len() {
+        if i > 0u64 { out = "${out}/" }
+        out = "${out}${stack[i]}"
+    }
+    let last_is_dot: bool = false
+    if segments.len() > 0u64 {
+        let last: str = segments[segments.len() - 1u64].clone()
+        last_is_dot = last == "." || last == ".."
+    }
+    if (ends_with(path.clone(), "/") || last_is_dot) && out.len() > 0u64 && !ends_with(out.clone(), "/") {
+        out = "${out}/"
+    }
+    out
+}
+
+/// Normalizes an issuer URL: lowercase scheme/host, drop the default port,
+/// remove dot-segments and trailing slashes. Rejects non-loopback HTTP,
+/// credentials, query/fragment, control characters, obfuscated host syntax,
+/// and prohibited (SSRF) hosts. Returns `.None` when invalid.
+pub fn normalize_issuer(raw: str) -> Option<str> {
+    let trimmed: str = trim(raw.clone())
+    if trimmed.len() == 0u64 { return .None }
+    let tb: [u8] = trimmed
+    for i in 0..tb.len() {
+        if tb[i] <= 32u8 || tb[i] == 127u8 { return .None }
+    }
+    if index_of(trimmed.clone(), "?") is .Some(_) { return .None }
+    if index_of(trimmed.clone(), "#") is .Some(_) { return .None }
+    let parts: Option<UrlParts> = parse_url(trimmed.clone())
+    if parts is .None { return .None }
+    if parts is .Some(p) {
+        if p.has_userinfo || p.has_fragment { return .None }
+        if p.scheme != "https" && p.scheme != "http" { return .None }
+        if p.scheme == "http" && !host_is_loopback(p.host.clone()) { return .None }
+        if has_obfuscated_host_syntax(p.host.clone()) { return .None }
+        if host_is_prohibited(p.host.clone()) { return .None }
+        let path: str = remove_dot_segments(p.path.clone())
+        while ends_with(path.clone(), "/") {
+            path = path[0..path.len() - 1u64].clone()
+        }
+        let host_display: str = p.host.clone()
+        let hb: [u8] = host_display
+        if hb.len() == 0u64 || hb[0] != 91u8 {
+            host_display = strip_trailing_dots(host_display)
+        }
+        if host_display.len() == 0u64 { return .None }
+        let out: str = "${p.scheme}://${host_display}"
+        if p.port is .Some(port) {
+            let is_default: bool = (p.scheme == "https" && port == 443u64)
+                || (p.scheme == "http" && port == 80u64)
+            if !is_default { out = "${out}:${port}" }
+        }
+        if path.len() > 0u64 { out = "${out}${path}" }
+        return .Some(out)
+    }
+    .None
+}
+
+/// The origin (plus any validated additional origins) a client trusts for
+/// callbacks and return targets. `.None` when the redirect URI itself is
+/// unparsable/insecure or an additional origin is invalid.
+pub fn allowed_origins(redirect_uri: str, additional: Vec<str>) -> Option<Vec<str>> {
+    let parts: Option<UrlParts> = parse_url(redirect_uri)
+    if parts is .None { return .None }
+    let out: Vec<str> = []
+    if parts is .Some(p) {
+        if !url_is_secure_parts(p.clone()) { return .None }
+        out.push(url_origin(p))
+    }
+    for i in 0..additional.len() {
+        let candidate: Option<UrlParts> = parse_url(additional[i].clone())
+        if candidate is .None { return .None }
+        if candidate is .Some(cp) {
+            if !url_is_secure_parts(cp.clone()) { return .None }
+            out.push(url_origin(cp))
+        }
+    }
+    .Some(out)
+}
+
+priv fn origin_allowed(origins: Vec<str>, origin: str) -> bool {
+    for i in 0..origins.len() {
+        if origins[i] == origin { return true }
+    }
+    false
+}
+
+/// Resolves a post-login `returnTo` against the redirect URI and checks it
+/// against the allowed origins. Empty input stays empty. Returns `.None`
+/// for cross-origin, credentialed, insecure, protocol-relative, or
+/// control-character targets.
+pub fn normalize_return_to(return_to: str, redirect_uri: str, additional_origins: Vec<str>) -> Option<str> {
+    let t: str = trim(return_to.clone())
+    if t.len() == 0u64 { return .Some("") }
+    if has_controls(t.clone()) { return .None }
+    let tb: [u8] = t.clone()
+    for i in 0..tb.len() {
+        if tb[i] == 92u8 { return .None }
+    }
+    if starts_with(t.clone(), "//") { return .None }
+    let base: Option<UrlParts> = parse_url(redirect_uri.clone())
+    if base is .None { return .None }
+    let origins: Option<Vec<str>> = allowed_origins(redirect_uri.clone(), additional_origins.clone())
+    if origins is .None { return .None }
+    if base is .Some(bp) {
+        if origins is .Some(allowed) {
+            let candidate: UrlParts = UrlParts {}
+            let absolute_url: bool = false
+            let parsed: Option<UrlParts> = parse_url(t.clone())
+            if parsed is .Some(pp) {
+                candidate = pp
+                absolute_url = true
+            }
+            if !absolute_url {
+                // Scheme-like relative references (javascript:, data:) reject.
+                let colon: Option<u64> = find_byte(t.clone(), 58u8)
+                let slash: Option<u64> = find_byte(t.clone(), 47u8)
+                let question: Option<u64> = find_byte(t.clone(), 63u8)
+                if colon is .Some(ci) {
+                    let before_ok: bool = slash is .None || ci < (slash ?? 0u64)
+                    let before_q: bool = question is .None || ci < (question ?? 0u64)
+                    if before_ok && before_q { return .None }
+                }
+                candidate.scheme = bp.scheme.clone()
+                candidate.host = bp.host.clone()
+                candidate.port = bp.port
+                let hash_at: Option<u64> = find_byte(t.clone(), 35u8)
+                let rel: str = t.clone()
+                if hash_at is .Some(hi) { rel = rel[0..hi].clone() }
+                let rq: Option<u64> = find_byte(rel.clone(), 63u8)
+                if rq is .Some(qi) {
+                    candidate.has_query = true
+                    candidate.query = rel[qi + 1u64..rel.len()].clone()
+                    rel = rel[0..qi].clone()
+                }
+                if starts_with(rel.clone(), "/") {
+                    candidate.path = rel.clone()
+                } else {
+                    let dir: str = bp.path.clone()
+                    let last_slash: Option<u64> = index_of(dir.clone(), "/")
+                    let cut: u64 = 0u64
+                    let db: [u8] = dir.clone()
+                    for i in 0..db.len() {
+                        if db[i] == 47u8 { cut = i + 1u64 }
+                    }
+                    let _ = last_slash
+                    dir = dir[0..cut].clone()
+                    candidate.path = "${dir}${rel}"
+                }
+            }
+            if candidate.has_fragment {
+                // Fragments in absolute values are dropped below by
+                // rebuilding from parts (query kept, fragment not emitted).
+                candidate.has_fragment = false
+            }
+            if candidate.has_userinfo { return .None }
+            if !url_is_secure_parts(candidate.clone()) { return .None }
+            let origin: str = url_origin(candidate.clone())
+            if !origin_allowed(allowed.clone(), origin.clone()) { return .None }
+            let clean_path: str = remove_dot_segments(candidate.path.clone())
+            let out: str = "${origin}${clean_path}"
+            if candidate.has_query {
+                out = "${out}?${candidate.query}"
+            }
+            return .Some(out)
+        }
+    }
+    .None
+}
+
+/// Decodes a query string to pairs (form semantics: `+` is space). Bad
+/// percent escapes yield `.None`.
+pub fn parse_query_pairs(query: str) -> Option<Vec<KvPair>> {
+    let out: Vec<KvPair> = []
+    if query.len() == 0u64 { return .Some(out) }
+    let segments: Vec<str> = split_byte(query, 38u8)
+    for i in 0..segments.len() {
+        let segment: str = segments[i].clone()
+        if segment.len() == 0u64 { continue }
+        let eq: Option<u64> = find_byte(segment.clone(), 61u8)
+        let raw_key: str = segment.clone()
+        let raw_value: str = ""
+        if eq is .Some(ei) {
+            raw_key = segment[0..ei].clone()
+            raw_value = segment[ei + 1u64..segment.len()].clone()
+        }
+        let key: Option<str> = percent_decode(raw_key.clone(), true)
+        let value: Option<str> = percent_decode(raw_value.clone(), true)
+        if key is .None || value is .None { return .None }
+        if key is .Some(k) {
+            if value is .Some(v) {
+                out.push(KvPair { key: k, value: v })
+            }
+        }
+    }
+    .Some(out)
+}
+
+priv fn query_first(pairs: Vec<KvPair>, key: str) -> Option<str> {
+    for i in 0..pairs.len() {
+        if pairs[i].key == key { return .Some(pairs[i].value.clone()) }
+    }
+    .None
+}
+
+priv fn count_key(pairs: Vec<KvPair>, key: str) -> u64 {
+    let count: u64 = 0u64
+    for i in 0..pairs.len() {
+        if pairs[i].key == key { count += 1u64 }
+    }
+    count
+}
+
+priv fn normalized_path(path: str) -> str {
+    let out: str = path.clone()
+    while out.len() > 1u64 && ends_with(out.clone(), "/") {
+        out = out[0..out.len() - 1u64].clone()
+    }
+    if out.len() == 0u64 { return "/" }
+    out
+}
+
+/// Validates a callback URL against the redirect URI + allowed origins and
+/// extracts its parameters. Paths compare after trailing-slash
+/// normalization; injected parameters and duplicates of the standard
+/// parameters (code/state/error/iss/...) are rejected.
+pub fn parse_callback(callback_url: str, redirect_uri: str, additional_origins: Vec<str>) -> Option<CallbackParams> {
+    if has_controls(callback_url.clone()) { return .None }
+    let parts: Option<UrlParts> = parse_url(callback_url.clone())
+    let base: Option<UrlParts> = parse_url(redirect_uri.clone())
+    let origins: Option<Vec<str>> = allowed_origins(redirect_uri.clone(), additional_origins.clone())
+    if parts is .None || base is .None || origins is .None { return .None }
+    if parts is .Some(p) {
+        if base is .Some(bp) {
+            if origins is .Some(allowed) {
+                if p.has_userinfo { return .None }
+                if !url_is_secure_parts(p.clone()) { return .None }
+                if !origin_allowed(allowed.clone(), url_origin(p.clone())) { return .None }
+                if normalized_path(p.path.clone()) != normalized_path(bp.path.clone()) { return .None }
+                let pairs: Option<Vec<KvPair>> = parse_query_pairs(p.query.clone())
+                if pairs is .None { return .None }
+                if pairs is .Some(list) {
+                    let allowed_keys: [str; 7] = ["code", "state", "error", "error_description", "error_uri", "iss", "session_state"]
+                    for i in 0..list.len() {
+                        let known: bool = false
+                        for k in 0..allowed_keys.len() {
+                            if list[i].key == allowed_keys[k] { known = true }
+                        }
+                        if !known { return .None }
+                    }
+                    for k in 0..allowed_keys.len() {
+                        if count_key(list.clone(), allowed_keys[k].clone()) > 1u64 { return .None }
+                    }
+                    let params: CallbackParams = CallbackParams {}
+                    params.code = query_first(list.clone(), "code")
+                    params.state = query_first(list.clone(), "state")
+                    params.oauth_error = query_first(list.clone(), "error")
+                    params.error_description = query_first(list.clone(), "error_description")
+                    params.error_uri = query_first(list.clone(), "error_uri")
+                    params.iss = query_first(list.clone(), "iss")
+                    params.session_state = query_first(list, "session_state")
+                    return .Some(params)
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Whether `endpoint` is a safe discovery-advertised endpoint for an issuer
+/// with the given normalized form (HTTPS, or HTTP on a loopback issuer).
+pub fn is_safe_endpoint(endpoint: str, normalized_issuer: str) -> bool {
+    let parts: Option<UrlParts> = parse_url(endpoint.clone())
+    if parts is .None { return false }
+    if parts is .Some(p) {
+        if p.has_userinfo || p.has_fragment { return false }
+        if p.scheme == "https" { return p.host.len() > 0u64 }
+        if p.scheme == "http" {
+            return host_is_loopback(p.host.clone()) && host_is_loopback(normalized_issuer.clone())
+        }
+    }
+    false
+}
+
+/// Serializes pairs as a sorted `application/x-www-form-urlencoded` body
+/// (stable by key, then value), matching `url.Values.Encode` ordering.
+pub fn form_encode_sorted(pairs: Vec<KvPair>) -> str {
+    let sorted: Vec<KvPair> = pairs.clone()
+    let i: u64 = 1u64
+    while i < sorted.len() {
+        let j: u64 = i
+        while j > 0u64 {
+            let a: KvPair = sorted[j - 1u64].clone()
+            let b: KvPair = sorted[j].clone()
+            let swap: bool = a.key > b.key || (a.key == b.key && a.value > b.value)
+            if !swap { break }
+            sorted = with_pair_at(sorted.clone(), j - 1u64, b.clone())
+            sorted = with_pair_at(sorted.clone(), j, a.clone())
+            j -= 1u64
+        }
+        i += 1u64
+    }
+    let out: str = ""
+    for k in 0..sorted.len() {
+        if k > 0u64 { out = "${out}&" }
+        out = "${out}${form_escape(sorted[k].key.clone())}=${form_escape(sorted[k].value.clone())}"
+    }
+    out
+}
+
+priv fn with_pair_at(pairs: Vec<KvPair>, idx: u64, pair: KvPair) -> Vec<KvPair> {
+    let rebuilt: Vec<KvPair> = []
+    for i in 0..pairs.len() {
+        if i == idx {
+            rebuilt.push(pair.clone())
+        } else {
+            rebuilt.push(pairs[i].clone())
+        }
+    }
+    rebuilt
+}

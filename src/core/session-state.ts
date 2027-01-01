@@ -77,6 +77,12 @@ export interface AIDSessionInfo {
   expiresAt: number | null;
   obtainedAt: number | null;
   remainingMs: number | null;
+  /** Whole seconds until expiry (`remainingMs / 1000`), or `null` when unknown. */
+  secondsRemaining: number | null;
+  /** Whether the session can be refreshed (has a refresh token and known expiry). */
+  canRefresh: boolean;
+  /** Whether the session is inside the expiry-warning window. */
+  expiringSoon: boolean;
   expiryUnknown: boolean;
   hasRefreshToken: boolean;
   hasIdToken: boolean;
@@ -206,6 +212,9 @@ export function introspectSessionData(
       expiresAt: null,
       obtainedAt: null,
       remainingMs: null,
+      secondsRemaining: null,
+      canRefresh: false,
+      expiringSoon: false,
       expiryUnknown: false,
       hasRefreshToken: false,
       hasIdToken: false,
@@ -221,6 +230,7 @@ export function introspectSessionData(
   const authenticated = state.status === 'authenticated'
     ? (!knownExpiry ? false : (expiresAt as number) > now)
     : false;
+  const warningMs = (options.expiryWarningSeconds ?? 60) * 1000;
   return {
     status: state.status,
     health,
@@ -232,6 +242,9 @@ export function introspectSessionData(
     expiresAt,
     obtainedAt: typeof session.tokens.obtainedAt === 'number' ? session.tokens.obtainedAt : null,
     remainingMs,
+    secondsRemaining: remainingMs !== null ? Math.floor(remainingMs / 1000) : null,
+    canRefresh: Boolean(session.tokens.refreshToken) && knownExpiry,
+    expiringSoon: remainingMs !== null && remainingMs <= warningMs,
     expiryUnknown: !knownExpiry,
     hasRefreshToken: Boolean(session.tokens.refreshToken),
     hasIdToken: Boolean(session.tokens.idToken),

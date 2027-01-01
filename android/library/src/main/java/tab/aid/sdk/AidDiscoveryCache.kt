@@ -84,6 +84,8 @@ internal class AidDiscoveryCache(
                     .put("jwks_uri", configuration.jwksUri)
                     .put("end_session_endpoint", configuration.endSessionEndpoint)
                     .put("revocation_endpoint", configuration.revocationEndpoint)
+                    .put("pushed_authorization_request_endpoint", configuration.pushedAuthorizationRequestEndpoint)
+                    .put("device_authorization_endpoint", configuration.deviceAuthorizationEndpoint)
                     .put("code_challenge_methods_supported", JSONArray(configuration.codeChallengeMethodsSupported))
                     .put("response_types_supported", JSONArray(configuration.responseTypesSupported))
                     .put("grant_types_supported", JSONArray(configuration.grantTypesSupported)),
@@ -105,6 +107,8 @@ internal class AidDiscoveryCache(
         jwksUri = value.optString("jwks_uri").takeIf { it.isNotBlank() },
         endSessionEndpoint = value.optString("end_session_endpoint").takeIf { it.isNotBlank() },
         revocationEndpoint = value.optString("revocation_endpoint").takeIf { it.isNotBlank() },
+        pushedAuthorizationRequestEndpoint = value.optString("pushed_authorization_request_endpoint").takeIf { it.isNotBlank() },
+        deviceAuthorizationEndpoint = value.optString("device_authorization_endpoint").takeIf { it.isNotBlank() },
         codeChallengeMethodsSupported = value.optJSONArray("code_challenge_methods_supported").strings(),
         responseTypesSupported = value.optJSONArray("response_types_supported").strings(),
         grantTypesSupported = value.optJSONArray("grant_types_supported").strings(),

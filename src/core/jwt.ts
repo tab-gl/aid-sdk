@@ -162,6 +162,16 @@ export function validateVerifiedIdTokenClaims(
   if (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== opts.audience) {
     throw new AIDTokenError('ID token with multiple audiences must identify this client as authorized party');
   }
+  // Defense in depth: signature verification already checked `aud` with jose,
+  // but this validator is also called on already-verified payloads, so it
+  // re-checks that this client is an intended audience (the device-flow and
+  // importSession paths rely on it when adopting externally obtained tokens).
+  const audiences = typeof payload.aud === 'string'
+    ? [payload.aud]
+    : Array.isArray(payload.aud) ? payload.aud : [];
+  if (!audiences.includes(opts.audience)) {
+    throw new AIDTokenError('ID token audience does not match this client');
+  }
   if (opts.maxAgeSeconds !== undefined) {
     if (!Number.isSafeInteger(opts.maxAgeSeconds) || opts.maxAgeSeconds < 0) {
       throw new AIDTokenError('Requested max_age must be a non-negative safe integer');

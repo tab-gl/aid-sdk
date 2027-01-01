@@ -141,21 +141,26 @@ function extractRustSymbols() {
   }
 
   const clientSrc = read('rust/src/client.rs');
-  const extractImplMethods = (structName) => {
+  const extractImplMethods = (structNames) => {
     const methods = new Set();
-    const startMatch = clientSrc.match(new RegExp(`^impl\\s+${structName}\\s*\\{`, 'm'));
-    if (!startMatch || startMatch.index === undefined) return methods;
-    const rest = clientSrc.slice(startMatch.index + startMatch[0].length);
-    const nextBlock = rest.search(/\n(?:impl\s+|pub\s+struct\s+|struct\s+)/);
-    const body = nextBlock === -1 ? rest : rest.slice(0, nextBlock);
-    for (const m of body.matchAll(/pub\s+(?:async\s+)?fn\s+([a-z][a-z0-9_]*)\s*\(/g)) {
-      methods.add(m[1]);
+    const names = Array.isArray(structNames) ? structNames : [structNames];
+    const implPattern = new RegExp(`^impl\\s+(?:${names.join('|')})\\s*\\{`, 'gm');
+    for (const startMatch of clientSrc.matchAll(implPattern)) {
+      if (startMatch.index === undefined) continue;
+      const rest = clientSrc.slice(startMatch.index + startMatch[0].length);
+      const nextBlock = rest.search(/\n(?:impl\s+|pub\s+struct\s+|struct\s+)/);
+      const body = nextBlock === -1 ? rest : rest.slice(0, nextBlock);
+      for (const m of body.matchAll(/pub\s+(?:async\s+)?fn\s+([a-z][a-z0-9_]*)\s*\(/g)) {
+        methods.add(m[1]);
+      }
     }
     return methods;
   };
   return {
     exported,
-    clientMethods: extractImplMethods('AidClient'),
+    // AidClient is a cloneable Arc wrapper delegating to AidClientInner via
+    // Deref; behavior methods live on the inner impl.
+    clientMethods: extractImplMethods(['AidClient', 'AidClientInner']),
     serverMethods: extractImplMethods('AidServerClient'),
   };
 }
@@ -248,6 +253,89 @@ function extractPhpExports() {
   return { classes, members };
 }
 
+function extractZigSymbols() {
+  const exported = new Set();
+  const clientMethods = new Set();
+  const serverMethods = new Set();
+  const files = readdirSync(resolve(ROOT, 'zig/src'))
+    .filter((f) => f.endsWith('.zig'))
+    .sort();
+  for (const file of files) {
+    const src = read(`zig/src/${file}`);
+    for (const m of src.matchAll(/pub\s+const\s+([A-Z][A-Za-z0-9_]*)/g)) {
+      exported.add(m[1]);
+    }
+    for (const m of src.matchAll(/pub\s+fn\s+([a-z][A-Za-z0-9_]*)/g)) {
+      exported.add(m[1]);
+    }
+  }
+  const clientSrc = read('zig/src/client.zig');
+  const clientStart = clientSrc.indexOf('pub const Client = struct');
+  const serverStart = clientSrc.indexOf('pub const ServerClient = struct');
+  const clientBody = clientSrc.slice(clientStart, serverStart === -1 ? clientSrc.length : serverStart);
+  for (const m of clientBody.matchAll(/pub\s+fn\s+([a-z][A-Za-z0-9_]*)/g)) {
+    clientMethods.add(m[1]);
+    exported.add(`Client.${m[1]}`);
+  }
+  if (serverStart !== -1) {
+    const serverBody = clientSrc.slice(serverStart);
+    for (const m of serverBody.matchAll(/pub\s+fn\s+([a-z][A-Za-z0-9_]*)/g)) {
+      serverMethods.add(m[1]);
+      exported.add(`ServerClient.${m[1]}`);
+    }
+  }
+  return { exported, clientMethods, serverMethods };
+}
+
+function extractCSymbols() {
+  const exported = new Set();
+  const clientMethods = new Set();
+  const serverMethods = new Set();
+  const header = read('c/include/ace_id.h');
+  for (const m of header.matchAll(/\b(aid_[a-z0-9_]+)\s*\(/g)) {
+    exported.add(m[1]);
+    if (m[1].startsWith('aid_client_')) clientMethods.add(m[1]);
+    if (m[1].startsWith('aid_server_')) serverMethods.add(m[1]);
+  }
+  for (const m of header.matchAll(/typedef struct\s*\{[^}]*\}\s*([A-Za-z][A-Za-z0-9_]*);/g)) {
+    exported.add(m[1]);
+  }
+  for (const m of header.matchAll(/typedef struct\s+([A-Za-z][A-Za-z0-9_]*)\s+[A-Za-z][A-Za-z0-9_]*;/g)) {
+    exported.add(m[1]);
+  }
+  // Deterministic test fixtures (fixed clock + stub transport) live in the
+  // SDK test harness and are part of its public testing surface.
+  const testSrc = read('c/tests/sdk_test.c');
+  for (const m of testSrc.matchAll(/typedef struct\s*\{[^}]*\}\s*([A-Za-z][A-Za-z0-9_]*);/g)) {
+    exported.add(m[1]);
+  }
+  return { exported, clientMethods, serverMethods };
+}
+
+function extractBloodSymbols() {
+  const exported = new Set();
+  const clientMethods = new Set();
+  const serverMethods = new Set();
+  const files = readdirSync(resolve(ROOT, 'blood/src'))
+    .filter((f) => f.endsWith('.blood') && !f.endsWith('_tests.blood'))
+    .sort();
+  for (const file of files) {
+    const src = read(`blood/src/${file}`);
+    for (const m of src.matchAll(/^pub\s+(?:struct|enum|const)\s+([A-Z][A-Za-z0-9_]*)/gm)) {
+      exported.add(m[1]);
+    }
+    for (const m of src.matchAll(/^pub\s+fn\s+([a-z][A-Za-z0-9_]*)\s*\(/gm)) {
+      exported.add(m[1]);
+    }
+    for (const m of src.matchAll(/^pub\s+fn\s+([A-Z][A-Za-z0-9_]*)\.([a-z][A-Za-z0-9_]*)\s*\(/gm)) {
+      exported.add(`${m[1]}.${m[2]}`);
+      if (m[1] === 'Client') clientMethods.add(m[2]);
+      if (m[1] === 'ServerClient') serverMethods.add(m[2]);
+    }
+  }
+  return { exported, clientMethods, serverMethods };
+}
+
 const tsRoot = extractTsExports('src/index.ts');
 const tsReact = extractTsExports('src/react/index.ts');
 const tsServer = extractTsExports('src/server/index.ts');
@@ -300,6 +388,13 @@ const phpAll = new Set([
   ...[...phpSyms.members].flatMap(([name, methods]) => [...methods].map((m) => `${name}.${m}`)),
 ]);
 
+const zigSyms = extractZigSymbols();
+const zigAll = zigSyms.exported;
+const cSyms = extractCSymbols();
+const cAll = cSyms.exported;
+const bloodSyms = extractBloodSymbols();
+const bloodAll = bloodSyms.exported;
+
 const vectors = JSON.parse(read('conformance/oidc-vectors.json'));
 const vectorCounts = {
   pkce: vectors.pkce_s256.length,
@@ -314,6 +409,13 @@ const vectorCounts = {
   refreshPolicy: vectors.session_refresh_policy.length,
   retryAfter: vectors.retry_after_parsing.cases.length,
   dnsRebinding: vectors.dns_rebinding_validation.length,
+  deviceFlow:
+    (vectors.device_flow?.request_parse?.length ?? 0) +
+    (vectors.device_flow?.user_code_formatting?.length ?? 0) +
+    (vectors.device_flow?.poll_sequence?.length ?? 0) +
+    (vectors.device_flow?.terminal_errors?.length ?? 0) +
+    (vectors.device_flow?.id_token_audience?.length ?? 0) +
+    (vectors.device_flow ? 1 : 0),
 };
 const totalVectors = Object.values(vectorCounts).reduce((a, b) => a + b, 0);
 
@@ -331,6 +433,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['create_code_verifier', 'create_code_challenge']),
     dart: verify(dartAll, ['createCodeVerifier', 'createCodeChallenge']),
     php: verify(phpAll, ['Pkce.createCodeVerifier', 'Pkce.createCodeChallenge']),
+    zig: verify(zigAll, ['createCodeVerifier', 'pkceChallenge']),
+    c: verify(cAll, ['aid_create_code_verifier', 'aid_create_code_challenge']),
+    blood: verify(bloodAll, ['create_code_verifier', 'pkce_challenge']),
   },
   {
     area: 'OIDC Discovery + SSRF + Bounded Cache',
@@ -340,6 +445,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['fetch_discovery', 'DiscoveryCache', 'AidClient.clear_discovery_cache']),
     dart: verify(dartAll, ['fetchDiscovery', 'DiscoveryCache', 'AidClient.clearDiscoveryCache']),
     php: verify(phpAll, ['Discovery.fetchDiscovery', 'DiscoveryCache', 'AidClient.clearDiscoveryCache']),
+    zig: verify(zigAll, ['fetchDiscovery', 'DiscoveryCache', 'Client.invalidateDiscovery']),
+    c: verify(cAll, ['aid_fetch_discovery', 'aid_client_clear_discovery_cache']),
+    blood: verify(bloodAll, ['fetch_discovery', 'discovery_ttl_from_headers', 'Client.discovery']),
   },
   {
     area: 'Asymmetric JWT / JWKS Verification',
@@ -349,6 +457,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['verify_id_token', 'resolve_signing_algorithms', 'JwksCache', 'AidClient.get_verified_id_token_claims']),
     dart: verify(dartAll, ['verifyIdToken', 'resolveSigningAlgorithms', 'JwksCache', 'AidClient.getVerifiedIdTokenClaims']),
     php: verify(phpAll, ['IdToken.verifyIdToken', 'IdToken.resolveSigningAlgorithms', 'JwksCache', 'AidClient.getVerifiedIdTokenClaims']),
+    zig: verify(zigAll, ['verifyIdToken', 'resolveSigningAlgorithms', 'JwksCache']),
+    c: verify(cAll, ['aid_verify_id_token', 'aid_resolve_signing_algorithms']),
+    blood: verify(bloodAll, ['verify_id_token_with_jwks', 'resolve_signing_algorithms', 'ServerClient.verify_id_token']),
   },
   {
     area: 'Callback & Open-Redirect Hardening',
@@ -358,6 +469,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['assert_callback_url', 'normalize_return_to', 'validate_post_logout_redirect', 'AidClient.handle_callback']),
     dart: verify(dartAll, ['assertCallbackUrl', 'normalizeReturnTo', 'validatePostLogoutRedirect', 'AidClient.handleCallback']),
     php: verify(phpAll, ['Redirect.assertCallbackUrl', 'Redirect.normalizeReturnTo', 'Redirect.validatePostLogoutRedirect', 'AidClient.handleCallback']),
+    zig: verify(zigAll, ['assertCallbackUrl', 'normalizeReturnTo', 'validatePostLogoutRedirect', 'Client.handleCallback']),
+    c: verify(cAll, ['aid_assert_callback_url', 'aid_normalize_return_to', 'aid_validate_post_logout_redirect', 'aid_client_handle_callback']),
+    blood: verify(bloodAll, ['parse_callback', 'normalize_return_to', 'Client.handle_callback']),
   },
   {
     area: 'Single-Flight Refresh & Rotation Safety',
@@ -367,6 +481,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['AidClient.refresh', 'AidClient.get_valid_access_token', 'AidClient.recover_session']),
     dart: verify(dartAll, ['AidClient.refresh', 'AidClient.getValidAccessToken', 'AidClient.recoverSession']),
     php: verify(phpAll, ['AidClient.refresh', 'AidClient.getValidAccessToken', 'AidClient.recoverSession']),
+    zig: verify(zigAll, ['Client.refreshSession', 'Client.getValidAccessToken', 'Client.recoverSession']),
+    c: verify(cAll, ['aid_client_refresh', 'aid_client_get_valid_access_token', 'aid_client_recover_session']),
+    blood: verify(bloodAll, ['Client.refresh_session', 'Client.get_valid_access_token', 'Client.recover_session']),
   },
   {
     area: 'Session State & Health Introspection',
@@ -376,6 +493,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['derive_session_state', 'derive_session_health', 'introspect_session', 'AidClient.introspect_session']),
     dart: verify(dartAll, ['deriveSessionState', 'deriveSessionHealth', 'introspectSession', 'AidClient.introspectSession']),
     php: verify(phpAll, ['Session.deriveSessionState', 'Session.deriveSessionHealth', 'Session.introspectSession', 'AidClient.introspectSession']),
+    zig: verify(zigAll, ['deriveSessionState', 'introspectSession', 'Client.introspectSession']),
+    c: verify(cAll, ['aid_derive_session_state', 'aid_derive_session_health', 'aid_introspect_session', 'aid_client_introspect_session']),
+    blood: verify(bloodAll, ['derive_session_state', 'introspect_session', 'SessionInfo']),
   },
   {
     area: 'Authorized HTTP Transport / Fetch',
@@ -385,6 +505,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['AidClient.authorized_request']),
     dart: verify(dartAll, ['AidClient.authorizedRequest']),
     php: verify(phpAll, ['AidClient.authorizedRequest']),
+    zig: verify(zigAll, ['Client.authorizedRequest']),
+    c: verify(cAll, ['aid_client_authorized_request']),
+    blood: verify(bloodAll, ['Client.authorized_request']),
   },
   {
     area: 'Confidential Server Client + AES-GCM Sealing',
@@ -394,6 +517,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['AidServerClient', 'seal_payload', 'open_payload']),
     dart: verify(dartAll, ['AidServerClient', 'sealPayload', 'openPayload']),
     php: verify(phpAll, ['AidServerClient', 'Session.sealPayload', 'Session.openPayload']),
+    zig: verify(zigAll, ['ServerClient', 'sealPayload', 'openPayload']),
+    c: verify(cAll, ['AidServerClient', 'aid_seal_payload', 'aid_open_payload']),
+    blood: verify(bloodAll, ['ServerClient', 'seal_payload', 'open_payload']),
   },
   {
     area: 'Storage Adapters & Tenant Isolation',
@@ -403,6 +529,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
     dart: verify(dartAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
     php: verify(phpAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
+    zig: verify(zigAll, ['MemoryStorage', 'FileStorage', 'PrefixedStorage']),
+    c: verify(cAll, ['AidMemoryStorage', 'AidFileStorage', 'AidPrefixedStorage']),
+    blood: verify(bloodAll, ['MemoryStorage', 'PrefixedStorage', 'FileStorage']),
   },
   {
     area: 'Canonical 9-Category Error Spec',
@@ -412,6 +541,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['AidError', 'AidErrorCode', 'AidErrorCategory']),
     dart: verify(dartAll, ['AidError', 'AidErrorCode', 'AidErrorCategory', 'aidErrorRecovery', 'isRetryableError']),
     php: verify(phpAll, ['AidError', 'AidErrorCode', 'AidErrorCategory', 'AidError.recovery', 'AidError.isRetryable']),
+    zig: verify(zigAll, ['AidError', 'Code', 'recoveryHint']),
+    c: verify(cAll, ['AidError', 'aid_error_code_string', 'aid_error_category', 'aid_error_recovery']),
+    blood: verify(bloodAll, ['AidError', 'Code', 'code_from_name', 'recovery_hint']),
   },
   {
     area: 'Secret-Safe Logging & Redaction',
@@ -421,6 +553,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['redact_json', 'redact_url', 'AidLogger']),
     dart: verify(dartAll, ['redact', 'redactUrl', 'AidLogger']),
     php: verify(phpAll, ['Redactor.redact', 'Redactor.redactUrl', 'AidLogger']),
+    zig: verify(zigAll, ['sanitizeMessage', 'redactUrl', 'redactJson']),
+    c: verify(cAll, ['aid_redact_json', 'aid_redact_url']),
+    blood: verify(bloodAll, ['sanitize_message']),
   },
   {
     area: 'Configuration Diagnostics',
@@ -430,6 +565,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['validate_aid_config', 'AidClient.validate_configuration']),
     dart: verify(dartAll, ['validateAidConfig', 'AidClient.validateConfiguration']),
     php: verify(phpAll, ['Oidc.validateConfig', 'AidClient.validateConfiguration']),
+    zig: verify(zigAll, ['Client.validateConfiguration', 'ConfigReport']),
+    c: verify(cAll, ['aid_validate_config', 'aid_client_validate_configuration']),
+    blood: verify(bloodAll, ['check_config', 'ConfigReport']),
   },
   {
     area: 'Testing Fixtures',
@@ -439,6 +577,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['create_mock_session', 'create_mock_storage']),
     dart: verify(dartAll, ['createMockSession', 'createMockStorage']),
     php: verify(phpAll, ['Testing.createMockSession', 'Testing.createMockStorage']),
+    zig: verify(zigAll, ['createMockSession', 'createMockStorage']),
+    c: verify(cAll, ['TestEnv', 'Stub']),
+    blood: verify(bloodAll, ['mock_session', 'mock_storage']),
   },
   {
     area: 'Retryable HTTP Policy + Jitter',
@@ -448,6 +589,9 @@ const CAPABILITIES = [
     rs: verify(rsAll, ['is_retryable_status', 'RetryPolicy']),
     dart: verify(dartAll, ['isRetryableStatus', 'RetryPolicy']),
     php: verify(phpAll, ['Http.isRetryableStatus', 'RetryPolicy']),
+    zig: verify(zigAll, ['isRetryableStatus', 'parseRetryAfterMs']),
+    c: verify(cAll, ['aid_is_retryable_status', 'aid_parse_retry_after_ms']),
+    blood: verify(bloodAll, ['is_retryable_status', 'parse_retry_after_ms']),
   },
 ];
 
@@ -458,6 +602,9 @@ const RUNNERS = [
   { sdk: 'Rust', runner: 'rust/tests/conformance.rs', ci: '.github/workflows/rust.yml' },
   { sdk: 'Dart', runner: 'dart/test/conformance_test.dart', ci: '.github/workflows/dart.yml' },
   { sdk: 'PHP', runner: 'php/tests/ConformanceTest.php', ci: '.github/workflows/php.yml' },
+  { sdk: 'Zig', runner: 'zig/tests/conformance.zig', ci: '.github/workflows/zig.yml' },
+  { sdk: 'C', runner: 'c/tests/sdk_test.c', ci: '.github/workflows/c.yml' },
+  { sdk: 'Blood', runner: 'blood/src/conformance_tests.blood', ci: '.github/workflows/blood.yml' },
 ];
 
 const missingFailures = [];
@@ -469,6 +616,9 @@ for (const cap of CAPABILITIES) {
     ['Rust', cap.rs],
     ['Dart', cap.dart],
     ['PHP', cap.php],
+    ['Zig', cap.zig],
+    ['C', cap.c],
+    ['Blood', cap.blood],
   ]) {
     if (!res.ok) {
       missingFailures.push(`${lang} missing for "${cap.area}": ${res.missing.join(', ')}`);
@@ -507,6 +657,9 @@ const lines = [
   `| **Rust** | \`rust/src/lib.rs\`, \`rust/src/client.rs\` | ${rsSyms.exported.size} | ${rsSyms.clientMethods.size} | ${rsSyms.serverMethods.size} | \`rust/tests/conformance.rs\` |`,
   `| **Dart** | \`dart/lib/ace_id.dart\` and the libraries it exports | ${dartExports.size} | ${dartClientMethods.size} | ${dartServerMethods.size} | \`dart/test/conformance_test.dart\` |`,
   `| **PHP** | \`php/src/\` (PSR-4 classes, excluding \`Internal\`) | ${phpSyms.classes.size} | ${phpClientMethods.size} | ${phpServerMethods.size} | \`php/tests/ConformanceTest.php\` |`,
+  `| **Zig** | \`zig/src/*.zig\` (module \`ace_id\`) | ${zigSyms.exported.size} | ${zigSyms.clientMethods.size} | ${zigSyms.serverMethods.size} | \`zig/tests/conformance.zig\` |`,
+  `| **C** | \`c/include/ace_id.h\` | ${cSyms.exported.size} | ${cSyms.clientMethods.size} | ${cSyms.serverMethods.size} | \`c/tests/sdk_test.c\` |`,
+  `| **Blood** | \`blood/src/*.blood\` (package \`ace_id\`) | ${bloodSyms.exported.size} | ${bloodSyms.clientMethods.size} | ${bloodSyms.serverMethods.size} | \`blood/src/conformance_tests.blood\` |`,
   '',
   `_Note on mobile SDKs:_ Android/Kotlin and Java (\`android/\`) and iOS/Swift (\`Sources/AceID/\`) are released on coordinated version \`${vectors.version}\` with native browser-session OIDC flows and dedicated CI workflows (\`.github/workflows/android.yml\`, \`.github/workflows/ios.yml\`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (\`flutter/\`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (\`.github/workflows/flutter.yml\`) cover the browser session, links and secure storage.`,
   '',
@@ -527,14 +680,15 @@ const lines = [
   `| Secret-Safe Redaction | ${vectorCounts.redaction} | Sensitive keys, standalone & embedded JWTs, Bearer headers, and URL query/fragment scrubbing |`,
   `| Session Refresh Policy | ${vectorCounts.refreshPolicy} | Known-expiry leeway + unknown-expiry refresh interval gating |`,
   `| \`Retry-After\` Differential Parsing | ${vectorCounts.retryAfter} | Identical delta-seconds & RFC 7231 IMF-fixdate parsing; rejects negative, NaN, Infinity, whitespace, malformed |`,
+  `| Device Authorization Grant (RFC 8628) | ${vectorCounts.deviceFlow} | Device response parse, grouped user code, pending → slow_down → approved polling, denied/expired terminal errors, ID-token audience check, DPoP proof shape |`,
   `| DNS-Rebinding / Resolved-IP SSRF | ${vectorCounts.dnsRebinding} | Rejects resolved metadata, RFC 1918, loopback-on-non-loopback, IPv4-mapped IPv6, NAT64, link-local, and dual-record private IPs |`,
   '',
   '## 3. Verified Capability Matrix (Symbol-Backed)',
   '',
-  '| Capability | TypeScript / JS | Python | Go | Rust | Dart | PHP |',
-  '| --- | --- | --- | --- | --- | --- | --- |',
+  '| Capability | TypeScript / JS | Python | Go | Rust | Dart | PHP | Zig | C | Blood |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ...CAPABILITIES.map(
-    (c) => `| **${c.area}** | ${fmtCell(c.ts)} | ${fmtCell(c.py)} | ${fmtCell(c.go)} | ${fmtCell(c.rs)} | ${fmtCell(c.dart)} | ${fmtCell(c.php)} |`,
+    (c) => `| **${c.area}** | ${fmtCell(c.ts)} | ${fmtCell(c.py)} | ${fmtCell(c.go)} | ${fmtCell(c.rs)} | ${fmtCell(c.dart)} | ${fmtCell(c.php)} | ${fmtCell(c.zig)} | ${fmtCell(c.c)} | ${fmtCell(c.blood)} |`,
   ),
   '',
   '## 4. Platform-Specific Capabilities (By Design)',

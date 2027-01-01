@@ -142,6 +142,8 @@ AidConfigReport validateAidConfig(AidConfig config) {
       'discoveryCacheTtlSeconds must be non-negative.');
   require('leeway-seconds', config.leewaySeconds >= 0,
       'leewaySeconds must be non-negative.');
+  require('refresh-ahead-seconds', config.refreshAheadSeconds >= 0,
+      'refreshAheadSeconds must be non-negative.');
   require('clock-skew-seconds', config.clockSkewSeconds >= 0,
       'clockSkewSeconds must be non-negative.');
   require('max-retries', config.maxRetries >= 0 && config.maxRetries <= 5,

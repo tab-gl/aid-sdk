@@ -1,0 +1,657 @@
+/// Shared conformance vectors (`conformance/oidc-vectors.json`, version 0.2.8), executed as generated literal cases so the suite
+/// runs offline with no file fixtures. Regenerate from the JSON
+/// vectors when they change.
+namespace ace_id
+
+test "conformance pkce_s256" {
+    assert pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    assert pkce_challenge("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk012345") == "ynCGjDH6BeFcnWhoMf_JgEr_KjczoJp6x9AoPXNxNJ8"
+}
+
+test "conformance issuer_normalization" {
+    assert normalize_issuer("https://id.example.com/tenant/") == .Some("https://id.example.com/tenant")
+    assert normalize_issuer("https://id.example.com:443///") == .Some("https://id.example.com")
+    assert normalize_issuer("https://id.example.com:8443/oidc/") == .Some("https://id.example.com:8443/oidc")
+    assert normalize_issuer("http://localhost:8080/realms/dev/") == .Some("http://localhost:8080/realms/dev")
+    assert normalize_issuer("http://127.0.0.1:9000/") == .Some("http://127.0.0.1:9000")
+    assert normalize_issuer("http://[::1]:9000/oidc/") == .Some("http://[::1]:9000/oidc")
+    assert normalize_issuer("") is .None
+    assert normalize_issuer("http://id.example.com") is .None
+    assert normalize_issuer("javascript:alert(1)") is .None
+    assert normalize_issuer("https://user:pass@id.example.com") is .None
+    assert normalize_issuer("https://id.example.com?foo=bar") is .None
+    assert normalize_issuer("https://id.example.com#frag") is .None
+    assert normalize_issuer("https://id.example.com/\r\nfoo") is .None
+    assert normalize_issuer("https://169.254.169.254/latest/meta-data") is .None
+    assert normalize_issuer("https://metadata.google.internal") is .None
+    assert normalize_issuer("https://10.0.0.1") is .None
+    assert normalize_issuer("https://172.16.0.1") is .None
+    assert normalize_issuer("https://192.168.1.1") is .None
+    assert normalize_issuer("https://100.64.0.1") is .None
+    assert normalize_issuer("https://0.0.0.0") is .None
+    assert normalize_issuer("https://[::ffff:169.254.169.254]") is .None
+    assert normalize_issuer("https://[::ffff:127.0.0.1]") is .None
+    assert normalize_issuer("https://[fc00::1]") is .None
+    assert normalize_issuer("https://[fe80::1]") is .None
+    assert normalize_issuer("https://[::]") is .None
+    assert normalize_issuer("https://0177.0.0.1") is .None
+    assert normalize_issuer("https://012.0.0.1") is .None
+    assert normalize_issuer("https://2130706433") is .None
+    assert normalize_issuer("https://0x7f000001") is .None
+    assert normalize_issuer("https://0xa9fea9fe") is .None
+    assert normalize_issuer("https://127.1") is .None
+    assert normalize_issuer("https://169.254.43518") is .None
+    assert normalize_issuer("https://[::ffff:a9fe:a9fe]") is .None
+    assert normalize_issuer("https://[0:0:0:0:0:ffff:a9fe:a9fe]") is .None
+    assert normalize_issuer("https://[64:ff9b::a9fe:a9fe]") is .None
+    assert normalize_issuer("https://[fe80::1%25eth0]") is .None
+    assert normalize_issuer("https://metadata.google.internal.") is .None
+    assert normalize_issuer("https://127。0。0。1") is .None
+    assert normalize_issuer("https://169。254。169。254") is .None
+    assert normalize_issuer("https://ID.EXAMPLE.COM:443/tenant/") == .Some("https://id.example.com/tenant")
+}
+
+test "conformance signing_algorithms" {
+    let advertised: Vec<str> = []
+    advertised.push("none")
+    advertised.push("HS256")
+    advertised.push("RS256")
+    advertised.push("EdDSA")
+    let allowed: Vec<str> = []
+    let resolved: Vec<str> = resolve_signing_algorithms(advertised.clone(), allowed.clone())?
+    assert resolved.len() == 2u64
+    assert resolved[0u64] == "RS256"
+    assert resolved[1u64] == "EdDSA"
+    let advertised_2: Vec<str> = []
+    advertised_2.push("RS256")
+    advertised_2.push("ES256")
+    advertised_2.push("EdDSA")
+    let allowed_2: Vec<str> = []
+    allowed_2.push("ES256")
+    let resolved_2: Vec<str> = resolve_signing_algorithms(advertised_2.clone(), allowed_2.clone())?
+    assert resolved_2.len() == 1u64
+    assert resolved_2[0u64] == "ES256"
+    let advertised_3: Vec<str> = []
+    advertised_3.push("HS256")
+    advertised_3.push("HS384")
+    advertised_3.push("HS512")
+    let allowed_3: Vec<str> = []
+    assert try {
+        let _ = resolve_signing_algorithms(advertised_3.clone(), allowed_3.clone())?
+        false
+    } catch {
+        e => true,
+    }
+    let advertised_4: Vec<str> = []
+    advertised_4.push("none")
+    let allowed_4: Vec<str> = []
+    assert try {
+        let _ = resolve_signing_algorithms(advertised_4.clone(), allowed_4.clone())?
+        false
+    } catch {
+        e => true,
+    }
+    let advertised_5: Vec<str> = []
+    advertised_5.push("RS256")
+    let allowed_5: Vec<str> = []
+    allowed_5.push("EdDSA")
+    assert try {
+        let _ = resolve_signing_algorithms(advertised_5.clone(), allowed_5.clone())?
+        false
+    } catch {
+        e => true,
+    }
+}
+
+test "conformance return_to_validation" {
+    let additional: Vec<str> = []
+    assert normalize_return_to("/dashboard?tab=security", "https://app.example.com/auth/callback", additional.clone()) == .Some("https://app.example.com/dashboard?tab=security")
+    let additional_2: Vec<str> = []
+    assert normalize_return_to("https://app.example.com/settings", "https://app.example.com/auth/callback", additional_2.clone()) == .Some("https://app.example.com/settings")
+    let additional_3: Vec<str> = []
+    additional_3.push("https://admin.example.com")
+    assert normalize_return_to("https://admin.example.com/home", "https://app.example.com/auth/callback", additional_3.clone()) == .Some("https://admin.example.com/home")
+    let additional_4: Vec<str> = []
+    assert normalize_return_to("https://evil.example.net/phish", "https://app.example.com/auth/callback", additional_4.clone()) is .None
+    let additional_5: Vec<str> = []
+    assert normalize_return_to("//evil.example.net/phish", "https://app.example.com/auth/callback", additional_5.clone()) is .None
+    let additional_6: Vec<str> = []
+    assert normalize_return_to("javascript:alert(1)", "https://app.example.com/auth/callback", additional_6.clone()) is .None
+    let additional_7: Vec<str> = []
+    assert normalize_return_to("data:text/html,<script>alert(1)</script>", "https://app.example.com/auth/callback", additional_7.clone()) is .None
+    let additional_8: Vec<str> = []
+    assert normalize_return_to("https://user:pass@app.example.com/dashboard", "https://app.example.com/auth/callback", additional_8.clone()) is .None
+    let additional_9: Vec<str> = []
+    assert normalize_return_to("http://app.example.com/dashboard", "https://app.example.com/auth/callback", additional_9.clone()) is .None
+    let additional_10: Vec<str> = []
+    assert normalize_return_to("/dashboard\r\nSet-Cookie: a=b", "https://app.example.com/auth/callback", additional_10.clone()) is .None
+}
+
+test "conformance callback_url_validation" {
+    let additional: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback?code=abc123&state=xyz789", "https://app.example.com/auth/callback", additional.clone()) is .Some(_)
+    let additional_2: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback?error=access_denied&state=xyz789", "https://app.example.com/auth/callback", additional_2.clone()) is .Some(_)
+    let additional_3: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback/?code=abc&state=xyz", "https://app.example.com/auth/callback", additional_3.clone()) is .Some(_)
+    let additional_4: Vec<str> = []
+    assert parse_callback("https://evil.example.net/auth/callback?code=abc&state=xyz", "https://app.example.com/auth/callback", additional_4.clone()) is .None
+    let additional_5: Vec<str> = []
+    assert parse_callback("https://app.example.com/other/path?code=abc&state=xyz", "https://app.example.com/auth/callback", additional_5.clone()) is .None
+    let additional_6: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback?code=one&code=two&state=xyz", "https://app.example.com/auth/callback", additional_6.clone()) is .None
+    let additional_7: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback?code=one&state=s1&state=s2", "https://app.example.com/auth/callback", additional_7.clone()) is .None
+    let additional_8: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback?code=one&state=s1&iss=https://a.example&iss=https://b.example", "https://app.example.com/auth/callback", additional_8.clone()) is .None
+    let additional_9: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback?code=one&state=s1&redirect_uri=https://evil.example", "https://app.example.com/auth/callback", additional_9.clone()) is .None
+    let additional_10: Vec<str> = []
+    assert parse_callback("https://user:pass@app.example.com/auth/callback?code=one&state=s1", "https://app.example.com/auth/callback", additional_10.clone()) is .None
+    let additional_11: Vec<str> = []
+    assert parse_callback("http://app.example.com/auth/callback?code=one&state=s1", "https://app.example.com/auth/callback", additional_11.clone()) is .None
+    let additional_12: Vec<str> = []
+    assert parse_callback("https://app.example.com/auth/callback?code=one\n&state=s1", "https://app.example.com/auth/callback", additional_12.clone()) is .None
+}
+
+test "conformance id_token_claims" {
+    let claims_valid_standard_claims: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_valid_standard_claims is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts.clone()) is .None
+    }
+    let claims_valid_multi_aud_matching_azp: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":[\"client-123\",\"other-api\"],\"azp\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_2: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_valid_multi_aud_matching_azp is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_2.clone()) is .None
+    }
+    let claims_valid_refresh_omitted_nonce: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990}")
+    let opts_3: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: false,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_valid_refresh_omitted_nonce is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_3.clone()) is .None
+    }
+    let claims_valid_max_age_satisfied: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"auth_time\":1699999970,\"nonce\":\"n-1\"}")
+    let opts_4: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: 300i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_valid_max_age_satisfied is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_4.clone()) is .None
+    }
+    let claims_reject_missing_sub: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_5: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_missing_sub is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_5.clone()) is .Some(_)
+    }
+    let claims_reject_missing_exp: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_6: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_missing_exp is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_6.clone()) is .Some(_)
+    }
+    let claims_reject_missing_iat: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"nonce\":\"n-1\"}")
+    let opts_7: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_missing_iat is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_7.clone()) is .Some(_)
+    }
+    let claims_reject_future_iat: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1700000300,\"nonce\":\"n-1\"}")
+    let opts_8: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_future_iat is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_8.clone()) is .Some(_)
+    }
+    let claims_reject_future_nbf: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"nbf\":1700000300,\"nonce\":\"n-1\"}")
+    let opts_9: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_future_nbf is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_9.clone()) is .Some(_)
+    }
+    let claims_reject_multi_aud_missing_azp: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":[\"client-123\",\"other-api\"],\"exp\":1700000600,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_10: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_multi_aud_missing_azp is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_10.clone()) is .Some(_)
+    }
+    let claims_reject_mismatched_azp: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"azp\":\"evil-client\",\"exp\":1700000600,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_11: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_mismatched_azp is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_11.clone()) is .Some(_)
+    }
+    let claims_reject_missing_required_nonce: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990}")
+    let opts_12: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_missing_required_nonce is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_12.clone()) is .Some(_)
+    }
+    let claims_reject_mismatched_nonce: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"nonce\":\"wrong\"}")
+    let opts_13: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_mismatched_nonce is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_13.clone()) is .Some(_)
+    }
+    let claims_reject_max_age_missing_auth_time: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_14: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: 60i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_max_age_missing_auth_time is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_14.clone()) is .Some(_)
+    }
+    let claims_reject_max_age_exceeded: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"auth_time\":1699999400,\"nonce\":\"n-1\"}")
+    let opts_15: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: 60i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_max_age_exceeded is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_15.clone()) is .Some(_)
+    }
+    let claims_reject_string_exp_claim: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":\"9999999999\",\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_16: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_string_exp_claim is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_16.clone()) is .Some(_)
+    }
+    let claims_reject_boolean_exp_claim: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":true,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_17: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_boolean_exp_claim is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_17.clone()) is .Some(_)
+    }
+    let claims_reject_null_exp_claim: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":null,\"iat\":1699999990,\"nonce\":\"n-1\"}")
+    let opts_18: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_null_exp_claim is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_18.clone()) is .Some(_)
+    }
+    let claims_reject_string_iat_claim: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":\"1700000000\",\"nonce\":\"n-1\"}")
+    let opts_19: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_string_iat_claim is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_19.clone()) is .Some(_)
+    }
+    let claims_reject_boolean_nbf_claim: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"client-123\",\"exp\":1700000600,\"iat\":1699999990,\"nbf\":false,\"nonce\":\"n-1\"}")
+    let opts_20: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "client-123",
+        nonce: "n-1",
+        nonce_required: true,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if claims_reject_boolean_nbf_claim is .Some(claims_value) {
+        assert validate_id_token_claims(claims_value.clone(), opts_20.clone()) is .Some(_)
+    }
+}
+
+test "conformance retryable_http_status" {
+    assert is_retryable_status(200u16) == false
+    assert is_retryable_status(400u16) == false
+    assert is_retryable_status(401u16) == false
+    assert is_retryable_status(403u16) == false
+    assert is_retryable_status(404u16) == false
+    assert is_retryable_status(408u16) == true
+    assert is_retryable_status(425u16) == true
+    assert is_retryable_status(429u16) == true
+    assert is_retryable_status(500u16) == true
+    assert is_retryable_status(501u16) == false
+    assert is_retryable_status(502u16) == true
+    assert is_retryable_status(503u16) == true
+    assert is_retryable_status(504u16) == true
+    assert is_retryable_status(505u16) == false
+}
+
+test "conformance error_categories" {
+    assert Code.category(code_from_name("CONFIGURATION_ERROR")) == "configuration"
+    assert Code.category(code_from_name("DISCOVERY_ERROR")) == "discovery"
+    assert Code.category(code_from_name("CALLBACK_ERROR")) == "callback"
+    assert Code.category(code_from_name("TOKEN_ERROR")) == "token"
+    assert Code.category(code_from_name("AUTHENTICATION_ERROR")) == "authentication"
+    assert Code.category(code_from_name("SESSION_ERROR")) == "session"
+    assert Code.category(code_from_name("PROFILE_ERROR")) == "profile"
+    assert Code.category(code_from_name("NETWORK_ERROR")) == "network"
+    assert Code.category(code_from_name("STORAGE_ERROR")) == "storage"
+}
+
+test "conformance redaction" {
+    let sanitized_jwt: str = sanitize_message("eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsImV4cCI6OTk5OTk5OTk5OX0.c2lnbmF0dXJlX3NlY3JldF9ieXRlcw")
+    let sanitized_url: str = sanitize_message("https://user:pass@app.example.com/cb?code=secret-code-99&state=secret-state#id_token=secret-id")
+    assert !contains_ci(sanitized_jwt.clone(), "eyJhbGciOi")
+    assert !contains_ci(sanitized_url.clone(), "secret-code-99")
+    assert !contains_ci(sanitized_url.clone(), "secret-state")
+    assert !contains_ci(sanitized_url.clone(), "secret-id")
+    assert !contains_ci(sanitized_url.clone(), "user:pass")
+    let sanitized_key: str = sanitize_message("access_token=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("refresh_token=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("id_token=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("client_secret=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("code_verifier=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("authorization=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("nonce=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("state=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+    let sanitized_key: str = sanitize_message("jwt=secret-value-123")
+    assert !contains_ci(sanitized_key.clone(), "secret-value-123")
+}
+
+test "conformance session_refresh_policy" {
+    assert should_refresh(.Some(1700000300000i64), 1699999995000i64, 1700000000000i64, 60i64, 300000i64) == false
+    assert should_refresh(.Some(1700000030000i64), 1699999700000i64, 1700000000000i64, 60i64, 300000i64) == true
+    assert should_refresh(.Some(1699999990000i64), 1699999400000i64, 1700000000000i64, 60i64, 300000i64) == true
+    assert should_refresh(.None, 1699999990000i64, 1700000000000i64, 60i64, 300000i64) == false
+    assert should_refresh(.None, 1699999400000i64, 1700000000000i64, 60i64, 300000i64) == true
+}
+
+test "conformance retry_after_parsing" {
+    assert parse_retry_after_ms("5", 1792567600000i64) == .Some(5000i64)
+    assert parse_retry_after_ms("0", 1792567600000i64) == .Some(0i64)
+    assert parse_retry_after_ms("1.5", 1792567600000i64) == .Some(1500i64)
+    assert parse_retry_after_ms("  12  ", 1792567600000i64) == .Some(12000i64)
+    assert parse_retry_after_ms("-5", 1792567600000i64) == .None
+    assert parse_retry_after_ms("NaN", 1792567600000i64) == .None
+    assert parse_retry_after_ms("Infinity", 1792567600000i64) == .None
+    assert parse_retry_after_ms("   ", 1792567600000i64) == .None
+    assert parse_retry_after_ms("Wed, 21 Oct 2026 07:28:00 GMT", 1792567600000i64) == .Some(80000i64)
+    assert parse_retry_after_ms("Wed, 21 Oct 2026 07:20:00 GMT", 1792567600000i64) == .Some(0i64)
+    assert parse_retry_after_ms("not-a-valid-header", 1792567600000i64) == .None
+}
+
+test "conformance dns_rebinding_validation" {
+    let addresses: Vec<str> = []
+    addresses.push("93.184.216.34")
+    assert validate_resolved_ips("id.example.com", addresses.clone()) == true
+    let addresses_2: Vec<str> = []
+    addresses_2.push("127.0.0.1")
+    addresses_2.push("::1")
+    assert validate_resolved_ips("localhost", addresses_2.clone()) == true
+    let addresses_3: Vec<str> = []
+    addresses_3.push("169.254.169.254")
+    assert validate_resolved_ips("id.example.com", addresses_3.clone()) == false
+    let addresses_4: Vec<str> = []
+    addresses_4.push("10.0.0.1")
+    assert validate_resolved_ips("id.example.com", addresses_4.clone()) == false
+    let addresses_5: Vec<str> = []
+    addresses_5.push("127.0.0.1")
+    assert validate_resolved_ips("id.example.com", addresses_5.clone()) == false
+    let addresses_6: Vec<str> = []
+    addresses_6.push("::1")
+    assert validate_resolved_ips("id.example.com", addresses_6.clone()) == false
+    let addresses_7: Vec<str> = []
+    addresses_7.push("::ffff:169.254.169.254")
+    assert validate_resolved_ips("id.example.com", addresses_7.clone()) == false
+    let addresses_8: Vec<str> = []
+    addresses_8.push("64:ff9b::169.254.169.254")
+    assert validate_resolved_ips("id.example.com", addresses_8.clone()) == false
+    let addresses_9: Vec<str> = []
+    addresses_9.push("fe80::1")
+    assert validate_resolved_ips("id.example.com", addresses_9.clone()) == false
+    let addresses_10: Vec<str> = []
+    addresses_10.push("93.184.216.34")
+    addresses_10.push("10.0.0.5")
+    assert validate_resolved_ips("id.example.com", addresses_10.clone()) == false
+}
+
+test "conformance device_flow request_parse" {
+    let auth: DeviceAuthorization = parse_device_authorization("{\"device_code\":\"device-secret-abc\",\"user_code\":\"ABCD1234\",\"verification_uri\":\"https://identity.example.test/device\",\"verification_uri_complete\":\"https://identity.example.test/device?user_code=ABCD-1234\",\"expires_in\":600,\"interval\":5}", 1700000000000i64)?
+    assert auth.user_code == "ABCD1234"
+    assert auth.formatted_user_code == "ABCD-1234"
+    assert auth.verification_uri == "https://identity.example.test/device"
+    assert auth.verification_uri_complete == "https://identity.example.test/device?user_code=ABCD-1234"
+    assert auth.expires_in == 600i64
+    assert auth.interval_seconds == 5i64
+    let auth_2: DeviceAuthorization = parse_device_authorization("{\"device_code\":\"device-secret-xyz\",\"user_code\":\"WXYZ9876\",\"verification_uri\":\"https://identity.example.test/device\",\"verification_uri_complete\":\"https://identity.example.test/device?user_code=WXYZ-9876\",\"expires_in\":300}", 1700000000000i64)?
+    assert auth_2.user_code == "WXYZ9876"
+    assert auth_2.formatted_user_code == "WXYZ-9876"
+    assert auth_2.expires_in == 300i64
+    assert auth_2.interval_seconds == 5i64
+    assert try {
+        let _ = parse_device_authorization("{\"user_code\":\"ABCD1234\",\"verification_uri\":\"https://identity.example.test/device\",\"verification_uri_complete\":\"https://identity.example.test/device?user_code=ABCD-1234\",\"expires_in\":600}", 1700000000000i64)?
+        false
+    } catch {
+        e => true,
+    }
+    assert try {
+        let _ = parse_device_authorization("{\"device_code\":\"device-secret-abc\",\"verification_uri\":\"https://identity.example.test/device\",\"verification_uri_complete\":\"https://identity.example.test/device?user_code=ABCD-1234\",\"expires_in\":600}", 1700000000000i64)?
+        false
+    } catch {
+        e => true,
+    }
+    assert try {
+        let _ = parse_device_authorization("{\"device_code\":\"device-secret-abc\",\"user_code\":\"ABCD1234\",\"verification_uri\":\"https://identity.example.test/device\",\"verification_uri_complete\":\"https://identity.example.test/device?user_code=ABCD-1234\",\"expires_in\":0}", 1700000000000i64)?
+        false
+    } catch {
+        e => true,
+    }
+}
+
+test "conformance device_flow user_code_formatting" {
+    assert format_user_code("ABCD1234") == "ABCD-1234"
+    assert format_user_code("ABCD-1234") == "ABCD-1234"
+    assert format_user_code("ABCDEFGHIJKL") == "ABCD-EFGH-IJKL"
+    assert format_user_code("AB12") == "AB12"
+}
+
+test "conformance device_flow poll_sequence and terminal_errors" {
+    let interval: i64 = 5i64
+    let outcome: PollOutcome = classify_poll_response(400u16, "{\"error\":\"authorization_pending\"}", interval)
+    assert poll_status_name(outcome.status) == "Pending"
+    assert outcome.interval_seconds == 5i64
+    interval = outcome.interval_seconds
+    let outcome_2: PollOutcome = classify_poll_response(400u16, "{\"error\":\"slow_down\"}", interval)
+    assert poll_status_name(outcome_2.status) == "SlowDown"
+    assert outcome_2.interval_seconds == 10i64
+    interval = outcome_2.interval_seconds
+    let outcome_3: PollOutcome = classify_poll_response(400u16, "{\"error\":\"authorization_pending\"}", interval)
+    assert poll_status_name(outcome_3.status) == "Pending"
+    assert outcome_3.interval_seconds == 10i64
+    interval = outcome_3.interval_seconds
+    let outcome_4: PollOutcome = classify_poll_response(200u16, "{\"access_token\":\"device-access-token\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"device-refresh-token\",\"scope\":\"openid profile email\"}", interval)
+    assert poll_status_name(outcome_4.status) == "ApprovedOnPhone"
+    interval = outcome_4.interval_seconds
+    let terminal: PollOutcome = classify_poll_response(400u16, "{\"error\":\"access_denied\"}", 5i64)
+    assert poll_status_name(terminal.status) == "Denied"
+    assert terminal.error_message == "The person denied the device authorization"
+    let terminal_2: PollOutcome = classify_poll_response(400u16, "{\"error\":\"expired_token\"}", 5i64)
+    assert poll_status_name(terminal_2.status) == "Expired"
+    assert terminal_2.error_message == "Device code expired before approval"
+}
+
+test "conformance device_flow id_token_audience" {
+    let aud_claims: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"other-client\",\"exp\":1700000600,\"iat\":1699999990}")
+    let aud_opts: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "aid-sdk-test",
+        nonce_required: false,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if aud_claims is .Some(ac) {
+        assert validate_id_token_claims(ac.clone(), aud_opts.clone()) is .Some(_)
+    }
+    let aud_claims_2: Option<std.json.Value> = parse_value("{\"iss\":\"https://id.example.com\",\"sub\":\"user-1\",\"aud\":\"aid-sdk-test\",\"exp\":1700000600,\"iat\":1699999990}")
+    let aud_opts_2: ClaimsOptions = ClaimsOptions {
+        issuer: "https://id.example.com",
+        audience: "aid-sdk-test",
+        nonce_required: false,
+        max_age_seconds: -1i64,
+        now_seconds: 1700000000i64,
+        clock_skew_seconds: 60i64,
+    }
+    if aud_claims_2 is .Some(ac) {
+        assert validate_id_token_claims(ac.clone(), aud_opts_2.clone()) is .None
+    }
+}
+
+test "conformance device_flow dpop_proof_shape" {
+    provide { std.sys.Random.Fixed } {
+        let key: DpopKeyPair = DpopKeyPair.generate()?
+        let proof: str = key.create_proof("POST", "https://identity.example.test/token", .None, 1_700_000_100)?
+        let parts: Vec<str> = split_byte(proof.clone(), 46u8)
+        assert parts.len() == 3u64
+        let header_bytes: Option<Vec<u8>> = b64url_decode(parts[0].clone())
+        if header_bytes is .Some(hb) {
+            let header_text: str = hb.clone().into_str_lossy()
+            let header: Option<std.json.Value> = parse_value(header_text)
+            if header is .Some(hv) {
+                assert jget_str(hv.clone(), "typ") == .Some("dpop+jwt")
+                assert jget_str(hv.clone(), "alg") == .Some("ES256")
+                assert jget(hv.clone(), "kid") is .None
+                let jwk: Option<std.json.Value> = jget(hv.clone(), "jwk")
+                assert jwk is .Some(_)
+            }
+        }
+        let claims_bytes: Option<Vec<u8>> = b64url_decode(parts[1].clone())
+        if claims_bytes is .Some(cb) {
+            let claims_text: str = cb.clone().into_str_lossy()
+            let claims: Option<std.json.Value> = parse_value(claims_text)
+            if claims is .Some(cv) {
+                assert jget_str(cv.clone(), "htm") == .Some("POST")
+                assert jget_str(cv.clone(), "htu") == .Some("https://identity.example.test/token")
+                assert jget(cv.clone(), "jti") is .Some(_)
+                assert jget_i64(cv.clone(), "iat") is .Some(_)
+            }
+        }
+    }
+}
+

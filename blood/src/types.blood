@@ -1,0 +1,377 @@
+/// Core value types: `User`, `Tokens`, `Session`, derived session state and
+/// introspection, and the token/session JSON wire formats (identical to the
+/// Go SDK's `user`/`tokens` JSON tags).
+namespace ace_id
+
+pub const VERSION: str = "0.2.8"
+pub const DEFAULT_SCOPE: str = "openid profile email"
+pub const DEFAULT_STORAGE_KEY_PREFIX: str = "aid"
+pub const DEFAULT_TRANSACTION_TTL_MS: i64 = 600_000
+pub const DEFAULT_DISCOVERY_TTL_MS: i64 = 3_600_000
+pub const DEFAULT_TIMEOUT_MS: u64 = 10_000
+pub const JWKS_TTL_MS: i64 = 600_000
+pub const DEFAULT_CLOCK_SKEW_SECONDS: i64 = 60
+pub const DEFAULT_REFRESH_AHEAD_SECONDS: i64 = 120
+pub const DEFAULT_MAX_RETRIES: u64 = 1
+pub const MAX_RESPONSE_BYTES: u64 = 262_144
+pub const MAX_TOKEN_RESPONSE_BYTES: u64 = 131_072
+
+/// The verified OIDC profile mapped out of ID token claims. Unmapped,
+/// non-reserved claims land in `extra_claims` (a JSON object) untouched.
+pub struct User {
+    pub sub: str = "",
+    pub name: str = "",
+    pub given_name: str = "",
+    pub family_name: str = "",
+    pub middle_name: str = "",
+    pub nickname: str = "",
+    pub preferred_username: str = "",
+    pub username: str = "",
+    pub email: str = "",
+    pub email_verified: Option<bool> = .None,
+    pub picture: str = "",
+    pub locale: str = "",
+    pub extra_claims: Option<std.json.Value> = .None,
+}
+
+/// OAuth token material. `token_type` defaults to `Bearer`; expiry fields
+/// are `.None` when the provider did not send them.
+pub struct Tokens {
+    pub access_token: str = "",
+    pub token_type: str = "Bearer",
+    pub id_token: str = "",
+    pub refresh_token: str = "",
+    pub expires_in: Option<f64> = .None,
+    pub expires_at: Option<i64> = .None,
+    pub obtained_at: i64 = 0,
+    pub scope: str = "",
+    pub has_refresh_token_expires_at: bool = false,
+    pub refresh_token_expires_at: Option<i64> = .None,
+}
+
+/// A persisted sign-in session.
+pub struct Session {
+    pub user: User,
+    pub tokens: Tokens,
+    pub nonce: str = "",
+    pub auth_time: Option<i64> = .None,
+    pub issuer: str = "",
+    pub client_id: str = "",
+    pub tenant_id: str = "",
+}
+
+pub fn Session.new(user: User, tokens: Tokens) -> Session {
+    Session { user: user.clone(), tokens: tokens.clone() }
+}
+
+/// A deterministic session fixture for tests (no network or clock needed).
+pub fn mock_session() -> Session {
+    let user: User = User { sub: "user-1", name: "Ada Lovelace", email: "ada@example.com" }
+    let tokens: Tokens = Tokens {
+        access_token: "access-token",
+        refresh_token: "refresh-token",
+        id_token: "id-token",
+        expires_in: .Some(3600.0),
+        expires_at: .Some(4_102_444_800_000),
+        obtained_at: 1_700_000_000_000,
+        scope: "openid profile email",
+    }
+    Session {
+        user: user,
+        tokens: tokens,
+        issuer: "https://id.example.test",
+        client_id: "client-123",
+    }
+}
+
+/// An empty in-memory storage fixture for tests.
+pub fn mock_storage() -> MemoryStorage {
+    MemoryStorage.new()
+}
+
+/// Lifecycle state derived from a session and the clock.
+@derive(std.Eq, std.Show)
+pub enum SessionState {
+    Unauthenticated,
+    Authenticated,
+    Expiring,
+    Expired,
+}
+
+pub fn session_state_name(state: SessionState) -> str {
+    match state {
+        .Unauthenticated => "unauthenticated",
+        .Authenticated => "authenticated",
+        .Expiring => "expiring",
+        .Expired => "expired",
+    }
+}
+
+/// Token-free session health snapshot (see `introspect_session`).
+pub struct SessionInfo {
+    pub status: SessionState = .Unauthenticated,
+    pub healthy: bool = false,
+    pub subject: str = "",
+    pub scopes: str = "",
+    pub expires_in_seconds: i64 = 0,
+    pub can_refresh: bool = false,
+    pub expiring_soon: bool = false,
+    pub is_expired: bool = false,
+    pub has_refresh_token: bool = false,
+    pub has_id_token: bool = false,
+    pub auth_time: i64 = 0,
+    pub session_age_seconds: i64 = 0,
+}
+
+/// Claims that never leak into `User.extra_claims`.
+pub const RESERVED_CLAIMS: [str; 12] = [
+    "iss", "aud", "exp", "iat", "nbf", "sub",
+    "nonce", "at_hash", "c_hash", "auth_time", "azp", "jti",
+]
+
+pub fn is_reserved_claim(key: str) -> bool {
+    for i in 0..RESERVED_CLAIMS.len() {
+        if RESERVED_CLAIMS[i] == key { return true }
+    }
+    false
+}
+
+priv fn is_profile_claim(key: str) -> bool {
+    key == "name" || key == "given_name" || key == "family_name" || key == "middle_name"
+        || key == "nickname" || key == "preferred_username" || key == "username"
+        || key == "email" || key == "picture" || key == "locale" || key == "email_verified"
+}
+
+/// Maps verified claims to a `User`. Fails with a session error when the
+/// `sub` claim is missing or empty.
+pub fn user_from_claims(claims: std.json.Value) -> User fails { AidError } {
+    let sub: Option<str> = jget_str(claims.clone(), "sub")
+    if sub is .None {
+        fail AidError.new(.Session, "ID token is missing the sub claim")
+    }
+    let user: User = User {}
+    if sub is .Some(s) {
+        if s.len() == 0u64 {
+            fail AidError.new(.Session, "ID token is missing the sub claim")
+        }
+        user.sub = s
+    }
+    user.name = jget_str(claims.clone(), "name") ?? ""
+    user.given_name = jget_str(claims.clone(), "given_name") ?? ""
+    user.family_name = jget_str(claims.clone(), "family_name") ?? ""
+    user.middle_name = jget_str(claims.clone(), "middle_name") ?? ""
+    user.nickname = jget_str(claims.clone(), "nickname") ?? ""
+    user.preferred_username = jget_str(claims.clone(), "preferred_username") ?? ""
+    user.username = jget_str(claims.clone(), "username") ?? ""
+    user.email = jget_str(claims.clone(), "email") ?? ""
+    user.email_verified = jget_bool(claims.clone(), "email_verified")
+    user.picture = jget_str(claims.clone(), "picture") ?? ""
+    user.locale = jget_str(claims.clone(), "locale") ?? ""
+    let extra: std.json.ObjectBuilder = new_object()
+    let has_extra: bool = false
+    let keys: Vec<str> = jkeys(claims.clone())
+    for i in 0..keys.len() {
+        let key: str = keys[i].clone()
+        if is_reserved_claim(key) || is_profile_claim(key) { continue }
+        let value: Option<std.json.Value> = jget(claims.clone(), key)
+        if value is .Some(v) {
+            extra.push(key, v)
+            has_extra = true
+        }
+    }
+    if has_extra {
+        user.extra_claims = .Some(extra.finish())
+    }
+    user
+}
+
+/// Derives session state: no expiry means authenticated, past expiry means
+/// expired, and expiry within the clock-skew leeway means expiring.
+pub fn derive_session_state(session: Option<Session>, clock_skew_seconds: i64, now_ms_value: i64) -> SessionState {
+    if session is .None { return .Unauthenticated }
+    if session is .Some(s) {
+        if s.tokens.expires_at is .None { return .Authenticated }
+        if s.tokens.expires_at is .Some(exp) {
+            let leeway_ms: i64 = clock_skew_seconds * 1_000i64
+            if now_ms_value >= exp { return .Expired }
+            if now_ms_value >= exp - leeway_ms { return .Expiring }
+            return .Authenticated
+        }
+    }
+    .Unauthenticated
+}
+
+/// Token-free health snapshot for a session (or the zero value without one).
+pub fn introspect_session(
+    session: Option<Session>,
+    clock_skew_seconds: i64,
+    refresh_ahead_seconds: i64,
+    interval_seconds: i64,
+    now_ms_value: i64,
+) -> SessionInfo {
+    let info: SessionInfo = SessionInfo {}
+    if session is .None { return info }
+    if session is .Some(s) {
+        info.status = derive_session_state(.Some(s.clone()), clock_skew_seconds, now_ms_value)
+        info.subject = s.user.sub.clone()
+        info.scopes = s.tokens.scope.clone()
+        info.has_refresh_token = s.tokens.refresh_token.len() > 0u64
+        info.has_id_token = s.tokens.id_token.len() > 0u64
+        info.healthy = info.status == .Authenticated || info.status == .Expiring
+        info.can_refresh = info.has_refresh_token
+        if s.tokens.expires_at is .Some(exp) {
+            let remaining: i64 = (exp - now_ms_value) / 1_000i64
+            if remaining < 0i64 { remaining = 0i64 }
+            info.expires_in_seconds = remaining
+            info.expiring_soon = now_ms_value >= exp - refresh_ahead_seconds * 1_000i64
+            info.is_expired = now_ms_value >= exp
+        } else {
+            let interval_ms: i64 = if interval_seconds > 0i64 { interval_seconds * 1_000i64 } else { 300_000i64 }
+            info.expiring_soon = now_ms_value >= s.tokens.obtained_at + interval_ms
+        }
+        if s.auth_time is .Some(at) { info.auth_time = at }
+        if s.tokens.obtained_at > 0i64 {
+            let age: i64 = (now_ms_value - s.tokens.obtained_at) / 1_000i64
+            if age < 0i64 { age = 0i64 }
+            info.session_age_seconds = age
+        }
+        return info
+    }
+    info
+}
+
+
+/// Whether a session should be proactively refreshed: with a known expiry,
+/// once `now` reaches `expiresAt - leeway`; without one, once the unknown-
+/// expiry interval has elapsed since the tokens were obtained.
+pub fn should_refresh(
+    expires_at: Option<i64>,
+    obtained_at: i64,
+    now_ms_value: i64,
+    leeway_seconds: i64,
+    interval_ms: i64,
+) -> bool {
+    if expires_at is .Some(exp) {
+        return now_ms_value >= exp - leeway_seconds * 1_000i64
+    }
+    let effective_interval: i64 = if interval_ms > 0i64 { interval_ms } else { 300_000i64 }
+    now_ms_value >= obtained_at + effective_interval
+}
+
+/// The storage key for a logical entry under a client prefix
+/// (`"aid:session"`, `"aid:transaction"` by default).
+pub fn prefixed_key(prefix: str, key: str) -> str {
+    "${prefix}:${key}"
+}
+
+priv fn opt_str_field(v: Option<str>) -> Option<str> { v }
+
+/// Serializes a user with the Go SDK's JSON field names, omitting empties.
+pub fn user_to_json(user: User) -> std.json.Value {
+    let ob: std.json.ObjectBuilder = new_object()
+    ob.push("sub", jstr(user.sub.clone()))
+    if user.name.len() > 0u64 { ob.push("name", jstr(user.name.clone())) }
+    if user.given_name.len() > 0u64 { ob.push("given_name", jstr(user.given_name.clone())) }
+    if user.family_name.len() > 0u64 { ob.push("family_name", jstr(user.family_name.clone())) }
+    if user.middle_name.len() > 0u64 { ob.push("middle_name", jstr(user.middle_name.clone())) }
+    if user.nickname.len() > 0u64 { ob.push("nickname", jstr(user.nickname.clone())) }
+    if user.preferred_username.len() > 0u64 { ob.push("preferred_username", jstr(user.preferred_username.clone())) }
+    if user.username.len() > 0u64 { ob.push("username", jstr(user.username.clone())) }
+    if user.email.len() > 0u64 { ob.push("email", jstr(user.email.clone())) }
+    if user.email_verified is .Some(ev) { ob.push("email_verified", std.json.Value.Bool { value: ev }) }
+    if user.picture.len() > 0u64 { ob.push("picture", jstr(user.picture.clone())) }
+    if user.locale.len() > 0u64 { ob.push("locale", jstr(user.locale.clone())) }
+    if user.extra_claims is .Some(extra) { ob.push("extraClaims", extra.clone()) }
+    ob.finish()
+}
+
+/// Serializes tokens with the Go SDK's JSON field names.
+pub fn tokens_to_json(tokens: Tokens) -> std.json.Value {
+    let ob: std.json.ObjectBuilder = new_object()
+    ob.push("accessToken", jstr(tokens.access_token.clone()))
+    ob.push("tokenType", jstr(tokens.token_type.clone()))
+    if tokens.id_token.len() > 0u64 { ob.push("idToken", jstr(tokens.id_token.clone())) }
+    if tokens.refresh_token.len() > 0u64 { ob.push("refreshToken", jstr(tokens.refresh_token.clone())) }
+    if tokens.expires_in is .Some(ei) { ob.push("expiresIn", std.json.Value.from_f64(ei)) }
+    if tokens.expires_at is .Some(ea) { ob.push("expiresAt", std.json.Value.from_i64(ea)) }
+    ob.push("obtainedAt", std.json.Value.from_i64(tokens.obtained_at))
+    if tokens.scope.len() > 0u64 { ob.push("scope", jstr(tokens.scope.clone())) }
+    ob.finish()
+}
+
+/// Serializes a session for storage.
+pub fn session_to_json(session: Session) -> str {
+    let ob: std.json.ObjectBuilder = new_object()
+    ob.push("user", user_to_json(session.user))
+    ob.push("tokens", tokens_to_json(session.tokens))
+    if session.nonce.len() > 0u64 { ob.push("nonce", jstr(session.nonce.clone())) }
+    if session.auth_time is .Some(at) { ob.push("authTime", std.json.Value.from_i64(at)) }
+    if session.issuer.len() > 0u64 { ob.push("issuer", jstr(session.issuer.clone())) }
+    if session.client_id.len() > 0u64 { ob.push("clientId", jstr(session.client_id.clone())) }
+    if session.tenant_id.len() > 0u64 { ob.push("tenantId", jstr(session.tenant_id.clone())) }
+    ob.finish().encode()
+}
+
+priv fn user_from_json(v: std.json.Value) -> User {
+    let user: User = User {}
+    user.sub = jget_str(v.clone(), "sub") ?? ""
+    user.name = jget_str(v.clone(), "name") ?? ""
+    user.given_name = jget_str(v.clone(), "given_name") ?? ""
+    user.family_name = jget_str(v.clone(), "family_name") ?? ""
+    user.middle_name = jget_str(v.clone(), "middle_name") ?? ""
+    user.nickname = jget_str(v.clone(), "nickname") ?? ""
+    user.preferred_username = jget_str(v.clone(), "preferred_username") ?? ""
+    user.username = jget_str(v.clone(), "username") ?? ""
+    user.email = jget_str(v.clone(), "email") ?? ""
+    user.email_verified = jget_bool(v.clone(), "email_verified")
+    user.picture = jget_str(v.clone(), "picture") ?? ""
+    user.locale = jget_str(v.clone(), "locale") ?? ""
+    let extra: Option<std.json.Value> = jget(v, "extraClaims")
+    if extra is .Some(e) {
+        if e.is_object() { user.extra_claims = .Some(e.clone()) }
+    }
+    user
+}
+
+priv fn tokens_from_json(v: std.json.Value) -> Tokens {
+    let tokens: Tokens = Tokens {}
+    tokens.access_token = jget_str(v.clone(), "accessToken") ?? ""
+    let tt: Option<str> = jget_str(v.clone(), "tokenType")
+    if tt is .Some(t) {
+        if t.len() > 0u64 { tokens.token_type = t }
+    }
+    tokens.id_token = jget_str(v.clone(), "idToken") ?? ""
+    tokens.refresh_token = jget_str(v.clone(), "refreshToken") ?? ""
+    tokens.expires_in = jget_f64(v.clone(), "expiresIn")
+    tokens.expires_at = jget_i64(v.clone(), "expiresAt")
+    tokens.obtained_at = jget_i64(v.clone(), "obtainedAt") ?? 0i64
+    tokens.scope = jget_str(v, "scope") ?? ""
+    tokens
+}
+
+/// Parses a stored session. Corrupt documents, an empty subject, or an empty
+/// access token yield `.None` (callers discard the entry).
+pub fn session_from_json(text: str) -> Option<Session> {
+    let parsed: Option<std.json.Value> = parse_value(text)
+    if parsed is .None { return .None }
+    if parsed is .Some(root) {
+        let user_v: Option<std.json.Value> = jget(root.clone(), "user")
+        let tokens_v: Option<std.json.Value> = jget(root.clone(), "tokens")
+        if user_v is .None || tokens_v is .None { return .None }
+        if user_v is .Some(uv) {
+            if tokens_v is .Some(tv) {
+                let user: User = user_from_json(uv)
+                let tokens: Tokens = tokens_from_json(tv)
+                if user.sub.len() == 0u64 || tokens.access_token.len() == 0u64 { return .None }
+                let session: Session = Session { user: user, tokens: tokens }
+                session.nonce = jget_str(root.clone(), "nonce") ?? ""
+                session.auth_time = jget_i64(root.clone(), "authTime")
+                session.issuer = jget_str(root.clone(), "issuer") ?? ""
+                session.client_id = jget_str(root.clone(), "clientId") ?? ""
+                session.tenant_id = jget_str(root, "tenantId") ?? ""
+                return .Some(session)
+            }
+        }
+    }
+    .None
+}

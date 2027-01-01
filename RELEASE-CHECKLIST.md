@@ -38,7 +38,7 @@ No workflow publishes them. Each step needs a maintainer account:
 - [ ] crates.io: dispatch `crates-io.yml` with `0.2.8`.
 - [ ] Go: tag `go/v0.2.8` (the module version comes from the tag).
 - [ ] Packagist: submit once; versions come from the release tags (see v0.2.7 below).
-- [ ] `ace_id`: `dart pub publish` in `dart/`. `ace_id_flutter`: `flutter pub publish` in `flutter/`, after `ace_id` — or the `dart.yml`/`flutter.yml` publish jobs if configured.
+- [x] `ace_id`: `dart pub publish` in `dart/`. `ace_id_flutter`: `flutter pub publish` in `flutter/`, after `ace_id` — or the `dart.yml`/`flutter.yml` publish jobs if configured. (published 2027-01-01: `ace_id` 0.2.8 at 03:10 UTC, `ace_id_flutter` 0.2.8 at 03:41 UTC)
 - [ ] PyPI: dispatch `python.yml` publish (or `python -m build` + upload) with `0.2.8`.
 - [ ] Android Maven Central: dispatch **Android Maven Central** with `0.2.8` and press Publish in the Sonatype portal (user-managed).
 - [ ] iOS: tag `0.2.8`; Swift Package Index picks the tag up.
@@ -74,8 +74,8 @@ No workflow publishes them. Each step needs a maintainer account:
 
 No workflow publishes them. Each step needs a maintainer account:
 
-- [ ] `ace_id`: `dart pub publish` in `dart/`.
-- [ ] `ace_id_flutter`: `flutter pub publish` in `flutter/`, after `ace_id`, which it depends on.
+- [x] `ace_id`: `dart pub publish` in `dart/`. (0.2.7 is on pub.dev)
+- [x] `ace_id_flutter`: `flutter pub publish` in `flutter/`, after `ace_id`, which it depends on. (first published as 0.2.8, 2027-01-01)
 - [ ] `tab-gl/ace-id`: submit `https://github.com/tab-gl/aid-sdk` on Packagist once. It reads the `composer.json` at the root of this repository, which maps to `php/src/`, and takes the versions from the release tags. No mirror repository is needed.
 
 ---

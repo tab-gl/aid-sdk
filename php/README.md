@@ -8,13 +8,6 @@ PHP 8.2+ SDK for authenticating users with Ace ID through OpenID Connect (OIDC) 
 composer require tab-gl/ace-id
 ```
 
-Until the package is on Packagist, clone this repository and add it as a [path repository](https://getcomposer.org/doc/05-repositories.md#path) first:
-
-```bash
-composer config repositories.ace-id path ../aid-sdk
-composer require tab-gl/ace-id:@dev
-```
-
 The SDK needs `ext-curl`, `ext-json` and `ext-openssl`. Its one Composer dependency is `phpseclib/phpseclib` (MIT), which verifies ID token signatures: `openssl_verify()` cannot verify `PS256/384/512`, and Ed25519 would otherwise require `ext-sodium`. Installing `ext-gmp` and `ext-sodium` is optional and makes verification faster.
 
 ## Public client (CLI / desktop / browser-facing backend)

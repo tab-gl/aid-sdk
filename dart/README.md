@@ -8,12 +8,6 @@ Dart 3.4+ SDK for authenticating users with Ace ID through OpenID Connect (OIDC)
 dart pub add ace_id
 ```
 
-Until the package is on pub.dev, install it from the repository:
-
-```bash
-dart pub add ace_id --git-url=https://github.com/tab-gl/aid-sdk --git-path=dart
-```
-
 The SDK runs wherever `dart:io` exists: servers, command-line tools, desktop, Android and iOS. It does not support the web. Browser applications can use the TypeScript SDK.
 
 Two pure Dart packages do the cryptography. `pointycastle` (MIT) verifies `RS*`, `PS*` and `ES*` signatures. `cryptography` (Apache-2.0) verifies `EdDSA` and encrypts sealed payloads.

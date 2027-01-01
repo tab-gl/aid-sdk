@@ -1,20 +1,20 @@
 # v0.2.8 release checklist
 
-**Release state:** Code complete on the release branch; CI gates run on the pull request. v0.2.8 adds the RFC 8628 device authorization grant to every SDK, pushed authorization requests (RFC 9126), opt-in DPoP (RFC 9449), `importSession()`, expiry observability with proactive refresh, and sign-out revocation control. It is additions only: no public API was removed or changed, and sessions stored by v0.2.7 stay valid. The record of v0.2.7 follows further down.
+**Release state:** Released as `0.2.8` from the merge of PR #26 (2026-12-31). All CI gates below passed on that pull request (37 checks green). The manual gates remain open. v0.2.8 adds the RFC 8628 device authorization grant to every SDK, pushed authorization requests (RFC 9126), opt-in DPoP (RFC 9449), `importSession()`, expiry observability with proactive refresh, and sign-out revocation control. It is additions only: no public API was removed or changed, and sessions stored by v0.2.7 stay valid. The record of v0.2.7 follows further down.
 
 ## v0.2.8 CI gates
 
-- [ ] **TypeScript CI** (`ci.yml`): typecheck, tests, build, bundle and package checks, `check:parity` (14 capabilities, 154 vectors), `check:versions`.
-- [ ] **Python SDK CI** (`python.yml`): tests including the device-flow and conformance suites.
-- [ ] **Go SDK CI** (`go.yml`): tests including device flow conformance.
-- [ ] **Rust SDK CI** (`rust.yml`): tests including device flow conformance.
-- [ ] **Dart SDK CI** (`dart.yml`): analyze and test on Dart 3.4.0 (the declared minimum), 3.5 and stable, with the oldest and the newest dependencies; device-flow tests.
-- [ ] **Flutter SDK CI** (`flutter.yml`): analyze and test on Flutter 3.22.0 (the declared minimum) and stable; device-flow tests with the fake provider.
-- [ ] **PHP SDK CI** (`php.yml`): validate, syntax check, PHPStan level 8 and PHPUnit on PHP 8.2 to 8.5; device-flow tests against a local provider.
-- [ ] **6-Language Conformance & SSRF Matrix** (`conformance.yml`).
-- [ ] **Android SDK CI** (`android.yml`), including the Java tests and the device/DPoP unit tests.
-- [ ] **iOS SDK CI** (`ios.yml`): compile and test on the iOS Simulator, including the device-flow tests.
-- [ ] **Browser e2e** (`browser-e2e.yml`) and a dry run of `release.yml`.
+- [x] **TypeScript CI** (`ci.yml`): typecheck, tests, build, bundle and package checks, `check:parity` (14 capabilities, 154 vectors), `check:versions`.
+- [x] **Python SDK CI** (`python.yml`): tests including the device-flow and conformance suites.
+- [x] **Go SDK CI** (`go.yml`): tests including device flow conformance.
+- [x] **Rust SDK CI** (`rust.yml`): tests including device flow conformance.
+- [x] **Dart SDK CI** (`dart.yml`): analyze and test on Dart 3.4.0 (the declared minimum), 3.5 and stable, with the oldest and the newest dependencies; device-flow tests.
+- [x] **Flutter SDK CI** (`flutter.yml`): analyze and test on Flutter 3.22.0 (the declared minimum) and stable; device-flow tests with the fake provider.
+- [x] **PHP SDK CI** (`php.yml`): validate, syntax check, PHPStan level 8 and PHPUnit on PHP 8.2 to 8.5; device-flow tests against a local provider.
+- [x] **6-Language Conformance & SSRF Matrix** (`conformance.yml`).
+- [x] **Android SDK CI** (`android.yml`), including the Java tests and the device/DPoP unit tests.
+- [x] **iOS SDK CI** (`ios.yml`): compile and test on the iOS Simulator, including the device-flow tests.
+- [x] **Browser e2e** (`browser-e2e.yml`) and a dry run of `release.yml`.
 
 ## v0.2.8 manual gates
 

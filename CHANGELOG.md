@@ -2,6 +2,16 @@
 
 ## [0.2.9] - 2027-01-01
 
+### Added
+
+- **`prepareAuthorization(context, configuration, options)`** on the Android SDK: builds the
+  authorization request and stores its PKCE transaction **without opening a browser**, for
+  a sign-in completed inside the app (a passkey sheet, a native approval). The returned
+  `AuthorizationRequest` carries `url`, `state`, `nonce`, `codeVerifier` and `redirectUri`;
+  once the app has the code it calls `handleCallbackAsync` with
+  `redirectUri?code=…&state=…` — the same callback a browser redirect would deliver.
+  `startAuthorization` is now `prepareAuthorization` plus the Custom Tab launch.
+
 ### Fixed
 
 - **Android: the pushed authorization request URL now carries `client_id`.** RFC 9126 §4

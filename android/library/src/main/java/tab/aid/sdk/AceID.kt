@@ -233,8 +233,18 @@ class AceID @JvmOverloads constructor(
         return AuthorizationRequest(url, state, nonce, codeVerifier, redirectUri)
     }
 
+    /**
+     * Builds the authorization request and stores its PKCE transaction, without opening
+     * a browser.
+     *
+     * For a sign-in that is completed inside the app — a passkey sheet, a native
+     * approval — where the browser handoff would be noise. The request carries
+     * `url`, `state`, `nonce`, `codeVerifier` and `redirectUri`; when the app has the
+     * code back, it calls [handleCallbackAsync] with `redirectUri?code=…&state=…`, the
+     * same callback the browser redirect would have delivered.
+     */
     @JvmOverloads
-    fun startAuthorization(
+    fun prepareAuthorization(
         context: Context,
         configuration: OidcConfiguration = discover(context),
         options: AidAuthorizationOptions = AidAuthorizationOptions(),
@@ -251,6 +261,16 @@ class AceID @JvmOverloads constructor(
                     maxAgeSeconds = options.maxAgeSeconds,
             ).toJson(),
         )
+        return request
+    }
+
+    @JvmOverloads
+    fun startAuthorization(
+        context: Context,
+        configuration: OidcConfiguration = discover(context),
+        options: AidAuthorizationOptions = AidAuthorizationOptions(),
+    ): AuthorizationRequest {
+        val request = prepareAuthorization(context, configuration, options)
         CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(request.url))
         return request
     }

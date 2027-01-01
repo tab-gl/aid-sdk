@@ -220,7 +220,7 @@ struct AceIDDpopKeyPair {
     /// The RFC 7636 JWK thumbprint of the public key.
     var thumbprint: String {
         let canonical = "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"\(publicJWK["x"] ?? "")\",\"y\":\"\(publicJWK["y"] ?? "")\"}"
-        return aceIDBase64URL(Data(canonical.utf8))
+        return aceIDBase64URL(Data([UInt8](SHA256.hash(data: Data(canonical.utf8)))))
     }
 
     func createProof(method: String, url: String, accessToken: String? = nil, now: Date = Date()) -> String {

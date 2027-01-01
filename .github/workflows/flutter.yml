@@ -3,7 +3,7 @@ name: Flutter SDK
 on:
   push:
     branches: [main]
-    # A release tag (0.2.8 — the same tag the Dart package and the other SDKs use) also
+    # A release tag (0.2.9 — the same tag the Dart package and the other SDKs use) also
     # runs this workflow; the publish job below waits for it.
     tags: ['*']
     paths:

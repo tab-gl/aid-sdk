@@ -219,9 +219,11 @@ class AceID @JvmOverloads constructor(
             // RFC 9126: push the parameters to the PAR endpoint first, so the
             // browser URL carries only request_uri and cannot be tampered with.
             val pushed = AidTokenClient.pushAuthorization(configuration, parameters, networkPolicy)
-            val separator = if (configuration.authorizationEndpoint.contains('?')) "&" else "?"
-            configuration.authorizationEndpoint + separator +
-                "request_uri=" + Uri.encode(pushed.requestUri)
+            parAuthorizationUrl(
+                configuration.authorizationEndpoint,
+                Uri.encode(clientId),
+                Uri.encode(pushed.requestUri),
+            )
         } else {
             val builder = Uri.parse(configuration.authorizationEndpoint).buildUpon()
             parameters.forEach { (key, value) -> builder.appendQueryParameter(key, value) }
@@ -1289,4 +1291,26 @@ fun interface AidSessionCallback {
     fun onError(error: Throwable) {
         Log.w("AceID", "Sign-in failed: " + error.javaClass.simpleName)
     }
+}
+
+
+/**
+ * The browser URL after a pushed authorization request (RFC 9126 §4).
+ *
+ * `client_id` has to travel with `request_uri`. oidc-provider resolves the client from
+ * the request parameters before it loads the pushed request, so a URL carrying only
+ * `request_uri` is refused with `invalid_request` ("the request is missing something
+ * Ace ID requires, such as PKCE") — the pushed parameters never get a chance to supply
+ * the client. Both values are already percent-encoded by the caller; this only joins
+ * them, which is what makes it testable without a device.
+ */
+internal fun parAuthorizationUrl(
+    authorizationEndpoint: String,
+    encodedClientId: String,
+    encodedRequestUri: String,
+): String {
+    val separator = if (authorizationEndpoint.contains('?')) "&" else "?"
+    return authorizationEndpoint + separator +
+        "client_id=" + encodedClientId +
+        "&request_uri=" + encodedRequestUri
 }

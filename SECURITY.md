@@ -6,8 +6,8 @@ Security fixes are released for the latest stable minor line across all official
 
 | Version | Status | Security Fixes |
 | --- | --- | --- |
-| `0.2.x` (`0.2.8`+) | Active stable | Yes |
-| `< 0.2.8` | Superseded | Upgrade to `0.2.8` |
+| `0.2.x` (`0.2.9`+) | Active stable | Yes |
+| `< 0.2.9` | Superseded | Upgrade to `0.2.9` |
 
 ## Reporting a Vulnerability
 

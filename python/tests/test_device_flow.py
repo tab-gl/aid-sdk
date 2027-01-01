@@ -1,4 +1,4 @@
-"""Device grant (RFC 8628), DPoP, PAR, import_session, and 0.2.8 lifecycle tests."""
+"""Device grant (RFC 8628), DPoP, PAR, import_session, and 0.2.9 lifecycle tests."""
 
 from __future__ import annotations
 

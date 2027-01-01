@@ -7,7 +7,7 @@ namespace AceId;
 /** The version of this SDK. Composer takes the package version from the Git tag. */
 final class Version
 {
-    public const SDK = '0.2.8';
+    public const SDK = '0.2.9';
 
     private function __construct()
     {

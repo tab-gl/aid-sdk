@@ -14,7 +14,7 @@ const util = @import("util.zig");
 const AidError = errors.AidError;
 const Failure = errors.Failure;
 
-pub const VERSION = "0.2.8";
+pub const VERSION = "0.2.9";
 
 const reserved_auth_params = [_][]const u8{
     "client_id", "redirect_uri", "response_type", "scope", "state", "nonce",

@@ -244,7 +244,7 @@ class AIDSessionInfo:
     has_refresh_token: bool
     has_id_token: bool
     auth_time: int | None
-    # Expiry observability (0.2.8): whole seconds until expiry, whether the
+    # Expiry observability (0.2.9): whole seconds until expiry, whether the
     # session can be refreshed, and whether it is inside the warning window.
     seconds_remaining: int | None = None
     can_refresh: bool = False

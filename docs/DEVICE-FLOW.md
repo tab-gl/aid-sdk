@@ -122,7 +122,7 @@ Poll callbacks receive `Pending`/`SlowDown`/`ApprovedOnPhone` updates. Handle
 `access_denied` and `expired_token` as typed `AIDTokenError`s. Call
 `cancelDeviceAuthorization()` when the person backs out.
 
-## Related 0.2.8 behaviour
+## Related 0.2.9 behaviour
 
 - **DPoP (RFC 9449)** — opt-in per SDK (`dpop: true` in TypeScript). When
   enabled, token, refresh and device requests carry a `DPoP` proof from an

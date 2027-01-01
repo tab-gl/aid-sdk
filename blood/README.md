@@ -11,7 +11,7 @@ other Ace ID SDKs.
 > unaudited and their APIs will change. Do not use this SDK in production
 > yet.
 
-Version 0.2.8 pins the Blood toolchain at 0.0.28 (see `toolchain:` in
+Version 0.2.9 pins the Blood toolchain at 0.0.28 (see `toolchain:` in
 `package.blood`).
 
 ## Install
@@ -20,7 +20,7 @@ Add this package to your workspace `deps` (the manifest lives in
 `blood/package.blood`, package name `ace_id`):
 
 ```blood
-Dep { name: "ace_id", source: .Git { url: "https://github.com/tab-gl/aid-sdk.git", tag: "blood/v0.2.8", path: "blood" } }
+Dep { name: "ace_id", source: .Git { url: "https://github.com/tab-gl/aid-sdk.git", tag: "blood/v0.2.9", path: "blood" } }
 ```
 
 ## Browser-style client

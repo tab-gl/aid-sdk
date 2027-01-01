@@ -1,4 +1,4 @@
-/// Shared conformance vectors (`conformance/oidc-vectors.json`, version 0.2.8), executed as generated literal cases so the suite
+/// Shared conformance vectors (`conformance/oidc-vectors.json`, version 0.2.9), executed as generated literal cases so the suite
 /// runs offline with no file fixtures. Regenerate from the JSON
 /// vectors when they change.
 namespace ace_id

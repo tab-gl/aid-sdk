@@ -6,7 +6,7 @@ grant (RFC 8628), session persistence, single-flight refresh, sign-out
 revocation, and a confidential server client — with the same validation
 rules, error taxonomy, and SSRF hardening as the other Ace ID SDKs.
 
-Version 0.2.8 requires Zig 0.15.1 or newer.
+Version 0.2.9 requires Zig 0.15.1 or newer.
 
 ## Install
 
@@ -15,7 +15,7 @@ Add this package to your `build.zig.zon`:
 ```zig
 .dependencies = .{
     .ace_id = .{
-        .url = "https://github.com/tab-gl/aid-sdk/archive/refs/tags/zig/v0.2.8.tar.gz",
+        .url = "https://github.com/tab-gl/aid-sdk/archive/refs/tags/zig/v0.2.9.tar.gz",
         .hash = "...",
     },
 },

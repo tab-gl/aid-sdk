@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.9] - 2027-01-01
+
+### Fixed
+
+- **Android: the pushed authorization request URL now carries `client_id`.** RFC 9126 §4
+  sends `client_id` and `request_uri` together, and oidc-provider resolves the client from
+  the request parameters *before* it loads the pushed request — so a URL with only
+  `request_uri` was answered with `invalid_request` ("the request is missing something Ace
+  ID requires, such as PKCE"), which names the wrong parameter. Sign-in on any provider
+  that advertises `pushed_authorization_request_endpoint` failed at the browser step on
+  0.2.8; the other SDKs already sent both. Covered by `ParAuthorizationUrlTest`.
+
+### Compatibility
+
+Additions only in 0.2.8; 0.2.9 is a one-line fix on top, no public API changed, and
+sessions stored by 0.2.7 or 0.2.8 stay valid.
+
 ## [0.2.8] - 2026-12-31
 
 ### Compatibility

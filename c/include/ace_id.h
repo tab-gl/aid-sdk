@@ -42,7 +42,7 @@ extern "C" {
 /* Version                                                            */
 /* ------------------------------------------------------------------ */
 
-#define AID_VERSION "0.2.8"
+#define AID_VERSION "0.2.9"
 
 const char *aid_version(void);
 

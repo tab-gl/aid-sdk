@@ -15,7 +15,7 @@ pub mod storage;
 pub mod testing;
 pub mod types;
 
-pub const VERSION: &str = "0.2.8";
+pub const VERSION: &str = "0.2.9";
 
 pub use client::{
     normalize_token_response, user_from_claims, validate_aid_config, AidClient, AidServerClient,

@@ -72,7 +72,7 @@ final session = await client.pollDeviceToken(
 
 `authorization_pending` keeps polling and `slow_down` adds five seconds; `access_denied` and `expired_token` arrive as typed `AidTokenError`s. A completed poll verifies the ID token and stores the session like any other sign-in, so it survives a restart.
 
-Related 0.2.8 additions, all opt-in or backwards-compatible:
+Related 0.2.9 additions, all opt-in or backwards-compatible:
 
 - `AidConfig(dpop: true)` sends RFC 9449 DPoP proofs (in-memory EC P-256 keys, never persisted) on token, device-poll, refresh and authorized requests; bound tokens are presented with the `DPoP` scheme. The server client accepts the same flag plus `userInfo(token, tokenType: 'DPoP')`.
 - When discovery advertises a pushed authorization request endpoint (RFC 9126 PAR), `createAuthorizationRequest` posts the parameters there and the browser URL carries only `request_uri`.

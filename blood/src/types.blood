@@ -3,7 +3,7 @@
 /// Go SDK's `user`/`tokens` JSON tags).
 namespace ace_id
 
-pub const VERSION: str = "0.2.8"
+pub const VERSION: str = "0.2.9"
 pub const DEFAULT_SCOPE: str = "openid profile email"
 pub const DEFAULT_STORAGE_KEY_PREFIX: str = "aid"
 pub const DEFAULT_TRANSACTION_TTL_MS: i64 = 600_000

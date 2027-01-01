@@ -2,7 +2,7 @@
  *
  * Usage: sdk_test [path/to/oidc-vectors.json]
  * Without arguments only the scripted flow tests run; with a conformance
- * vector file the shared 0.2.8 vector suites are executed as well. */
+ * vector file the shared 0.2.9 vector suites are executed as well. */
 #include "ace_id.h"
 #include "internal.h"
 

@@ -3,7 +3,7 @@ name: Dart SDK
 on:
   push:
     branches: [main]
-    # A release tag (0.2.8 — no leading v, the same tag the other SDKs use) also runs
+    # A release tag (0.2.9 — no leading v, the same tag the other SDKs use) also runs
     # this workflow; that is what the publish job below waits for.
     tags: ['*']
     paths:

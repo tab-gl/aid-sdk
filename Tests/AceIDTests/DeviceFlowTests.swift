@@ -148,7 +148,18 @@ final class DeviceFlowTests: XCTestCase {
         var rawPoint = Data([0x04])
         rawPoint.append(x)
         rawPoint.append(y)
-        let publicKey = try P256.Signing.PublicKey(rawRepresentation: rawPoint)
+        var rawXY = Data()
+        rawXY.append(x)
+        rawXY.append(y)
+        // CryptoKit's rawRepresentation spelling changed across SDKs: some
+        // builds expect the X9.63 point (0x04 || x || y), others the bare
+        // coordinates (x || y). Accept whichever this toolchain takes.
+        let publicKey: P256.Signing.PublicKey
+        if let prefixed = try? P256.Signing.PublicKey(rawRepresentation: rawPoint) {
+            publicKey = prefixed
+        } else {
+            publicKey = try P256.Signing.PublicKey(rawRepresentation: rawXY)
+        }
         let signatureData = try XCTUnwrap(AceIDDeviceFlow.decodeBase64URL(parts[2]))
         XCTAssertEqual(signatureData.count, 64)
         let signature = try P256.Signing.ECDSASignature(rawRepresentation: signatureData)

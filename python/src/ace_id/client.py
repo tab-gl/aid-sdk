@@ -127,7 +127,6 @@ _PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,32}$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _PARAM_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]*$")
 
-
 def user_from_claims(claims: dict[str, Any]) -> AIDUser:
     sub = claims.get("sub")
     if not isinstance(sub, str) or not sub:
@@ -142,7 +141,6 @@ def user_from_claims(claims: dict[str, Any]) -> AIDUser:
         k: v for k, v in claims.items() if k not in mapped_sources and k not in _RESERVED_CLAIMS
     }
     return AIDUser(**kwargs, extra_claims=extra)
-
 
 def normalize_token_response(
     raw: dict[str, Any],
@@ -172,7 +170,6 @@ def normalize_token_response(
         scope=raw.get("scope") if isinstance(raw.get("scope"), str) else None,
     )
 
-
 def summarize_checks(checks: list[AIDConfigCheck]) -> AIDConfigReport:
     failures = [c for c in checks if c.status == "fail"]
     warnings = [c for c in checks if c.status == "warn"]
@@ -186,7 +183,6 @@ def summarize_checks(checks: list[AIDConfigCheck]) -> AIDConfigReport:
         checks=checks,
         summary="; ".join(parts) if parts else "All configuration checks passed.",
     )
-
 
 def validate_aid_config(config: AIDConfig) -> AIDConfigReport:
     checks: list[AIDConfigCheck] = []
@@ -285,7 +281,6 @@ def validate_aid_config(config: AIDConfig) -> AIDConfigReport:
         )
     return summarize_checks(checks)
 
-
 def _normalize_auth_options(options: AIDAuthorizationOptions | None) -> dict[str, str]:
     if options is None:
         return {}
@@ -322,7 +317,6 @@ def _normalize_auth_options(options: AIDAuthorizationOptions | None) -> dict[str
                 )
             out[k] = v
     return out
-
 
 def _post_form_json(
     url: str,
@@ -365,7 +359,6 @@ def _post_form_json(
         ) from exc
     return resp, payload
 
-
 def _parse_token_response(
     resp: HttpResponse,
     payload: dict[str, Any],
@@ -388,7 +381,6 @@ def _parse_token_response(
         raise
     except Exception as exc:
         raise AIDTokenError("Invalid token response", cause=exc) from exc
-
 
 class AID:
     """Public OIDC Authorization Code + PKCE (S256) client for Python."""
@@ -1727,7 +1719,6 @@ class AID:
         tx = self._load_transaction()
         if tx and hmac.compare_digest(tx["state"], state):
             self._storage.remove(self._transaction_key)
-
 
 class AIDServer:
     """Confidential OIDC server client using HTTP Basic client authentication."""

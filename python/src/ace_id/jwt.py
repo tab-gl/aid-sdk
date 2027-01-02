@@ -44,7 +44,6 @@ _ASYMMETRIC_ALG = re.compile(r"^(?:(?:RS|PS|ES)\d{3}|EdDSA)$")
 DEFAULT_JWKS_COOLDOWN_S = 5.0
 MAX_CACHED_JWKS = 16
 
-
 def resolve_signing_algorithms(
     advertised: Any,
     allowed: Sequence[str] = DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
@@ -63,7 +62,6 @@ def resolve_signing_algorithms(
             "The identity provider does not advertise an ID token signing algorithm this SDK accepts"
         )
     return intersection
-
 
 class JwksCache:
     """Thread-safe, URI-keyed JWKS cache with rotation cooldown."""
@@ -151,18 +149,14 @@ class JwksCache:
         with self._lock:
             return len(self._entries)
 
-
 _default_jwks_cache = JwksCache()
-
 
 def clear_jwks_cache(jwks_uri: str | None = None) -> None:
     _default_jwks_cache.clear(jwks_uri)
 
-
 def _int_from_b64u(value: str) -> int:
     raw = base64url_decode(value)
     return int.from_bytes(raw, "big")
-
 
 def _load_public_key(jwk: dict[str, Any]) -> Any:
     kty = jwk.get("kty")
@@ -186,7 +180,6 @@ def _load_public_key(jwk: dict[str, Any]) -> Any:
         x_bytes = base64url_decode(str(jwk["x"]))
         return ed25519.Ed25519PublicKey.from_public_bytes(x_bytes)
     raise AIDTokenError(f"Unsupported JWK key type: {kty}")
-
 
 def _verify_signature(jwk: dict[str, Any], alg: str, signing_input: bytes, signature: bytes) -> None:
     key = _load_public_key(jwk)
@@ -232,7 +225,6 @@ def _verify_signature(jwk: dict[str, Any], alg: str, signing_input: bytes, signa
         return
     raise AIDTokenError(f"Unsupported signing algorithm: {alg}")
 
-
 def _candidate_keys(keys: list[dict[str, Any]], kid: str | None, alg: str) -> list[dict[str, Any]]:
     expected_kty = "RSA" if alg.startswith(("RS", "PS")) else "EC" if alg.startswith("ES") else "OKP"
     matched: list[dict[str, Any]] = []
@@ -247,7 +239,6 @@ def _candidate_keys(keys: list[dict[str, Any]], kid: str | None, alg: str) -> li
             continue
         matched.append(k)
     return matched
-
 
 def verify_id_token(
     *,
@@ -318,7 +309,6 @@ def verify_id_token(
         now=now,
     )
     return payload
-
 
 def validate_verified_id_token_claims(
     payload: dict[str, Any],

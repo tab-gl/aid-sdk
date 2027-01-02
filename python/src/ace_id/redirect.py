@@ -22,7 +22,6 @@ _RAW_AUTHORITY_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]+)")
 _NUMERIC_IPV4_PART_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)$")
 _CANONICAL_OCTET_RE = re.compile(r"^(?:0|[1-9]\d{0,2})$")
 
-
 def _extract_raw_authority_host(raw_url: str) -> str | None:
     match = _RAW_AUTHORITY_RE.match(raw_url)
     if not match:
@@ -36,7 +35,6 @@ def _extract_raw_authority_host(raw_url: str) -> str | None:
     if ":" in authority:
         return authority.split(":", 1)[0]
     return authority
-
 
 def has_obfuscated_host_syntax(raw_url: str) -> bool:
     """Reject non-canonical IPv4 literals (octal, hex, single-int, <4-part), IPv6 zone IDs, and Unicode dots."""
@@ -58,7 +56,6 @@ def has_obfuscated_host_syntax(raw_url: str) -> bool:
         return True
     return any(not _CANONICAL_OCTET_RE.match(p) or int(p) > 255 for p in parts)
 
-
 def is_local_host(hostname: str | None) -> bool:
     if not hostname:
         return False
@@ -70,7 +67,6 @@ def is_local_host(hostname: str | None) -> bool:
         return ip.is_loopback
     except ValueError:
         return False
-
 
 def is_prohibited_internal_host(hostname: str | None) -> bool:
     """Block private, link-local, CGNAT, NAT64, multicast, unspecified, and cloud metadata hosts."""
@@ -121,7 +117,6 @@ def is_prohibited_internal_host(hostname: str | None) -> bool:
         or ip.is_reserved
     )
 
-
 def validate_resolved_host_addresses(hostname: str, addresses: Sequence[str]) -> None:
     """Validate DNS-resolved IP addresses to defeat server-side DNS-rebinding SSRF."""
     host_is_loopback = is_local_host(hostname)
@@ -135,7 +130,6 @@ def validate_resolved_host_addresses(hostname: str, addresses: Sequence[str]) ->
                 f'Non-loopback host "{hostname}" resolved to a loopback address'
             )
 
-
 def is_secure_url(parsed: SplitResult) -> bool:
     scheme = parsed.scheme.lower()
     if scheme == "https":
@@ -143,7 +137,6 @@ def is_secure_url(parsed: SplitResult) -> bool:
     if scheme == "http":
         return is_local_host(parsed.hostname)
     return False
-
 
 def url_origin(parsed: SplitResult) -> str:
     scheme = parsed.scheme.lower()
@@ -155,7 +148,6 @@ def url_origin(parsed: SplitResult) -> str:
     if port is not None and not default_port:
         return f"{scheme}://{host}:{port}"
     return f"{scheme}://{host}"
-
 
 def normalize_issuer(issuer: str) -> str:
     if not isinstance(issuer, str) or not issuer.strip():
@@ -187,7 +179,6 @@ def normalize_issuer(issuer: str) -> str:
     origin = url_origin(parsed)
     return f"{origin}{clean_path}" if clean_path else origin
 
-
 def normalize_return_to(
     return_to: str | None,
     redirect_uri: str,
@@ -211,7 +202,6 @@ def normalize_return_to(
     if url_origin(resolved) not in allowed:
         raise AIDConfigurationError("return_to must share the registered redirect URI origin")
     return urlunsplit(resolved)
-
 
 def validate_post_logout_redirect(
     target: str,
@@ -237,7 +227,6 @@ def validate_post_logout_redirect(
         )
     return urlunsplit(parsed)
 
-
 @dataclass
 class CallbackParams:
     code: str | None = None
@@ -245,7 +234,6 @@ class CallbackParams:
     error: str | None = None
     error_description: str | None = None
     iss: str | None = None
-
 
 def assert_callback_url(
     raw_url: str,
@@ -281,7 +269,6 @@ def assert_callback_url(
         if len(query.get(param, [])) > 1:
             raise AIDCallbackError(f'Callback URL contains duplicate "{param}" parameters')
     return parsed
-
 
 def parse_callback(url: str) -> CallbackParams:
     parsed = urlsplit(url)

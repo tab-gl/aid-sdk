@@ -35,7 +35,6 @@ describe("tokens", () => {
     expect(tokens.refreshToken).toBe("old-refresh");
   });
 
-
   it("treats expires_in=0 as immediately expired", () => {
     const tokens = normalizeTokenResponse({
       access_token: "access",

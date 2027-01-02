@@ -186,7 +186,6 @@ describe('AID token lifecycle', () => {
     );
   });
 
-
   it('sends the stored scope when refreshing tokens', async () => {
     const storage = createStorage();
 
@@ -292,7 +291,6 @@ describe('AID token lifecycle', () => {
     expect(token).toBeNull();
     expect(aid.getSession()).toBeNull();
   });
-
 
   it('deduplicates concurrent refresh requests', async () => {
     const storage = createStorage();

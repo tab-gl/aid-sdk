@@ -2396,7 +2396,15 @@ export class AID {
   }
 
   private loadTransaction(): AuthTransaction | null {
-    const raw = this.config.storage.get(this.transactionKey);
+    let raw: string | null;
+    try {
+      raw = this.config.storage.get(this.transactionKey);
+    } catch (err) {
+      // A storage that throws (sandboxed iframe, disabled cookies, quota) must
+      // read as "no transaction", the same as a corrupt one — never a crash.
+      this.logger.warn('transaction.storage_unavailable', 'Failed to read the authorization transaction from storage', { error: err });
+      return null;
+    }
     if (!raw) return null;
     try {
       const value: unknown = JSON.parse(raw);
@@ -2435,7 +2443,12 @@ export class AID {
     if (transaction && timingSafeEqual(transaction.state, state)) this.clearTransaction();
   }
 
-  private clearTransaction(): void { this.config.storage.remove(this.transactionKey); }
+  private clearTransaction(): void {
+    // Best-effort: clearing runs from error paths too, and a throwing storage
+    // must not mask the failure that led here.
+    try { this.config.storage.remove(this.transactionKey); }
+    catch { /* the transaction is unusable either way */ }
+  }
 }
 
 interface ExchangeOpts {

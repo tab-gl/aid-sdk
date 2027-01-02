@@ -131,7 +131,6 @@ pub const FileStorage = struct {
     }
 };
 
-
 /// Storage adapter that namespaces every key under `prefix:`.
 pub const PrefixedStorage = struct {
     inner: Storage,

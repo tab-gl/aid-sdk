@@ -36,7 +36,6 @@ DPOP_TYP = "dpop+jwt"
 #: DPoP proof lifetime in seconds; proofs older than this are rejected.
 DPOP_PROOF_TTL_SECONDS = 60
 
-
 @dataclass(frozen=True)
 class DpopKeyPair:
     """An EC P-256 key pair plus its public JWK and RFC 7638 thumbprint."""
@@ -45,10 +44,8 @@ class DpopKeyPair:
     public_jwk: dict[str, str]
     thumbprint: str
 
-
 def _coordinate(value: int) -> str:
     return base64url_encode(value.to_bytes(32, "big"))
-
 
 def jwk_thumbprint(jwk: dict[str, str]) -> str:
     """RFC 7638 JWK thumbprint (SHA-256, base64url) of a public EC key.
@@ -63,7 +60,6 @@ def jwk_thumbprint(jwk: dict[str, str]) -> str:
         sort_keys=True,
     )
     return base64url_encode(hashlib.sha256(canonical.encode("utf-8")).digest())
-
 
 def create_dpop_key_pair() -> DpopKeyPair:
     """Generate an EC P-256 key pair for DPoP.
@@ -88,7 +84,6 @@ def create_dpop_key_pair() -> DpopKeyPair:
         public_jwk=public_jwk,
         thumbprint=jwk_thumbprint(public_jwk),
     )
-
 
 def create_dpop_proof(
     key_pair: DpopKeyPair,
@@ -125,11 +120,9 @@ def create_dpop_proof(
     signature = r.to_bytes(32, "big") + s.to_bytes(32, "big")
     return f"{signing_input}.{base64url_encode(signature)}"
 
-
 def is_dpop_bound_token(token_type: str | None) -> bool:
     """Whether a token response carries a DPoP-bound access token."""
     return isinstance(token_type, str) and token_type.lower() == "dpop"
-
 
 def authorization_scheme(token_type: str | None) -> str:
     """Authorization scheme for a token type: ``DPoP`` when bound, else ``Bearer``."""

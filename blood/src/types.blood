@@ -240,7 +240,6 @@ pub fn introspect_session(
     info
 }
 
-
 /// Whether a session should be proactively refreshed: with a known expiry,
 /// once `now` reaches `expiresAt - leeway`; without one, once the unknown-
 /// expiry interval has elapsed since the tokens were obtained.

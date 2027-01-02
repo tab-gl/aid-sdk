@@ -52,16 +52,13 @@ from ace_id import (
 )
 from ace_id.pkce import base64url_encode
 
-
 def _b64u_int(value: int, length: int | None = None) -> str:
     size = length if length is not None else max(1, (value.bit_length() + 7) // 8)
     return base64url_encode(value.to_bytes(size, "big"))
 
-
 def _rsa_jwk(pub: rsa.RSAPublicKey, kid: str, alg: str = "RS256") -> dict[str, Any]:
     nums = pub.public_numbers()
     return {"kty": "RSA", "kid": kid, "alg": alg, "use": "sig", "n": _b64u_int(nums.n), "e": _b64u_int(nums.e)}
-
 
 def _ec_jwk(pub: ec.EllipticCurvePublicKey, kid: str, crv: str, alg: str, coord_len: int) -> dict[str, Any]:
     nums = pub.public_numbers()
@@ -75,11 +72,9 @@ def _ec_jwk(pub: ec.EllipticCurvePublicKey, kid: str, crv: str, alg: str, coord_
         "y": _b64u_int(nums.y, coord_len),
     }
 
-
 def _ed_jwk(pub: ed25519.Ed25519PublicKey, kid: str) -> dict[str, Any]:
     raw = pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     return {"kty": "OKP", "crv": "Ed25519", "kid": kid, "alg": "EdDSA", "use": "sig", "x": base64url_encode(raw)}
-
 
 def _sign_jwt(header: dict[str, Any], payload: dict[str, Any], key: Any) -> str:
     h_b64 = base64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
@@ -107,7 +102,6 @@ def _sign_jwt(header: dict[str, Any], payload: dict[str, Any], key: Any) -> str:
     else:
         raise ValueError(f"Unsupported test alg {alg}")
     return f"{h_b64}.{p_b64}.{base64url_encode(sig)}"
-
 
 class LocalOidcServer:
     """Real loopback HTTP OIDC provider signing real cryptographic JWTs."""
@@ -362,7 +356,6 @@ class LocalOidcServer:
         self._server.shutdown()
         self._server.server_close()
 
-
 @pytest.fixture()
 def oidc():
     server = LocalOidcServer()
@@ -370,7 +363,6 @@ def oidc():
         yield server
     finally:
         server.close()
-
 
 def test_pkce_and_redirect_validation() -> None:
     verifier = create_code_verifier(32)
@@ -394,7 +386,6 @@ def test_pkce_and_redirect_validation() -> None:
         assert_callback_url("https://app.example.com/wrong?code=1&state=s", "https://app.example.com/cb")
     with pytest.raises(AIDCallbackError):
         assert_callback_url("https://app.example.com/cb?code=1&state=s&redirect_uri=x", "https://app.example.com/cb")
-
 
 def test_jwt_verification_all_asymmetric_algorithms_and_rejections(oidc: LocalOidcServer) -> None:
     for alg, kid in [("RS256", "rsa-1"), ("PS256", "pss-1"), ("ES256", "ec-256"), ("ES384", "ec-384"), ("EdDSA", "ed-1")]:
@@ -427,7 +418,6 @@ def test_jwt_verification_all_asymmetric_algorithms_and_rejections(oidc: LocalOi
     assert resolve_signing_algorithms(["RS256", "HS256", "none"]) == ["RS256"]
     with pytest.raises(AIDTokenError):
         resolve_signing_algorithms(["HS256"])
-
 
 def test_full_pkce_flow_introspection_claims_profile_and_authorized_request(oidc: LocalOidcServer) -> None:
     storage = MemoryStorage()
@@ -500,7 +490,6 @@ def test_full_pkce_flow_introspection_claims_profile_and_authorized_request(oidc
     assert "logout:local" in events
     client.destroy()
 
-
 def test_single_flight_refresh_and_logout_race(oidc: LocalOidcServer) -> None:
     oidc.refresh_delay_s = 0.08
     storage = create_mock_storage(session=create_mock_session(sub="user-py-1", expires_in_seconds=-10))
@@ -530,7 +519,6 @@ def test_single_flight_refresh_and_logout_race(oidc: LocalOidcServer) -> None:
     t.join()
     assert errors and isinstance(errors[0], AIDAuthenticationError)
     assert client.get_session() is None
-
 
 def test_server_client_sealed_cookies_storage_redaction_and_errors(oidc: LocalOidcServer, tmp_path: Any) -> None:
     server = AIDServer(
@@ -577,7 +565,6 @@ def test_server_client_sealed_cookies_storage_redaction_and_errors(oidc: LocalOi
     assert aid_error_code(err) == "PROFILE_ERROR"
     assert aid_error_category(err) == "profile"
     assert "UserInfo" in aid_error_recovery(err) or "userinfo_endpoint" in aid_error_recovery(err)
-
 
 def test_security_regressions_callback_pkce_nonce_max_age_origin_and_invalid_grant(oidc: LocalOidcServer) -> None:
     storage = MemoryStorage()

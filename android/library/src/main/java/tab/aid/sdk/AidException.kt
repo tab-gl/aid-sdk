@@ -14,7 +14,6 @@ class AidConfigurationException(
     message: String,
 ) : AidException(message)
 
-
 /** OAuth token endpoint error with a machine-readable provider error code. */
 class AidTokenEndpointException(
     val errorCode: String?,

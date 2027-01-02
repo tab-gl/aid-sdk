@@ -152,7 +152,6 @@ export async function diagnoseAID(config: AIDDiagnosticsConfig): Promise<AIDDiag
   };
 }
 
-
 function readStringArray(value: unknown): { values?: string[]; invalid: boolean } {
   if (value === undefined) return { invalid: false };
   if (!Array.isArray(value) || !value.every((item): item is string => typeof item === 'string')) {

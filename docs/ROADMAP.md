@@ -1,5 +1,7 @@
 # Ace ID SDK Roadmap — Protocol Hardening & Platform Expansion
 
+> **Status (2027-01-02, v0.2.9):** the prioritized backlog in §1 and the Ruby, KMP and JVM SDKs in §3 shipped in v0.2.9 (PR #28). The remaining open items are the React Native wrapper, Dart web transport, OS keychain adapters for the Rust and Go SDKs, and full 154-vector coverage for the new SDKs.
+>
 > **Baseline:** `v0.2.9` — 12 SDK implementations (TypeScript/JS, Python, Go, Rust, Dart, Flutter, PHP, Android, iOS/Swift, C, Zig, Blood), **154 shared OIDC conformance vectors** across 13 categories in `conformance/oidc-vectors.json`, **14 verified capability rows** in `docs/API-PARITY.md`, **39 version carriers** enforced by `npm run check:versions`, and 17 GitHub Actions workflows.
 >
 > **Scope of this document:** the prioritized protocol/security backlog, plus three new first-class SDK additions — **Ruby**, **Kotlin Multiplatform (KMP)**, and **JVM (Java-first server)** — each shipping with the complete existing `v0.2.9` feature set *and* the roadmap features. This is a planning document; nothing here changes the `v0.2.9` API or compatibility contract.

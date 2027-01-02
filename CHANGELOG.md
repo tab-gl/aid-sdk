@@ -1,26 +1,71 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.9] - 2027-01-02
 
-### Fixed
+### Compatibility
 
-- **Sign-in no longer fails when the provider omits `at_hash`/`c_hash`.** Both claims are
-  optional in token-endpoint ID tokens (OIDC Core §3.1.3.6), but the TypeScript, Ruby, KMP
-  and JVM clients required them on callback, device or import paths (TypeScript also on
-  refresh; Python on importing an exported session). They are now verified whenever
-  present and never demanded by the SDK flows.
-
-## [0.2.9] - 2027-01-01
+Additions only. No public API of an existing SDK was removed or changed, and sessions
+stored by 0.2.7 or 0.2.8 stay valid. Ruby, Kotlin Multiplatform and the JVM SDK join the
+coordinated release at the same version.
 
 ### Added
 
-- **`prepareAuthorization(context, configuration, options)`** on the Android SDK: builds the
+- **Android `prepareAuthorization(context, configuration, options)`**: builds the
   authorization request and stores its PKCE transaction **without opening a browser**, for
   a sign-in completed inside the app (a passkey sheet, a native approval). The returned
   `AuthorizationRequest` carries `url`, `state`, `nonce`, `codeVerifier` and `redirectUri`;
   once the app has the code it calls `handleCallbackAsync` with
   `redirectUri?code=…&state=…` — the same callback a browser redirect would deliver.
   `startAuthorization` is now `prepareAuthorization` plus the Custom Tab launch.
+- **Three new SDKs at the same version**: **Ruby** (`ruby/`, gem `ace-id`, Ruby 3.2+,
+  OpenSSL and `Net::HTTP` stdlib, `AceID::Client` / `AceID::ServerClient`), **Kotlin
+  Multiplatform** (`kmp/`, `cc.ace-base:ace-id-kmp`, shared `commonMain` protocol core
+  with a verified JVM target) and **JVM** (`jvm/`, `cc.ace-base:ace-id-jvm`, Java 17+,
+  zero required runtime dependencies, `AceIdClient.newBuilder()`). Each ships its own CI
+  workflow (`ruby.yml`, `kmp.yml`, `jvm.yml`) and a shared-vector harness.
+- **DPoP nonce round-trip (RFC 9449 §8)**: on `use_dpop_nonce` / `invalid_dpop_proof` the
+  client caches the `DPoP-Nonce` header per issuer, re-mints the proof carrying `nonce`
+  and retries the request once. Shared by token, PAR, device, refresh and UserInfo
+  requests.
+- **Opt-in persisted DPoP key**: `persistDpopKey` (default `false`) keeps the P-256 key
+  through a `dpopKeyPersistence` adapter (IndexedDB structured clone by default), so a
+  DPoP-bound refresh token survives a restart. No plaintext JWK fallback.
+- **`response_mode=form_post`**: `responseMode: 'form_post'` sends the response mode and
+  `handleCallbackFormPost()` accepts the POSTed form body.
+- **PAR retry policy**: a pushed authorization request is retried once on `503`/`429`
+  with `Retry-After` and jitter, never after a `2xx` and never with a different body.
+- **`at_hash` / `c_hash` verification**: `validateTokenHashes` hashes the access or code
+  token with the ID token's `alg` and rejects a wrong-length or mismatched value.
+- **`exportSession()`** beside `importSession()` (TypeScript and Python), with the
+  `serializeSessionExport` / `parseSessionExport` / `assertSessionExportTenant` helpers
+  and a versioned `AIDSessionExport` format.
+- **DNS pinning (Node.js)**: `pinDns` and `createPinnedFetch` pin the socket to the IP
+  that was validated, closing the check-then-connect window.
+- **`private_key_jwt` client assertions (RFC 7523)**: `clientAssertion` on the server
+  client with `createClientAssertion` / `validateClientAssertion` (RS*/PS*/ES*/EdDSA,
+  `kid`, 300 s default lifetime).
+- **Token introspection (RFC 7662)**: `introspect()` / `introspectToken()` on the server
+  client, `parseIntrospectionResponse`, `AIDIntrospectionResult`.
+- **Back-channel logout (OIDC Back-Channel Logout 1.0)**: `handleBackChannelLogout()`,
+  `verifyLogoutToken()`, `validateLogoutTokenClaims()` and the `backchannel` event.
+- **OIDC `claims` request parameter** and the `prompt=none` helpers `signInSilently()`,
+  `silentSignIn()` and `signInWithPopupSilently()`, which map `login_required` /
+  `interaction_required` to a typed error.
+- **Encrypted storage at rest**: `EncryptedStorage` with
+  `generateEncryptedStorageKey`, `encodeEncryptedStorageKey` and
+  `decodeEncryptedStorageKey`.
+- **Pluggable HTTP transport**: a `fetch` option in TypeScript and injectable transport
+  or HTTP client in every SDK.
+- **Async Python client**: `AsyncAID` / `AsyncAIDServer` (asyncio over the same protocol
+  implementation, no extra dependency).
+- **Python async facade parity**: `AsyncAID` now exposes `validate_configuration()`,
+  `get_verified_id_token_claims()`, `get_id_token_claims()`, `clear_discovery_cache()` and
+  `last_sign_out_revoked` beside the sync client.
+- **Conformance and release gates**: `conformance/roadmap-vectors.json` and
+  `conformance/fuzz-corpus.json` with a redirect/callback fuzz suite, the
+  `npm run release:prepare <version>` bump for every version carrier, and
+  `docs/ci/check-install-constraints.mjs` for README install constraints. Version
+  carriers: 39 → 49.
 
 ### Fixed
 
@@ -31,11 +76,11 @@
   ID requires, such as PKCE"), which names the wrong parameter. Sign-in on any provider
   that advertises `pushed_authorization_request_endpoint` failed at the browser step on
   0.2.8; the other SDKs already sent both. Covered by `ParAuthorizationUrlTest`.
-
-### Compatibility
-
-Additions only in 0.2.8; 0.2.9 is a one-line fix on top, no public API changed, and
-sessions stored by 0.2.7 or 0.2.8 stay valid.
+- **Sign-in no longer fails when the provider omits `at_hash`/`c_hash`.** Both claims are
+  optional in token-endpoint ID tokens (OIDC Core §3.1.3.6), but the TypeScript, Ruby, KMP
+  and JVM clients required them on callback, device or import paths (TypeScript also on
+  refresh; Python on importing an exported session). They are now verified whenever
+  present and never demanded by the SDK flows.
 
 ## [0.2.8] - 2026-12-31
 

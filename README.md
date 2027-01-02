@@ -1,6 +1,6 @@
 # Ace ID SDK
 
-JavaScript/TypeScript, Python, Go, Rust, Dart, Flutter, PHP, Android, and iOS SDKs for authenticating users with Ace ID through OpenID Connect (OIDC) Authorization Code + PKCE.
+JavaScript/TypeScript, Python, Go, Rust, Dart, Flutter, PHP, Ruby, Kotlin Multiplatform, JVM, Android, and iOS SDKs for authenticating users with Ace ID through OpenID Connect (OIDC) Authorization Code + PKCE.
 
 **Documentation:** [docs.ace-base.cc/projects/ace-id-sdk](https://docs.ace-base.cc/projects/ace-id-sdk)  
 **Source:** [tab-gl/aid-sdk](https://github.com/tab-gl/aid-sdk)
@@ -27,6 +27,9 @@ The coordinated v0.2.9 artifacts are built and validated by CI, a shared **154-v
 | Dart (3.4+) | [`dart/`](dart/README.md) (package `ace_id`) |
 | Flutter (3.22+, Android and iOS) | [`flutter/`](flutter/README.md) (package `ace_id_flutter`) |
 | PHP (8.2+) | [`php/`](php/README.md) (package `tab-gl/ace-id`) |
+| Ruby (3.2+) | [`ruby/`](ruby/README.md) (gem `ace-id`) |
+| Kotlin Multiplatform (JVM target) | [`kmp/`](kmp/README.md) (`cc.ace-base:ace-id-kmp`) |
+| JVM (Java 17+) | [`jvm/`](jvm/README.md) (`cc.ace-base:ace-id-jvm`) |
 | Android (Kotlin and Java) | `ace-id-sdk-android-0.2.9.aar`; Maven Central staging/publish workflow |
 | iOS (Swift Package) | [Swift Package Index](https://swiftpackageindex.com/tab-gl/aid-sdk) · `0.2.9` source tag and archive; no binary framework |
 

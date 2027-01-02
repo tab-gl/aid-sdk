@@ -20,6 +20,7 @@ from .types import (
     AIDAuthorizationRequest,
     AIDCallbackResult,
     AIDConfig,
+    AIDConfigReport,
     AIDServerConfig,
     AIDSession,
     AIDSessionInfo,
@@ -83,6 +84,16 @@ class AsyncAID:
     def cancel_device_authorization(self) -> bool:
         return self._client.cancel_device_authorization()
 
+    def clear_discovery_cache(self) -> None:
+        self._client.clear_discovery_cache()
+
+    def get_id_token_claims(self) -> dict[str, Any] | None:
+        return self._client.get_id_token_claims()
+
+    @property
+    def last_sign_out_revoked(self) -> bool:
+        return self._client.last_sign_out_revoked
+
     def destroy(self) -> None:
         self._client.destroy()
 
@@ -136,6 +147,12 @@ class AsyncAID:
 
     async def recover_session(self, leeway_seconds: int | None = None) -> AIDSession | None:
         return await _run(self._client.recover_session, leeway_seconds)
+
+    async def get_verified_id_token_claims(self) -> dict[str, Any] | None:
+        return await _run(self._client.get_verified_id_token_claims)
+
+    async def validate_configuration(self) -> AIDConfigReport:
+        return await _run(self._client.validate_configuration)
 
     async def fetch_user_profile(self, *, use_cached_session: bool = False) -> AIDUser:
         return await _run(self._client.fetch_user_profile, use_cached_session=use_cached_session)

@@ -1,3 +1,50 @@
+# v0.2.9 release checklist
+
+**Release state:** `0.2.9` is cut from `main` after the merge of PR #28 (2027-01-02) and the
+`at_hash`/`c_hash` fix on top. v0.2.9 adds three new SDKs (Ruby, Kotlin Multiplatform, JVM),
+the roadmap protocol and storage hardening (DPoP nonce round-trip, opt-in persisted DPoP
+key, `response_mode=form_post`, PAR retry, `at_hash`/`c_hash` verification, `exportSession`,
+DNS pinning, `private_key_jwt`, RFC 7662 introspection, back-channel logout, OIDC `claims`
+and `prompt=none` helpers, encrypted storage, pluggable transport, async Python client), the
+Android `prepareAuthorization()` API and the PAR `client_id` fix. It is additions only: no
+public API of an existing SDK was removed or changed, and sessions stored by v0.2.7 or
+v0.2.8 stay valid.
+
+## v0.2.9 CI gates
+
+- [x] **SDK CI** (`ci.yml`): typecheck, 597 tests, build, bundle and package checks, `check:parity`, `check:versions` (49 carriers).
+- [x] **Python SDK CI** (`python.yml`): 200 tests including the async client, roadmap protocol and conformance suites.
+- [x] **Go SDK CI** (`go.yml`), **Rust SDK CI** (`rust.yml`), **Dart SDK CI** (`dart.yml`), **Flutter SDK CI** (`flutter.yml`), **PHP SDK CI** (`php.yml`), **C SDK CI** (`c.yml`), **Zig SDK CI** (`zig.yml`), **Blood SDK CI** (`blood.yml`).
+- [x] **Ruby SDK CI** (`ruby.yml`), **Kotlin Multiplatform SDK CI** (`kmp.yml`, JVM target), **Java JVM SDK CI** (`jvm.yml`).
+- [x] **Cross-Language Conformance & Differential Matrix** (`conformance.yml`), including the fuzz corpus.
+- [x] **Android SDK CI** (`android.yml`, last green on main 2027-01-02), **iOS SDK CI** (`ios.yml`, 2027-01-02), **Browser Multi-Tab E2E** (`browser-e2e.yml`), **docs CI** (`docs.yml`).
+- [x] `npm run check:install-constraints` (hermetic) and `npm run release:prepare` dry run.
+
+## v0.2.9 manual gates
+
+- [ ] Sign-in against a non-production issuer with the Android SDK's `prepareAuthorization()` + `handleCallbackAsync()` path.
+- [ ] Sign in with `examples/android-java` and `examples/php-cli` against a non-production issuer.
+- [ ] Review of the new DPoP nonce, persisted-key and `private_key_jwt` code paths by a second maintainer.
+- [x] Set the release date in `CHANGELOG.md` (2027-01-02).
+
+## Consumers with exact pins
+
+- [ ] `tab-gl/AceID`: `gradle/libs.versions.toml` pins `cc.ace-base:ace-id-sdk-android` at `0.2.8`. Change it together with `ACE_ID_SDK_VERSION` in `tools/fetch-ace-id-sdk.sh` and the checksum file in `gradle/`, after the GitHub release exists.
+
+## Publishing the new packages
+
+- [ ] GitHub release `0.2.9`: dispatch **SDK Release Build** (`release.yml`) from `main` with version `0.2.9`, `publish_release: true` and `publish_npm: true`. It attaches `ace-id-0.2.9.tgz`, `ace-id-sdk-android-0.2.9.aar`, the Swift source archive and `SHA256SUMS`.
+- [ ] crates.io: dispatch `crates-io.yml` with `0.2.9`.
+- [ ] Go: tag `go/v0.2.9`.
+- [ ] Packagist: versions come from the release tags.
+- [ ] `ace_id` / `ace_id_flutter`: the `dart.yml` / `flutter.yml` publish jobs on the tag.
+- [ ] PyPI: dispatch the `python.yml` publish job with `0.2.9`.
+- [ ] Android Maven Central: dispatch **Android Maven Central** with `0.2.9` and press Publish in the Sonatype portal (user-managed).
+- [ ] RubyGems (`ace-id`), Maven Central (`cc.ace-base:ace-id-kmp`, `cc.ace-base:ace-id-jvm`): no publish workflow yet; first publication is manual.
+- [ ] iOS: tag `0.2.9`; Swift Package Index picks the tag up.
+
+---
+
 # v0.2.8 release checklist
 
 **Release state:** Released as `0.2.8` from the merge of PR #26 (2026-12-31). All CI gates below passed on that pull request (37 checks green). The manual gates remain open. v0.2.8 adds the RFC 8628 device authorization grant to every SDK, pushed authorization requests (RFC 9126), opt-in DPoP (RFC 9449), `importSession()`, expiry observability with proactive refresh, and sign-out revocation control. It is additions only: no public API was removed or changed, and sessions stored by v0.2.7 stay valid. The record of v0.2.7 follows further down.

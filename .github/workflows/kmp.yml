@@ -37,7 +37,18 @@ jobs:
           gradle-version: '9.6.0'
       - name: Run shared KMP/JVM protocol harness
         working-directory: kmp
-        run: gradle --no-daemon check
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon check --console=plain > /tmp/aid-kmp-gradle.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -Ei 'what went wrong|execution failed|could not|exception|error|failed|junit|test framework|no tests|unresolved|compilation|^e:|^> task' /tmp/aid-kmp-gradle.log | tail -10 | while IFS= read -r line; do
+              printf '::error::%s\n' "$line"
+            done
+          fi
+          cat /tmp/aid-kmp-gradle.log
+          exit "$status"
       - name: Verify Maven publication locally
         working-directory: kmp
         run: gradle --no-daemon publishToMavenLocal

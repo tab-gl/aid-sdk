@@ -14,6 +14,11 @@ on:
       - 'dart/**'
       - 'php/**'
       - 'flutter/**'
+      - 'ruby/**'
+      - 'kmp/**'
+      - 'jvm/**'
+      - 'conformance/fuzz-corpus.json'
+      - 'scripts/generate-fuzz-corpus.mjs'
       - '.github/workflows/conformance.yml'
   push:
     branches: [main]
@@ -26,6 +31,11 @@ on:
       - 'dart/**'
       - 'php/**'
       - 'flutter/**'
+      - 'ruby/**'
+      - 'kmp/**'
+      - 'jvm/**'
+      - 'conformance/fuzz-corpus.json'
+      - 'scripts/generate-fuzz-corpus.mjs'
       - '.github/workflows/conformance.yml'
   workflow_dispatch:
 
@@ -79,7 +89,7 @@ jobs:
       - name: TypeScript conformance + security & SSRF suite
         run: |
           npm ci --no-fund
-          npx vitest run test/conformance.test.ts test/security-and-reliability.test.ts
+          npx vitest run test/conformance.test.ts test/security-and-reliability.test.ts test/redirect-fuzz.test.ts
 
       - name: Python conformance + security & SSRF suite
         run: |

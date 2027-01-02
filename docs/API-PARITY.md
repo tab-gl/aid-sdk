@@ -7,8 +7,8 @@
 
 | SDK | Entry Point(s) Audited | Public Exports | Client Methods | Server Client Methods | Shared Conformance Runner |
 | --- | --- | ---: | ---: | ---: | --- |
-| **TypeScript / JS** | `src/index.ts`, `src/react/index.ts`, `src/server/index.ts`, `src/testing/oidc-mock.ts`, `src/diagnostics.ts` | 175 | 40 | 7 | `test/conformance.test.ts` |
-| **Python** | `python/src/ace_id/__init__.py`, `python/src/ace_id/client.py` | 92 | 30 | 7 | `python/tests/test_conformance.py` |
+| **TypeScript / JS** | `src/index.ts`, `src/react/index.ts`, `src/server/index.ts`, `src/testing/oidc-mock.ts`, `src/diagnostics.ts` | 217 | 46 | 10 | `test/conformance.test.ts` |
+| **Python** | `python/src/ace_id/__init__.py`, `python/src/ace_id/client.py` | 117 | 33 | 11 | `python/tests/test_conformance.py` |
 | **Go** | `go/*.go` (excluding `*_test.go`) | 159 | 25 | 7 | `go/conformance_test.go` |
 | **Rust** | `rust/src/lib.rs`, `rust/src/client.rs` | 80 | 26 | 9 | `rust/tests/conformance.rs` |
 | **Dart** | `dart/lib/ace_id.dart` and the libraries it exports | 106 | 33 | 7 | `dart/test/conformance_test.dart` |
@@ -16,12 +16,25 @@
 | **Zig** | `zig/src/*.zig` (module `ace_id`) | 255 | 22 | 8 | `zig/tests/conformance.zig` |
 | **C** | `c/include/ace_id.h` | 155 | 28 | 9 | `c/tests/sdk_test.c` |
 | **Blood** | `blood/src/*.blood` (package `ace_id`) | 232 | 16 | 7 | `blood/src/conformance_tests.blood` |
+| **Ruby** | `ruby/lib/ace_id.rb` and `ruby/lib/ace_id/` | 194 | 43 | 5 | `ruby/test/protocol_test.rb` |
+| **KMP** | `kmp/shared/src/commonMain/` and `kmp/jvm/src/jvmMain/` | 115 | 28 | 8 | `kmp/jvm/src/jvmTest/kotlin/cc/acebase/aceid/ProtocolTest.kt` |
+| **JVM** | `jvm/src/main/java/` | 130 | 37 | 12 | `jvm/src/test/java/cc/acebase/aceid/ProtocolTest.java` |
 
 _Note on mobile SDKs:_ Android/Kotlin and Java (`android/`) and iOS/Swift (`Sources/AceID/`) are released on coordinated version `0.2.9` with native browser-session OIDC flows and dedicated CI workflows (`.github/workflows/android.yml`, `.github/workflows/ios.yml`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (`flutter/`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (`.github/workflows/flutter.yml`) cover the browser session, links and secure storage.
 
+### New SDK source surface and runner coverage
+
+| SDK | Source symbols | Client methods | Server methods | Shared-vector runner | CI |
+| --- | ---: | ---: | ---: | --- | --- |
+| Ruby | 194 | 43 | 5 | `ruby/test/protocol_test.rb` | `.github/workflows/ruby.yml` |
+| KMP (JVM target) | 115 | 28 | 8 | `kmp/jvm/src/jvmTest/kotlin/cc/acebase/aceid/ProtocolTest.kt` | `.github/workflows/kmp.yml` |
+| JVM | 130 | 37 | 12 | `jvm/src/test/java/cc/acebase/aceid/ProtocolTest.java` | `.github/workflows/jvm.yml` |
+
+These rows verify source surface and shared-vector execution only. They do **not** claim full baseline or roadmap parity: capabilities absent from a new SDK remain release-blocking gaps in `docs/ROADMAP.md`.
+
 ## 2. Shared OIDC Conformance Vector Coverage (`conformance/oidc-vectors.json`)
 
-Every Tier-1 SDK above executes the exact same **154 protocol and security test vectors** from `conformance/oidc-vectors.json` (version `0.2.9`):
+Every SDK in the original nine-SDK matrix executes the exact same **154 protocol and security test vectors** from `conformance/oidc-vectors.json` (version `0.2.9`). The new SDK rows above run their shared roadmap harnesses; full 154-vector coverage remains a release gate for those SDKs:
 
 | Conformance Category | Vector Count | What It Proves |
 | --- | ---: | --- |

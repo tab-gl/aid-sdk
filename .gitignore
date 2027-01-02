@@ -41,3 +41,12 @@ php/composer.lock
 c/build/
 c/src/*.o
 c/tests/*.o
+
+# JVM / KMP / Ruby SDK build artifacts
+jvm/build/
+jvm/.gradle/
+kmp/build/
+kmp/.gradle/
+ruby/vendor/bundle/
+ruby/.bundle/
+*.gem

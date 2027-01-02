@@ -190,6 +190,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Maximum body size accepted for JSON responses. */
   maxBytes?: number;
+  /** Injectable fetch implementation. */
+  fetch?: typeof fetch;
 }
 
 function resolveRetryPolicy(retry: RequestOptions['retry']): RetryPolicy {
@@ -276,6 +278,8 @@ export async function fetchWithRetry(
 ): Promise<Response> {
   const policy = resolveRetryPolicy(options.retry);
   const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const fetcher = options.fetch ?? globalThis.fetch;
+  if (typeof fetcher !== 'function') throw new TypeError('fetch is not available in this environment');
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= policy.maxRetries; attempt += 1) {
@@ -284,7 +288,7 @@ export async function fetchWithRetry(
     // armed so a stalled body aborts the fetch signal instead of hanging forever.
     let keepTimerForBody = false;
     try {
-      const response = await fetch(url, {
+      const response = await fetcher(url, {
         ...init,
         signal: combineSignals(timeout.signal, options.signal),
         cache: 'no-store',

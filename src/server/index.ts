@@ -26,10 +26,21 @@ export {
 export type { AIDErrorCode, AIDErrorCategory } from '../core/errors.js';
 export type {
   AIDServerConfig,
+  AIDClientAssertionConfig,
+  AIDClientAssertionAlgorithm,
+  AIDIntrospectionResult,
   AIDTokens,
   AIDUser,
 } from '../core/types.js';
 export type { AIDIdTokenClaims } from '../core/claims.js';
 export type { OIDCDiscoveryDocument } from '../core/discovery.js';
+export { verifyLogoutToken, validateLogoutTokenClaims, BACKCHANNEL_LOGOUT_EVENT } from '../core/logout.js';
+export type { VerifyLogoutTokenOptions } from '../core/logout.js';
+export { createClientAssertion, validateClientAssertion, CLIENT_ASSERTION_TYPE } from '../core/client-assertion.js';
+export type { ValidateClientAssertionOptions } from '../core/client-assertion.js';
+export { createPinnedFetch } from '../core/pinned-fetch.js';
+export { parseIntrospectionResponse } from '../core/introspection.js';
+export type { ParseIntrospectionOptions } from '../core/introspection.js';
+export type { PinnedFetchOptions } from '../core/pinned-fetch.js';
 export { createLogger, redact } from '../core/logging.js';
 export type { AIDLogger, AIDLogEntry, AIDLogSink } from '../core/logging.js';

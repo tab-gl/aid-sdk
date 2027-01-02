@@ -1,0 +1,551 @@
+{
+  "seed": 11329749,
+  "redirectUri": "https://app.example.test/auth/callback",
+  "cases": [
+    {
+      "id": "fuzz-001",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback?code=ok&state=ok"
+    },
+    {
+      "id": "fuzz-002",
+      "kind": "callback",
+      "input": "https://evil.example.test/auth/callback?code=x&state=y"
+    },
+    {
+      "id": "fuzz-003",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback?code=one&code=two&state=x"
+    },
+    {
+      "id": "fuzz-004",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback?code=x&state=y&redirect_uri=https://evil.example.test"
+    },
+    {
+      "id": "fuzz-005",
+      "kind": "callback",
+      "input": "https://user:pass@app.example.test/auth/callback?code=x&state=y"
+    },
+    {
+      "id": "fuzz-006",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback?code=x&state=y\u0000"
+    },
+    {
+      "id": "fuzz-007",
+      "kind": "returnTo",
+      "input": "/dashboard"
+    },
+    {
+      "id": "fuzz-008",
+      "kind": "returnTo",
+      "input": "https://app.example.test/settings?tab=security"
+    },
+    {
+      "id": "fuzz-009",
+      "kind": "returnTo",
+      "input": "https://evil.example.test/steal"
+    },
+    {
+      "id": "fuzz-010",
+      "kind": "returnTo",
+      "input": "//evil.example.test/steal"
+    },
+    {
+      "id": "fuzz-011",
+      "kind": "returnTo",
+      "input": "javascript:alert(1)"
+    },
+    {
+      "id": "fuzz-012",
+      "kind": "returnTo",
+      "input": "https://user:pass@app.example.test/private"
+    },
+    {
+      "id": "fuzz-013",
+      "kind": "returnTo",
+      "input": "/dash\u0000board"
+    },
+    {
+      "id": "fuzz-014",
+      "kind": "callback",
+      "input": "https://localhost/auth/callback/?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-015",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-016",
+      "kind": "callback",
+      "input": "http://localhost/auth/callback?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-017",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-018",
+      "kind": "callback",
+      "input": "https://127.0.0.1/a b?code=x&state=y&redirect_uri=https://evil.test"
+    },
+    {
+      "id": "fuzz-019",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-020",
+      "kind": "callback",
+      "input": "https://localhost/%2e%2e/?code=x&state=y"
+    },
+    {
+      "id": "fuzz-021",
+      "kind": "returnTo",
+      "input": "dashboard"
+    },
+    {
+      "id": "fuzz-022",
+      "kind": "callback",
+      "input": "https://localhost/other?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-023",
+      "kind": "returnTo",
+      "input": "dashboard"
+    },
+    {
+      "id": "fuzz-024",
+      "kind": "callback",
+      "input": "http://evil.example.test/%2e%2e/?code=x&state=y"
+    },
+    {
+      "id": "fuzz-025",
+      "kind": "returnTo",
+      "input": "https://app.example.test/a?b=c"
+    },
+    {
+      "id": "fuzz-026",
+      "kind": "callback",
+      "input": "https://localhost/a b?code=x&state=y"
+    },
+    {
+      "id": "fuzz-027",
+      "kind": "returnTo",
+      "input": "dashboard"
+    },
+    {
+      "id": "fuzz-028",
+      "kind": "callback",
+      "input": "https://evil.example.test/dashboard?code=x&state=y"
+    },
+    {
+      "id": "fuzz-029",
+      "kind": "returnTo",
+      "input": "\\evil.example.test\\x"
+    },
+    {
+      "id": "fuzz-030",
+      "kind": "callback",
+      "input": "https://app.example.test/a b?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-031",
+      "kind": "returnTo",
+      "input": "../outside"
+    },
+    {
+      "id": "fuzz-032",
+      "kind": "callback",
+      "input": "https://127.0.0.1/other?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-033",
+      "kind": "returnTo",
+      "input": "\\evil.example.test\\x"
+    },
+    {
+      "id": "fuzz-034",
+      "kind": "callback",
+      "input": "https://evil.example.test/auth/callback/?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-035",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-036",
+      "kind": "callback",
+      "input": "https://app.example.test/other"
+    },
+    {
+      "id": "fuzz-037",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-038",
+      "kind": "callback",
+      "input": "https://evil.example.test/other?code=x&state=y&redirect_uri=https://evil.test"
+    },
+    {
+      "id": "fuzz-039",
+      "kind": "returnTo",
+      "input": "\\evil.example.test\\x"
+    },
+    {
+      "id": "fuzz-040",
+      "kind": "callback",
+      "input": "http://localhost/a b?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-041",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-042",
+      "kind": "callback",
+      "input": "https://localhost/a b?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-043",
+      "kind": "returnTo",
+      "input": "/settings"
+    },
+    {
+      "id": "fuzz-044",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback?code=x&state=y"
+    },
+    {
+      "id": "fuzz-045",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-046",
+      "kind": "callback",
+      "input": "https://127.0.0.1/dashboard?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-047",
+      "kind": "returnTo",
+      "input": "https://app.example.test/a?b=c"
+    },
+    {
+      "id": "fuzz-048",
+      "kind": "callback",
+      "input": "https://app.example.test/a b?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-049",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-050",
+      "kind": "callback",
+      "input": "http://127.0.0.1/auth/callback?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-051",
+      "kind": "returnTo",
+      "input": "../outside"
+    },
+    {
+      "id": "fuzz-052",
+      "kind": "callback",
+      "input": "https://127.0.0.1/auth/callback"
+    },
+    {
+      "id": "fuzz-053",
+      "kind": "returnTo",
+      "input": "data:text/html,x"
+    },
+    {
+      "id": "fuzz-054",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback/?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-055",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-056",
+      "kind": "callback",
+      "input": "http://app.example.test/auth/callback/?code=x&state=y"
+    },
+    {
+      "id": "fuzz-057",
+      "kind": "returnTo",
+      "input": "https://app.example.test/a?b=c"
+    },
+    {
+      "id": "fuzz-058",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback/?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-059",
+      "kind": "returnTo",
+      "input": "https://user@app.example.test/x"
+    },
+    {
+      "id": "fuzz-060",
+      "kind": "callback",
+      "input": "https://app.example.test/a b?code=x&state=y"
+    },
+    {
+      "id": "fuzz-061",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-062",
+      "kind": "callback",
+      "input": "https://app.example.test/a b?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-063",
+      "kind": "returnTo",
+      "input": "../outside"
+    },
+    {
+      "id": "fuzz-064",
+      "kind": "callback",
+      "input": "https://localhost/other?code=x&state=y"
+    },
+    {
+      "id": "fuzz-065",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-066",
+      "kind": "callback",
+      "input": "https://evil.example.test/other"
+    },
+    {
+      "id": "fuzz-067",
+      "kind": "returnTo",
+      "input": "https://user@app.example.test/x"
+    },
+    {
+      "id": "fuzz-068",
+      "kind": "callback",
+      "input": "https://localhost/other?code=x&state=y"
+    },
+    {
+      "id": "fuzz-069",
+      "kind": "returnTo",
+      "input": "https://app.example.test/a?b=c"
+    },
+    {
+      "id": "fuzz-070",
+      "kind": "callback",
+      "input": "https://evil.example.test/a b?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-071",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-072",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback?code=x&state=y&redirect_uri=https://evil.test"
+    },
+    {
+      "id": "fuzz-073",
+      "kind": "returnTo",
+      "input": "data:text/html,x"
+    },
+    {
+      "id": "fuzz-074",
+      "kind": "callback",
+      "input": "https://127.0.0.1/auth/callback/"
+    },
+    {
+      "id": "fuzz-075",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-076",
+      "kind": "callback",
+      "input": "https://127.0.0.1/%2e%2e/?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-077",
+      "kind": "returnTo",
+      "input": "https://user@app.example.test/x"
+    },
+    {
+      "id": "fuzz-078",
+      "kind": "callback",
+      "input": "https://localhost/a b?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-079",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-080",
+      "kind": "callback",
+      "input": "https://127.0.0.1/auth/callback/?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-081",
+      "kind": "returnTo",
+      "input": "../outside"
+    },
+    {
+      "id": "fuzz-082",
+      "kind": "callback",
+      "input": "https://127.0.0.1/%2e%2e/?code=x&code=y&state=z"
+    },
+    {
+      "id": "fuzz-083",
+      "kind": "returnTo",
+      "input": "../outside"
+    },
+    {
+      "id": "fuzz-084",
+      "kind": "callback",
+      "input": "https://127.0.0.1/other?code=x&code=y&state=z"
+    },
+    {
+      "id": "fuzz-085",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-086",
+      "kind": "callback",
+      "input": "https://localhost/other"
+    },
+    {
+      "id": "fuzz-087",
+      "kind": "returnTo",
+      "input": "https://app.example.test/a?b=c"
+    },
+    {
+      "id": "fuzz-088",
+      "kind": "callback",
+      "input": "https://127.0.0.1/auth/callback/?code=x&state=y&redirect_uri=https://evil.test"
+    },
+    {
+      "id": "fuzz-089",
+      "kind": "returnTo",
+      "input": "https://app.example.test/a?b=c"
+    },
+    {
+      "id": "fuzz-090",
+      "kind": "callback",
+      "input": "https://evil.example.test/a b?code=x&code=y&state=z"
+    },
+    {
+      "id": "fuzz-091",
+      "kind": "returnTo",
+      "input": "/settings"
+    },
+    {
+      "id": "fuzz-092",
+      "kind": "callback",
+      "input": "https://127.0.0.1/other?code=x&state=y"
+    },
+    {
+      "id": "fuzz-093",
+      "kind": "returnTo",
+      "input": "../outside"
+    },
+    {
+      "id": "fuzz-094",
+      "kind": "callback",
+      "input": "http://app.example.test/auth/callback?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-095",
+      "kind": "returnTo",
+      "input": "data:text/html,x"
+    },
+    {
+      "id": "fuzz-096",
+      "kind": "callback",
+      "input": "https://app.example.test/auth/callback/?code=x&state=y"
+    },
+    {
+      "id": "fuzz-097",
+      "kind": "returnTo",
+      "input": "http://app.example.test/insecure"
+    },
+    {
+      "id": "fuzz-098",
+      "kind": "callback",
+      "input": "https://evil.example.test/dashboard?error=login_required&state=x"
+    },
+    {
+      "id": "fuzz-099",
+      "kind": "returnTo",
+      "input": "data:text/html,x"
+    },
+    {
+      "id": "fuzz-100",
+      "kind": "callback",
+      "input": "http://127.0.0.1/other?code=x&code=y&state=z"
+    },
+    {
+      "id": "fuzz-101",
+      "kind": "returnTo",
+      "input": "https://user@app.example.test/x"
+    },
+    {
+      "id": "fuzz-102",
+      "kind": "callback",
+      "input": "http://evil.example.test/auth/callback/?code=x&state=y"
+    },
+    {
+      "id": "fuzz-103",
+      "kind": "returnTo",
+      "input": "dashboard"
+    },
+    {
+      "id": "fuzz-104",
+      "kind": "callback",
+      "input": "http://127.0.0.1/dashboard"
+    },
+    {
+      "id": "fuzz-105",
+      "kind": "returnTo",
+      "input": "https://app.example.test/\n"
+    },
+    {
+      "id": "fuzz-106",
+      "kind": "callback",
+      "input": "http://127.0.0.1/%2e%2e/?state=x&iss=one&iss=two"
+    },
+    {
+      "id": "fuzz-107",
+      "kind": "returnTo",
+      "input": "dashboard"
+    },
+    {
+      "id": "fuzz-108",
+      "kind": "callback",
+      "input": "https://127.0.0.1/dashboard?code=x&state=y"
+    },
+    {
+      "id": "fuzz-109",
+      "kind": "returnTo",
+      "input": "\\evil.example.test\\x"
+    }
+  ]
+}

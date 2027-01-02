@@ -7,6 +7,7 @@ from .client import (
     user_from_claims,
     validate_aid_config,
 )
+from .async_client import AsyncAID, AsyncAIDServer
 from .device import (
     DEVICE_FLOW_ERROR_CODES,
     DeviceAuthorization,
@@ -21,6 +22,10 @@ from .discovery import DEFAULT_DISCOVERY_CACHE_TTL_S, DiscoveryCache, fetch_disc
 from .dpop import (
     DPOP_PROOF_TTL_SECONDS,
     DpopKeyPair,
+    DpopKeyPersistence,
+    DpopNonceCache,
+    DpopNonceTransport,
+    EncryptedDpopKeyPersistence,
     authorization_scheme,
     create_dpop_key_pair,
     create_dpop_proof,
@@ -53,12 +58,25 @@ from .jwt import (
     clear_jwks_cache,
     resolve_signing_algorithms,
     validate_verified_id_token_claims,
+    verify_compact_jws,
     verify_id_token,
+)
+from .token_hash import validate_token_hashes
+from .client_assertion import CLIENT_ASSERTION_TYPE, create_client_assertion, validate_client_assertion
+from .introspection import parse_introspection_response
+from .logout import BACKCHANNEL_LOGOUT_EVENT, LogoutTokenReplayCache, validate_logout_token_claims, verify_logout_token
+from .session_export import (
+    SESSION_EXPORT_FORMAT,
+    SESSION_EXPORT_VERSION,
+    assert_session_export_tenant,
+    parse_session_export,
+    serialize_session_export,
 )
 from .logging import AIDLogEntry, AIDLogger, create_logger, redact, redact_url
 from .pkce import create_code_challenge, create_code_verifier, random_string
 from .redirect import (
     assert_callback_url,
+    callback_url_from_form_post,
     normalize_issuer,
     normalize_return_to,
     parse_callback,
@@ -75,7 +93,7 @@ from .session import (
     seal_payload,
     should_refresh_token,
 )
-from .storage import FileStorage, MemoryStorage, PrefixedStorage
+from .storage import EncryptedFileStorage, FileStorage, MemoryStorage, PrefixedStorage, generate_storage_key
 from .testing import create_mock_session, create_mock_storage
 from .types import (
     AIDAuthorizationOptions,
@@ -84,6 +102,7 @@ from .types import (
     AIDConfig,
     AIDConfigCheck,
     AIDConfigReport,
+    AIDIntrospectionResult,
     AIDServerConfig,
     AIDSession,
     AIDSessionHealth,
@@ -101,6 +120,8 @@ __all__ = [
     "__version__",
     "AID",
     "AIDServer",
+    "AsyncAID",
+    "AsyncAIDServer",
     "AIDConfig",
     "AIDServerConfig",
     "AIDAuthorizationOptions",
@@ -119,6 +140,8 @@ __all__ = [
     "MemoryStorage",
     "PrefixedStorage",
     "FileStorage",
+    "EncryptedFileStorage",
+    "generate_storage_key",
     "create_code_verifier",
     "create_code_challenge",
     "random_string",
@@ -126,6 +149,7 @@ __all__ = [
     "normalize_return_to",
     "validate_post_logout_redirect",
     "assert_callback_url",
+    "callback_url_from_form_post",
     "parse_callback",
     "fetch_discovery",
     "DiscoveryCache",
@@ -135,6 +159,22 @@ __all__ = [
     "JwksCache",
     "clear_jwks_cache",
     "verify_id_token",
+    "verify_compact_jws",
+    "validate_token_hashes",
+    "serialize_session_export",
+    "parse_session_export",
+    "assert_session_export_tenant",
+    "SESSION_EXPORT_FORMAT",
+    "SESSION_EXPORT_VERSION",
+    "CLIENT_ASSERTION_TYPE",
+    "create_client_assertion",
+    "validate_client_assertion",
+    "parse_introspection_response",
+    "AIDIntrospectionResult",
+    "BACKCHANNEL_LOGOUT_EVENT",
+    "LogoutTokenReplayCache",
+    "validate_logout_token_claims",
+    "verify_logout_token",
     "validate_verified_id_token_claims",
     "derive_session_state",
     "derive_session_health",
@@ -184,6 +224,10 @@ __all__ = [
     "parse_device_authorization",
     "device_error_from_payload",
     "DpopKeyPair",
+    "DpopKeyPersistence",
+    "DpopNonceCache",
+    "DpopNonceTransport",
+    "EncryptedDpopKeyPersistence",
     "DPOP_PROOF_TTL_SECONDS",
     "create_dpop_key_pair",
     "create_dpop_proof",

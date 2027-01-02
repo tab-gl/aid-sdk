@@ -35,6 +35,10 @@ export interface OidcFixtureOptions {
   advertisePar?: boolean;
 }
 
+function tokenHash(value: string): string {
+  return createHash('sha256').update(value).digest().subarray(0, 16).toString('base64url');
+}
+
 interface IssuedAuthorizationCode {
   clientId: string;
   redirectUri: string;
@@ -81,7 +85,11 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
     claims: Record<string, unknown>,
     tokenKid = kid,
   ): Promise<string> =>
-    new SignJWT({ sub: 'user-1', nonce, ...claims })
+    new SignJWT({
+      sub: 'user-1',
+      ...(Object.prototype.hasOwnProperty.call(claims, 'nonce') ? {} : { nonce }),
+      ...claims,
+    })
       .setProtectedHeader({ alg: 'RS256', kid: tokenKid })
       .setIssuer(issuer)
       .setAudience(clientId)
@@ -234,9 +242,10 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
               send({ error: errors[pollIndex] }, 400);
               return;
             }
+            const accessToken = `device-access-${generation}`;
             send({
-              access_token: `device-access-${generation}`,
-              id_token: await signIdToken({ nonce: nonceOverride ?? nonce }),
+              access_token: accessToken,
+              id_token: await signIdToken({ nonce: nonceOverride ?? nonce, at_hash: tokenHash(accessToken) }),
               refresh_token: `device-refresh-${generation}`,
               token_type: options.deviceTokenType ?? 'Bearer',
               scope: 'openid profile email',
@@ -284,9 +293,14 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
           if (issuedCode) issuedCode.used = true;
           usedAuthorizationCodes.add(code);
 
+          const accessToken = `access-token-${generation}`;
           send({
-            access_token: `access-token-${generation}`,
-            id_token: await signIdToken({ nonce: nonceOverride ?? issuedCode?.nonce ?? nonce }),
+            access_token: accessToken,
+            id_token: await signIdToken({
+              nonce: nonceOverride ?? issuedCode?.nonce ?? nonce,
+              at_hash: tokenHash(accessToken),
+              ...(code ? { c_hash: tokenHash(code) } : {}),
+            }),
             refresh_token: `refresh-${generation}`,
             token_type: 'Bearer',
             ...(expiresIn === null ? {} : { expires_in: expiresIn }),

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import threading
 from pathlib import Path
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .errors import AIDConfigurationError, AIDStorageError
 from .types import AIDStorage
@@ -102,3 +106,69 @@ class FileStorage:
             if key in data:
                 del data[key]
                 self._write_all(data)
+
+
+def generate_storage_key() -> bytes:
+    """Generate a 256-bit key for EncryptedFileStorage; keep it in a KMS/keychain."""
+    return AESGCM.generate_key(bit_length=256)
+
+
+class EncryptedFileStorage:
+    """FileStorage with AES-256-GCM encryption at rest.
+
+    The key is supplied by the application and is never written to the file.
+    Each value has a fresh nonce and the key name as associated data, so values
+    cannot be swapped between storage keys without authentication failing.
+    """
+
+    def __init__(self, path: str | os.PathLike[str], key: bytes) -> None:
+        if not isinstance(key, bytes) or len(key) != 32:
+            raise AIDConfigurationError("EncryptedFileStorage requires a 32-byte AES-256 key")
+        self._backing = FileStorage(path)
+        self._key = key
+
+    @staticmethod
+    def _encode(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+    @staticmethod
+    def _decode(value: str) -> bytes:
+        if not value or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            raise ValueError("invalid base64url value")
+        decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        # Reject non-canonical trailing bits as well as bad characters. Python's
+        # decoder otherwise accepts some altered ciphertext encodings.
+        if EncryptedFileStorage._encode(decoded) != value:
+            raise ValueError("non-canonical base64url value")
+        return decoded
+
+    def _aad(self, key: str) -> bytes:
+        return f"ace-id-storage:v1:{key}".encode("utf-8")
+
+    def get(self, key: str) -> str | None:
+        raw = self._backing.get(key)
+        if raw is None:
+            return None
+        try:
+            version, nonce_text, ciphertext_text = raw.split(".")
+            if version != "v1":
+                raise ValueError("unsupported encrypted value")
+            nonce = self._decode(nonce_text)
+            if len(nonce) != 12:
+                raise ValueError("invalid nonce")
+            plaintext = AESGCM(self._key).decrypt(
+                nonce, self._decode(ciphertext_text), self._aad(key)
+            )
+            return plaintext.decode("utf-8")
+        except Exception as exc:
+            raise AIDStorageError(
+                f"Encrypted storage value for {key!r} could not be authenticated", cause=exc
+            ) from exc
+
+    def set(self, key: str, value: str) -> None:
+        nonce = os.urandom(12)
+        ciphertext = AESGCM(self._key).encrypt(nonce, value.encode("utf-8"), self._aad(key))
+        self._backing.set(key, f"v1.{self._encode(nonce)}.{self._encode(ciphertext)}")
+
+    def remove(self, key: str) -> None:
+        self._backing.remove(key)

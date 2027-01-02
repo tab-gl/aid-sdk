@@ -11,14 +11,29 @@ export function base64UrlEncode(input: Uint8Array | ArrayBuffer): string {
 }
 
 export function base64UrlDecode(input: string): Uint8Array {
-  const pad = input.length % 4 === 0 ? '' : '='.repeat(4 - (input.length % 4));
-  const b64 = input.replace(/-/g, '+').replace(/_/g, '/') + pad;
-  if (typeof atob === 'function') {
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+  if (typeof input !== 'string') throw new TypeError('base64url value must be a string');
+  const paddingAt = input.indexOf('=');
+  const unpadded = paddingAt < 0 ? input : input.slice(0, paddingAt);
+  const padding = paddingAt < 0 ? '' : input.slice(paddingAt);
+  if (!/^[A-Za-z0-9_-]*$/.test(unpadded) || unpadded.length % 4 === 1) {
+    throw new Error('invalid base64url value');
   }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return new Uint8Array((globalThis as any).Buffer.from(b64, 'base64'));
+  const requiredPadding = (4 - (unpadded.length % 4)) % 4;
+  if (paddingAt >= 0 && (requiredPadding === 0 || padding.length !== requiredPadding || input.length % 4 !== 0)) {
+    throw new Error('invalid base64url padding');
+  }
+  const normalized = unpadded + '='.repeat(requiredPadding);
+  let bytes: Uint8Array;
+  if (typeof atob === 'function') {
+    const binary = atob(normalized);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  } else {
+    // The alphabet and canonical re-encoding checks below make Node's lenient
+    // base64 decoder safe for this API as well.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    bytes = new Uint8Array((globalThis as any).Buffer.from(normalized, 'base64'));
+  }
+  if (base64UrlEncode(bytes) !== unpadded) throw new Error('non-canonical base64url value');
+  return bytes;
 }

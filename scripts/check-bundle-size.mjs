@@ -8,6 +8,9 @@
  *
  * The budgets are deliberately generous (they include the `jose` JWT library) but
  * finite, so an accidental dependency or a large table cannot land unnoticed.
+ * The root entry also exposes the coordinated roadmap features (encrypted
+ * storage, session export, DPoP persistence, client assertions and logout), so
+ * its deliberate ceiling is 50 kB; subpath budgets remain unchanged.
  * Run after `npm run build`.
  */
 import { gzipSync } from 'node:zlib';
@@ -18,8 +21,8 @@ const DIST = 'dist';
 
 /** gzipped budget in kB per built file. */
 const BUDGETS = {
-  'index.js': 45,
-  'index.cjs': 45,
+  'index.js': 50,
+  'index.cjs': 50,
   'react/index.js': 4,
   'ui/index.js': 50,
   'server/index.js': 30,

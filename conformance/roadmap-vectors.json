@@ -1,0 +1,138 @@
+{
+  "version": "0.2.9",
+  "description": "Shared differential vectors for the protocol-hardening roadmap. These extend, rather than replace, oidc-vectors.json.",
+  "token_hashes": {
+    "accessToken": "access-token-123",
+    "authorizationCode": "code-123",
+    "cases": [
+      {
+        "id": "rfc-oidc-sha256-left-half",
+        "alg": "RS256",
+        "atHash": "mM63-bjbemsf_U6XcvDT4w",
+        "cHash": "HhEbClBuyon2V7dfErY5BQ"
+      },
+      {
+        "id": "rfc-oidc-sha384-left-half",
+        "alg": "PS384",
+        "atHash": "_XTwdYXVbeTU291KhA0MgWauiMOt_Lup",
+        "cHash": "G_cTT0bBiPqVpiucrYNdh2LnPm_K0CJ-"
+      },
+      {
+        "id": "rfc-oidc-sha512-left-half",
+        "alg": "ES512",
+        "atHash": "aQj51gl9b1kbUdlvutUD2V5kN8UM2MFL4F05bCxqfdY",
+        "cHash": "SOpJYBh-rJHL1seF-UJ_zfkjjqdLOOWdvItCplmHY8Y"
+      }
+    ],
+    "invalid": [
+      {"id": "wrong-access-token", "claim": "at_hash", "value": "access-token-substituted"},
+      {"id": "wrong-code", "claim": "c_hash", "value": "code-substituted"},
+      {"id": "bad-base64url", "claim": "at_hash", "value": "not+base64url"},
+      {"id": "missing-required-hash", "claim": "at_hash", "value": null}
+    ]
+  },
+  "par": {
+    "endpoint": "https://identity.example.test/par",
+    "request": {
+      "client_id": "client-1",
+      "response_type": "code",
+      "scope": "openid profile",
+      "code_challenge_method": "S256",
+      "response_mode": "form_post"
+    },
+    "retry_cases": [
+      {"id": "retry-503-with-retry-after", "status": 503, "retryAfter": "0", "retry": true},
+      {"id": "retry-429-with-retry-after", "status": 429, "retryAfter": "0.01", "retry": true},
+      {"id": "do-not-retry-500-without-hint", "status": 500, "retryAfter": null, "retry": false},
+      {"id": "do-not-retry-400", "status": 400, "retryAfter": "0", "retry": false},
+      {"id": "do-not-retry-success", "status": 201, "retryAfter": "0", "retry": false}
+    ],
+    "dpop": {
+      "method": "POST",
+      "htu": "https://identity.example.test/par",
+      "requiredPayload": ["jti", "htm", "htu", "iat"],
+      "forbiddenPayload": ["ath"]
+    }
+  },
+  "form_post": {
+    "redirectUri": "https://app.example.test/callback",
+    "cases": [
+      {"id": "valid-code-state", "body": "code=abc123&state=xyz789", "valid": true, "expectedQuery": {"code": "abc123", "state": "xyz789"}},
+      {"id": "valid-error", "body": "error=login_required&error_description=Try%20again", "valid": true, "expectedQuery": {"error": "login_required", "error_description": "Try again"}},
+      {"id": "duplicate-code", "body": "code=one&code=two&state=xyz", "valid": false},
+      {"id": "duplicate-state", "body": "code=one&state=a&state=b", "valid": false},
+      {"id": "redirect-uri-injection", "body": "code=one&state=xyz&redirect_uri=https%3A%2F%2Fevil.example", "valid": false},
+      {"id": "collides-with-registered-query", "body": "code=one&state=xyz", "redirectUri": "https://app.example.test/callback?code=registered", "valid": false}
+    ]
+  },
+  "dpop_nonce": {
+    "method": "POST",
+    "url": "https://identity.example.test/token",
+    "nonce": "nonce-from-provider-123",
+    "retryErrors": ["invalid_dpop_proof", "use_dpop_nonce"],
+    "nonRetryErrors": ["invalid_grant", "access_denied"],
+    "requiredPayload": ["jti", "htm", "htu", "iat", "nonce"],
+    "forbiddenHeader": ["ath"]
+  },
+  "client_assertion": {
+    "assertionType": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+    "requiredClaims": ["iss", "sub", "aud", "jti", "iat", "exp"],
+    "requiredHeader": {"typ": "JWT"},
+    "forbiddenHeaders": ["jwk", "jku", "x5u", "x5c", "crit"],
+    "minimumLifetimeSeconds": 1,
+    "maximumLifetimeSeconds": 600
+  },
+  "session_export": {
+    "format": "ace-id-session",
+    "version": 1,
+    "validSession": {
+      "user": {"sub": "user-1", "email": "user@example.test"},
+      "tokens": {"accessToken": "access-token-123", "tokenType": "Bearer", "idToken": "header.payload.signature"},
+      "issuer": "https://identity.example.test",
+      "clientId": "client-1",
+      "nonce": "nonce-123",
+      "sid": "session-123"
+    },
+    "invalid": [
+      {"id": "wrong-format", "patch": {"format": "other"}},
+      {"id": "wrong-version", "patch": {"version": 2}},
+      {"id": "missing-user", "patch": {"session": {"tokens": {"accessToken": "a", "tokenType": "Bearer"}}}},
+      {"id": "missing-access-token", "patch": {"session": {"user": {"sub": "user-1"}, "tokens": {"tokenType": "Bearer"}}}},
+      {"id": "cross-tenant", "patch": {"session": {"issuer": "https://other.example.test"}}}
+    ]
+  },
+  "backchannel_logout": {
+    "event": "http://schemas.openid.net/event/backchannel-logout",
+    "requiredClaims": ["iss", "aud", "iat", "jti"],
+    "subjectClaims": ["sub", "sid"],
+    "forbiddenClaims": ["nonce"],
+    "validPayload": {
+      "iss": "https://identity.example.test",
+      "aud": "client-1",
+      "sub": "user-1",
+      "sid": "session-123",
+      "iat": 1700000000,
+      "jti": "logout-123",
+      "events": {"http://schemas.openid.net/event/backchannel-logout": {}}
+    },
+    "invalidPayloads": [
+      {"id": "missing-events", "remove": ["events"]},
+      {"id": "missing-subject", "remove": ["sub", "sid"]},
+      {"id": "missing-jti", "remove": ["jti"]},
+      {"id": "nonce-forbidden", "set": {"nonce": "not-allowed"}},
+      {"id": "wrong-event", "set": {"events": {"https://example.test/other": {}}}}
+    ]
+  },
+  "introspection": {
+    "clientId": "client-1",
+    "nowSeconds": 1700000000,
+    "cases": [
+      {"id": "active-token", "payload": {"active": true, "sub": "user-1", "client_id": "client-1", "aud": "client-1", "exp": 1700000100}, "expectedActive": true},
+      {"id": "expired-is-inactive", "payload": {"active": true, "client_id": "client-1", "exp": 1699999999}, "expectedActive": false},
+      {"id": "not-yet-valid-is-inactive", "payload": {"active": true, "client_id": "client-1", "nbf": 1700000100}, "expectedActive": false},
+      {"id": "wrong-client", "payload": {"active": true, "client_id": "other-client"}, "expectedError": true},
+      {"id": "wrong-audience", "payload": {"active": true, "aud": "other-client"}, "expectedError": true},
+      {"id": "missing-active", "payload": {"sub": "user-1"}, "expectedError": true}
+    ]
+  }
+}

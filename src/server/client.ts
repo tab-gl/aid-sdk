@@ -11,26 +11,48 @@ import {
   AIDTokenError,
 } from '../core/errors.js';
 import { withRequestTimeout, readBoundedText, DEFAULT_REQUEST_TIMEOUT_MS } from '../core/http.js';
-import { resolveSigningAlgorithms, verifyIdToken, type VerifyIdTokenOptions } from '../core/jwt.js';
+import {
+  DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
+  resolveSigningAlgorithms,
+  verifyIdToken,
+  type VerifyIdTokenOptions,
+} from '../core/jwt.js';
+import { createClientAssertion, CLIENT_ASSERTION_TYPE } from '../core/client-assertion.js';
+import { verifyLogoutToken as verifyLogoutTokenJwt } from '../core/logout.js';
+import { createPinnedFetch } from '../core/pinned-fetch.js';
+import { parseIntrospectionResponse } from '../core/introspection.js';
 import { createLogger, type AIDLogger } from '../core/logging.js';
 
 /** How long a fetched discovery document is trusted before it is re-read. */
 const DISCOVERY_TTL_MS = 60 * 60 * 1000;
-import type { AIDServerConfig, AIDTokens, AIDUser } from '../core/types.js';
+import type {
+  AIDClientAssertionConfig,
+  AIDIntrospectionResult,
+  AIDServerConfig,
+  AIDTokens,
+  AIDUser,
+} from '../core/types.js';
 
 interface ResolvedServerConfig {
   issuer: string;
   clientId: string;
-  clientSecret: string;
+  clientSecret?: string;
+  clientAssertion?: AIDClientAssertionConfig;
   scope: string;
   requestTimeoutMs: number;
+  maxRetries: number;
+  allowedSigningAlgorithms: readonly string[];
+  clockSkewSeconds: number;
 }
 
 export class AIDServer {
   private readonly config: ResolvedServerConfig;
   private readonly logger: AIDLogger;
+  private readonly fetch: typeof fetch;
+  private readonly jwksFetch?: typeof fetch;
   private discoveryPromise?: Promise<OIDCDiscoveryDocument>;
   private discoveryFetchedAt = 0;
+  private readonly seenLogoutTokens = new Set<string>();
 
   constructor(config: AIDServerConfig) {
     if (!config || typeof config !== 'object') {
@@ -42,8 +64,14 @@ export class AIDServer {
     if (typeof config.clientId !== 'string' || !config.clientId.trim()) {
       throw new AIDError('CONFIGURATION_ERROR', 'config.clientId is required');
     }
-    if (typeof config.clientSecret !== 'string' || !config.clientSecret) {
-      throw new AIDError('CONFIGURATION_ERROR', 'config.clientSecret is required');
+    if (config.clientSecret !== undefined && (typeof config.clientSecret !== 'string' || !config.clientSecret)) {
+      throw new AIDError('CONFIGURATION_ERROR', 'config.clientSecret must be a non-empty string');
+    }
+    if (!config.clientSecret && !config.clientAssertion) {
+      throw new AIDError('CONFIGURATION_ERROR', 'config.clientSecret or config.clientAssertion is required');
+    }
+    if (config.clientAssertion && (!config.clientAssertion.privateKey || !config.clientAssertion.algorithm)) {
+      throw new AIDError('CONFIGURATION_ERROR', 'config.clientAssertion requires privateKey and algorithm');
     }
 
     const requestTimeoutMs = config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -54,6 +82,13 @@ export class AIDServer {
     if (!Number.isSafeInteger(maxRetries) || maxRetries < 0 || maxRetries > 5) {
       throw new AIDError('CONFIGURATION_ERROR', 'maxRetries must be an integer between 0 and 5');
     }
+    if (config.pinDns && config.fetch) {
+      throw new AIDError('CONFIGURATION_ERROR', 'pinDns cannot be combined with a custom fetch transport');
+    }
+    this.fetch = config.fetch ?? (config.pinDns === true
+      ? createPinnedFetch()
+      : (input, init) => globalThis.fetch(input, init));
+    this.jwksFetch = config.fetch ?? (config.pinDns === true ? this.fetch : undefined);
     this.logger = createLogger({
       debug: config.debug === true,
       ...(config.logger ? { logger: config.logger } : {}),
@@ -61,9 +96,13 @@ export class AIDServer {
     this.config = {
       issuer: normalizeIssuer(config.issuer),
       clientId: config.clientId,
-      clientSecret: config.clientSecret,
+      ...(config.clientSecret !== undefined ? { clientSecret: config.clientSecret } : {}),
+      ...(config.clientAssertion ? { clientAssertion: config.clientAssertion } : {}),
       scope: config.scope ?? 'openid profile email',
       requestTimeoutMs,
+      maxRetries,
+      allowedSigningAlgorithms: config.allowedSigningAlgorithms ?? DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
+      clockSkewSeconds: config.clockSkewSeconds ?? 60,
     };
   }
 
@@ -73,8 +112,12 @@ export class AIDServer {
     }
     if (!this.discoveryPromise) {
       this.discoveryFetchedAt = Date.now();
-      this.discoveryPromise = fetchDiscovery(this.config.issuer, this.config.requestTimeoutMs)
-        .catch((err) => {
+      this.discoveryPromise = fetchDiscovery(
+        this.config.issuer,
+        this.config.requestTimeoutMs,
+        undefined,
+        { fetch: this.fetch },
+      ).catch((err) => {
           this.discoveryPromise = undefined;
           throw err;
         });
@@ -89,6 +132,24 @@ export class AIDServer {
 
   async discovery(): Promise<OIDCDiscoveryDocument> {
     return this.getDiscovery();
+  }
+
+  private async clientAuthentication(endpoint: string, body: URLSearchParams): Promise<Record<string, string>> {
+    if (this.config.clientAssertion) {
+      const assertion = await createClientAssertion(
+        this.config.clientId,
+        this.config.clientAssertion,
+        endpoint,
+      );
+      body.set('client_id', this.config.clientId);
+      body.set('client_assertion_type', CLIENT_ASSERTION_TYPE);
+      body.set('client_assertion', assertion);
+      return {};
+    }
+    if (this.config.clientSecret !== undefined) {
+      return { Authorization: `Basic ${base64Basic(this.config.clientId, this.config.clientSecret)}` };
+    }
+    throw new AIDError('CONFIGURATION_ERROR', 'No confidential client credential is configured');
   }
 
   async exchangeCode(
@@ -107,7 +168,7 @@ export class AIDServer {
     });
     if (opts.codeVerifier) body.set('code_verifier', opts.codeVerifier);
 
-    const basic = base64Basic(this.config.clientId, this.config.clientSecret);
+    const authentication = await this.clientAuthentication(discovery.token_endpoint, body);
     const { response, payload } = await requestJson(
       discovery.token_endpoint,
       {
@@ -115,12 +176,14 @@ export class AIDServer {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: 'application/json',
-          Authorization: `Basic ${basic}`,
+          ...authentication,
         },
         body: body.toString(),
       },
       this.config.requestTimeoutMs,
       'Token endpoint request failed',
+      false,
+      this.fetch,
     );
 
     if (!response.ok) {
@@ -157,6 +220,7 @@ export class AIDServer {
       this.config.requestTimeoutMs,
       'UserInfo request failed',
       true,
+      this.fetch,
     );
     if (!response.ok) {
       throw new AIDAuthenticationError(`UserInfo request failed: HTTP ${response.status}`);
@@ -175,7 +239,14 @@ export class AIDServer {
    */
   async verifyIdToken(
     idToken: string,
-    opts: { nonce?: string; nonceRequired?: boolean; clockToleranceSeconds?: number } = {},
+    opts: {
+      nonce?: string;
+      nonceRequired?: boolean;
+      clockToleranceSeconds?: number;
+      accessToken?: string;
+      authorizationCode?: string;
+      requireTokenHashes?: boolean;
+    } = {},
   ): Promise<AIDUser> {
     if (typeof idToken !== 'string' || !idToken) {
       throw new AIDTokenError('An id_token is required for verification');
@@ -189,10 +260,19 @@ export class AIDServer {
       jwksUri: discovery.jwks_uri,
       issuer: discovery.issuer,
       audience: this.config.clientId,
-      algorithms: resolveSigningAlgorithms(discovery.id_token_signing_alg_values_supported),
+      algorithms: resolveSigningAlgorithms(
+        discovery.id_token_signing_alg_values_supported,
+        this.config.allowedSigningAlgorithms,
+      ),
+      ...(this.jwksFetch ? { fetch: this.jwksFetch } : {}),
       ...(opts.nonce !== undefined ? { nonce: opts.nonce } : {}),
       ...(opts.nonceRequired !== undefined ? { nonceRequired: opts.nonceRequired } : {}),
-      ...(opts.clockToleranceSeconds !== undefined ? { clockToleranceSeconds: opts.clockToleranceSeconds } : {}),
+      clockToleranceSeconds: opts.clockToleranceSeconds ?? this.config.clockSkewSeconds,
+      tokenHashes: {
+        ...(opts.accessToken !== undefined ? { accessToken: opts.accessToken } : {}),
+        ...(opts.authorizationCode !== undefined ? { authorizationCode: opts.authorizationCode } : {}),
+        ...(opts.requireTokenHashes !== undefined ? { requireTokenHashes: opts.requireTokenHashes } : {}),
+      },
     };
     const claims = await verifyIdToken(options);
     return userFromClaims(claims as Record<string, unknown>);
@@ -209,7 +289,7 @@ export class AIDServer {
     }
     const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken });
     if (scope) body.set('scope', scope);
-    const basic = base64Basic(this.config.clientId, this.config.clientSecret);
+    const authentication = await this.clientAuthentication(discovery.token_endpoint, body);
     const { response, payload } = await requestJson(
       discovery.token_endpoint,
       {
@@ -217,12 +297,14 @@ export class AIDServer {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: 'application/json',
-          Authorization: `Basic ${basic}`,
+          ...authentication,
         },
         body: body.toString(),
       },
       this.config.requestTimeoutMs,
       'Token refresh request failed',
+      false,
+      this.fetch,
     );
     if (!response.ok) {
       const code = typeof payload.error === 'string' ? payload.error : `HTTP ${response.status}`;
@@ -237,6 +319,74 @@ export class AIDServer {
     } catch (err) {
       throw new AIDTokenError('Invalid token response', err);
     }
+  }
+
+  /** RFC 7662 token introspection using the configured confidential client. */
+  async introspect(accessToken: string): Promise<AIDIntrospectionResult> {
+    if (typeof accessToken !== 'string' || !accessToken) {
+      throw new AIDError('CONFIGURATION_ERROR', 'accessToken is required for introspection');
+    }
+    const discovery = await this.getDiscovery();
+    const endpoint = discovery.introspection_endpoint;
+    if (typeof endpoint !== 'string' || !endpoint) {
+      throw new AIDDiscoveryError('Discovery document is missing "introspection_endpoint"');
+    }
+    const body = new URLSearchParams({ token: accessToken, token_type_hint: 'access_token' });
+    const authentication = await this.clientAuthentication(endpoint, body);
+    const { response, payload } = await requestJson(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+          ...authentication,
+        },
+        body: body.toString(),
+      },
+      this.config.requestTimeoutMs,
+      'Token introspection request failed',
+      false,
+      this.fetch,
+    );
+    if (!response.ok) throw new AIDTokenError(`Token introspection failed: HTTP ${response.status}`);
+    return parseIntrospectionResponse(payload, { clientId: this.config.clientId });
+  }
+
+  /** Alias using the RFC 7662 operation name. */
+  async introspectToken(accessToken: string): Promise<AIDIntrospectionResult> {
+    return this.introspect(accessToken);
+  }
+
+  /** Verify an OIDC Back-Channel Logout 1.0 logout token. */
+  async verifyLogoutToken(logoutToken: string): Promise<Record<string, unknown>> {
+    if (typeof logoutToken !== 'string' || !logoutToken) {
+      throw new AIDTokenError('A logout_token is required for verification');
+    }
+    if (this.seenLogoutTokens.has(logoutToken)) {
+      throw new AIDTokenError('Logout token has already been processed');
+    }
+    const discovery = await this.getDiscovery();
+    if (!discovery.jwks_uri) {
+      throw new AIDDiscoveryError('Discovery document is missing "jwks_uri" required to verify the logout token');
+    }
+    const payload = await verifyLogoutTokenJwt({
+      logoutToken,
+      jwksUri: discovery.jwks_uri,
+      issuer: discovery.issuer,
+      audience: this.config.clientId,
+      algorithms: resolveSigningAlgorithms(
+        discovery.id_token_signing_alg_values_supported,
+        this.config.allowedSigningAlgorithms,
+      ),
+      ...(this.jwksFetch ? { fetch: this.jwksFetch } : {}),
+    });
+    this.seenLogoutTokens.add(logoutToken);
+    if (this.seenLogoutTokens.size > 1024) {
+      const oldest = this.seenLogoutTokens.values().next();
+      if (!oldest.done) this.seenLogoutTokens.delete(oldest.value);
+    }
+    return payload as Record<string, unknown>;
   }
 
   /** Build an authorization URL for a server-side flow that owns its own state and PKCE pair. */
@@ -281,10 +431,11 @@ async function requestJson(
   timeoutMs: number,
   errorMessage: string,
   authenticationError = false,
+  fetcher: typeof fetch = globalThis.fetch,
 ): Promise<{ response: Response; payload: Record<string, unknown> }> {
   const timeout = withRequestTimeout(timeoutMs);
   try {
-    const response = await fetch(url, {
+    const response = await fetcher(url, {
       ...init,
       signal: timeout.signal,
       cache: 'no-store',

@@ -15,8 +15,33 @@ def base64url_encode(data: bytes) -> str:
 
 
 def base64url_decode(value: str) -> bytes:
-    padding = "=" * (-len(value) % 4)
-    return base64.urlsafe_b64decode(value + padding)
+    """Decode canonical base64url without accepting altered unused bits.
+
+    Python's decoder otherwise accepts non-canonical final characters. That is
+    unsafe for authenticated envelopes: changing only those bits can produce a
+    different string with the same decoded bytes. Padding is accepted only in
+    its canonical position and quantity.
+    """
+    if not isinstance(value, str):
+        raise ValueError("base64url value must be a string")
+    if "=" in value:
+        if len(value) % 4 or not value.endswith("=") or "=" in value.rstrip("="):
+            raise ValueError("invalid base64url padding")
+        unpadded = value.rstrip("=")
+        required_padding = (-len(unpadded)) % 4
+        if required_padding == 0 or len(value) - len(unpadded) != required_padding:
+            raise ValueError("invalid base64url padding")
+    else:
+        unpadded = value
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    if any(char not in alphabet for char in unpadded) or len(unpadded) % 4 == 1:
+        raise ValueError("invalid base64url value")
+    decoded = base64.b64decode(
+        unpadded + "=" * (-len(unpadded) % 4), altchars=b"-_", validate=True
+    )
+    if base64url_encode(decoded) != unpadded:
+        raise ValueError("non-canonical base64url value")
+    return decoded
 
 
 def random_string(byte_length: int = 32) -> str:

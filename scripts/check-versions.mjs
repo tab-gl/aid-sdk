@@ -59,6 +59,20 @@ export const CARRIERS = [
   ['zig/src/client.zig', new RegExp(`VERSION = "${V}"`)],
   ['blood/package.blood', new RegExp(`^    version: "${V}"`, 'm')],
   ['blood/src/types.blood', new RegExp(`^pub const VERSION: str = "${V}"`, 'm')],
+  ['ruby/lib/ace_id/version.rb', new RegExp(`VERSION = "${V}"`)],
+  ['ruby/README.md', new RegExp(`Current coordinated SDK version: ${V}`)],
+  ['ruby/CHANGELOG.md', new RegExp(`^## ${V}`, 'm')],
+  ['kmp/gradle.properties', new RegExp(`^version=${V}$`, 'm')],
+  ['kmp/README.md', new RegExp(`Current coordinated SDK version: ${V}`)],
+  ['kmp/CHANGELOG.md', new RegExp(`^## ${V}`, 'm')],
+  ['jvm/gradle.properties', new RegExp(`^version=${V}$`, 'm')],
+  ['jvm/README.md', new RegExp(`Current coordinated SDK version: ${V}`)],
+  ['jvm/CHANGELOG.md', new RegExp(`^## ${V}`, 'm')],
+];
+
+/** Symbolic carriers follow a numeric carrier instead of duplicating it. */
+export const CARRIER_REFERENCES = [
+  ['ruby/ace-id.gemspec', /spec\.version = AceID::VERSION/],
 ];
 
 /** Records of past releases: they keep the number of their release. */
@@ -66,11 +80,15 @@ export const HISTORICAL = [
   'CHANGELOG.md',
   'dart/CHANGELOG.md',
   'flutter/CHANGELOG.md',
+  'ruby/CHANGELOG.md',
+  'kmp/CHANGELOG.md',
+  'jvm/CHANGELOG.md',
   'RELEASE-CHECKLIST.md',
   'SUPPORT.md',
   'docs/BENCHMARK-REPORT.md',
   'docs/CONFORMANCE-REPORT.md',
   'docs/MIGRATION-',
+  'docs/ROADMAP.md',
   'docs/SECURITY-ARCHITECTURE.md',
   'docs/SECURITY-AUDIT-REPORT.md',
   'examples/vite-react/main.tsx',
@@ -103,6 +121,14 @@ export function checkVersions(files, read) {
     } else if (match[1] !== version) {
       problems.push(`${file}: has ${match[1]}, expected ${version}`);
     }
+  }
+  for (const [file, pattern] of CARRIER_REFERENCES) {
+    let text;
+    try { text = read(file); } catch {
+      problems.push(`${file}: missing, but listed as a symbolic version carrier`);
+      continue;
+    }
+    if (!pattern.test(text)) problems.push(`${file}: missing symbolic version reference`);
   }
 
   // Everything released before, taken from the changelog. The major and minor
@@ -181,5 +207,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     process.exit(1);
   }
-  console.log(`Version ${version} is consistent across ${CARRIERS.length + 1} carriers.`);
+  console.log(`Version ${version} is consistent across ${CARRIERS.length + CARRIER_REFERENCES.length + 1} carriers.`);
 }

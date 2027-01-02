@@ -21,6 +21,99 @@ export interface DpopKeyPair {
   thumbprint: string;
 }
 
+/**
+ * Secure persistence boundary for a DPoP key pair. Implementations must keep
+ * the non-extractable CryptoKey in platform secure storage (for example
+ * IndexedDB's structured clone support or a native Keystore/Keychain adapter).
+ * The SDK never serializes private key material to ordinary string storage.
+ */
+export interface DpopKeyPersistence {
+  load(key: string): Promise<DpopKeyPair | null>;
+  save(key: string, keyPair: DpopKeyPair): Promise<void>;
+  clear?(key: string): Promise<void>;
+}
+
+function isStoredDpopKeyPair(value: unknown): value is DpopKeyPair {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<DpopKeyPair>;
+  return !!candidate.privateKey && typeof candidate.privateKey === 'object' &&
+    candidate.privateKey.type === 'private' && !!candidate.publicJwk &&
+    typeof candidate.publicJwk.kty === 'string' && typeof candidate.thumbprint === 'string';
+}
+
+/**
+ * Browser IndexedDB persistence using structured clone of CryptoKey objects.
+ * Unlike localStorage, this does not turn the private key into JSON. Browsers
+ * which cannot clone non-extractable keys reject the write instead of silently
+ * weakening the key; applications can supply a native secure adapter instead.
+ */
+export class IndexedDBDpopKeyPersistence implements DpopKeyPersistence {
+  private database?: Promise<IDBDatabase>;
+
+  private open(): Promise<IDBDatabase> {
+    if (this.database) return this.database;
+    this.database = new Promise<IDBDatabase>((resolve, reject) => {
+      if (typeof globalThis.indexedDB === 'undefined') {
+        reject(new AIDError('STORAGE_ERROR', 'DPoP key persistence requires IndexedDB or a secure key adapter'));
+        return;
+      }
+      const request = globalThis.indexedDB.open('ace-id-dpop', 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new AIDError(
+        'STORAGE_ERROR', 'Could not open the DPoP key store', request.error,
+      ));
+      request.onblocked = () => reject(new AIDError('STORAGE_ERROR', 'DPoP key store is blocked by another tab'));
+    }).catch((err) => {
+      this.database = undefined;
+      throw err;
+    });
+    return this.database;
+  }
+
+  async load(key: string): Promise<DpopKeyPair | null> {
+    const db = await this.open();
+    return new Promise<DpopKeyPair | null>((resolve, reject) => {
+      const request = db.transaction('keys', 'readonly').objectStore('keys').get(key);
+      request.onsuccess = () => {
+        if (request.result === undefined) { resolve(null); return; }
+        if (!isStoredDpopKeyPair(request.result)) {
+          reject(new AIDError('STORAGE_ERROR', 'Persisted DPoP key has an invalid shape'));
+          return;
+        }
+        resolve(request.result);
+      };
+      request.onerror = () => reject(new AIDError('STORAGE_ERROR', 'Could not read the persisted DPoP key', request.error));
+    });
+  }
+
+  async save(key: string, keyPair: DpopKeyPair): Promise<void> {
+    const db = await this.open();
+    return new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('keys', 'readwrite');
+      transaction.objectStore('keys').put(keyPair, key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(new AIDError(
+        'STORAGE_ERROR', 'Could not persist the DPoP key; the browser refused to clone it', transaction.error,
+      ));
+      transaction.onabort = () => reject(new AIDError('STORAGE_ERROR', 'DPoP key persistence was aborted', transaction.error));
+    });
+  }
+
+  async clear(key: string): Promise<void> {
+    const db = await this.open();
+    return new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('keys', 'readwrite');
+      transaction.objectStore('keys').delete(key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(new AIDError('STORAGE_ERROR', 'Could not clear the DPoP key', transaction.error));
+    });
+  }
+}
+
 const DPOP_TYP = 'dpop+jwt';
 
 /** DPoP proof lifetime in seconds; proofs older than this are rejected. */

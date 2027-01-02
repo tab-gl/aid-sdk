@@ -6,16 +6,18 @@ export type AIDErrorOperation =
   | 'refresh'
   | 'logout'
   | 'profile'
-  | 'recovery';
+  | 'recovery'
+  | 'backchannel';
 
 export interface AIDEventMap {
   login: { session: AIDSession; method: 'redirect' | 'popup' | 'tab-sync' | 'device' | 'import' };
-  logout: { reason: 'local' | 'tab-sync' | 'invalid-grant' };
+  logout: { reason: 'local' | 'tab-sync' | 'invalid-grant' | 'provider-logout' };
   refresh: { session: AIDSession; rotated: boolean };
   expiring: { session: AIDSession; expiresAt: number; remainingMs: number };
   expired: { session: AIDSession; expiresAt: number };
   error: { operation: AIDErrorOperation; error: Error };
   'tab-sync': { action: 'updated' | 'cleared'; session: AIDSession | null };
+  backchannel: { sid?: string; sub?: string };
 }
 
 export type AIDEventName = keyof AIDEventMap;
@@ -33,6 +35,7 @@ export interface AIDEventHooks {
   onExpired?: AIDEventListener<'expired'>;
   onError?: AIDEventListener<'error'>;
   onTabSync?: AIDEventListener<'tab-sync'>;
+  onBackChannelLogout?: AIDEventListener<'backchannel'>;
 }
 
 const HOOK_EVENT_MAP: ReadonlyArray<readonly [keyof AIDEventHooks, AIDEventName]> = [
@@ -43,6 +46,7 @@ const HOOK_EVENT_MAP: ReadonlyArray<readonly [keyof AIDEventHooks, AIDEventName]
   ['onExpired', 'expired'],
   ['onError', 'error'],
   ['onTabSync', 'tab-sync'],
+  ['onBackChannelLogout', 'backchannel'],
 ];
 
 /**

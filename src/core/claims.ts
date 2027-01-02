@@ -14,6 +14,7 @@ export interface AIDIdTokenClaims {
   nbf?: number;
   auth_time?: number;
   nonce?: string;
+  sid?: string;
   acr?: string;
   amr?: string[];
   azp?: string;
@@ -46,7 +47,7 @@ export function cloneClaims<T extends AIDIdTokenClaims = AIDIdTokenClaims>(
 
 const RESERVED_CLAIMS = new Set([
   'iss', 'aud', 'exp', 'iat', 'nbf', 'sub',
-  'nonce', 'at_hash', 'c_hash', 'auth_time', 'azp', 'jti',
+  'nonce', 'sid', 'at_hash', 'c_hash', 'auth_time', 'azp', 'jti',
 ]);
 
 const CLAIM_MAP: Array<[string, string]> = [

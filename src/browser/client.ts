@@ -18,6 +18,7 @@ import {
   AIDError,
   AIDNetworkError,
   AIDProfileError,
+  AIDSessionError,
   AIDTokenError,
 } from '../core/errors.js';
 import {
@@ -29,8 +30,12 @@ import {
   combineSignals,
   withRequestTimeout,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  DEFAULT_RETRY_POLICY,
   ResponseSizeError,
   readBoundedText,
+  isRetryableStatus,
+  retryAfterMs,
+  type RetryPolicy,
 } from '../core/http.js';
 import {
   DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
@@ -63,8 +68,12 @@ import {
 import {
   createDpopKeyPair,
   createDpopProof,
+  IndexedDBDpopKeyPersistence,
   type DpopKeyPair,
+  type DpopKeyPersistence,
 } from '../core/dpop.js';
+import { assertSessionExportTenant, parseSessionExport, serializeSessionExport } from '../core/session-export.js';
+import { verifyLogoutToken as verifyLogoutTokenJwt } from '../core/logout.js';
 import { SingleFlight } from '../core/single-flight.js';
 import {
   DEFAULT_UNKNOWN_EXPIRY_REFRESH_INTERVAL_MS,
@@ -83,7 +92,7 @@ import type {
   AIDAuthorizationOptions,
 } from '../core/types.js';
 import { createAuthorizedFetch, type AuthorizedFetchOptions } from './authorized-fetch.js';
-import { parseCallback } from './callback.js';
+import { callbackUrlFromFormPost, parseCallback } from './callback.js';
 import { createCodeChallenge, createCodeVerifier, randomString } from './pkce.js';
 import { SessionStorage } from './storage.js';
 import { TabSyncManager, type TabSyncAction } from './tab-sync.js';
@@ -94,6 +103,9 @@ const DEFAULT_TOKEN_LEEWAY_SECONDS = 60;
 const DEFAULT_CLOCK_SKEW_SECONDS = 60;
 const DEFAULT_STORAGE_PREFIX = 'aid';
 const MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024;
+const SILENT_AUTH_ERRORS: ReadonlySet<string> = new Set([
+  'login_required', 'interaction_required', 'consent_required', 'account_selection_required',
+]);
 /**
  * Smallest delay an automatic refresh may use. Zero-delay timers would spin the
  * event loop when a provider reports an already-expired token.
@@ -123,6 +135,13 @@ interface AuthorizationFlowLock {
   createdAt: number;
 }
 
+interface DpopRequestHooks {
+  headers(method: string, url: string, nonce?: string): Promise<Record<string, string>>;
+  onResponse(response: Response, payload: Record<string, unknown>, url: string): void;
+  shouldRetry(response: Response, payload: Record<string, unknown>): boolean;
+  clearNonce?(url: string): void;
+}
+
 interface ResolvedAIDConfig {
   issuer: string;
   clientId: string;
@@ -144,6 +163,8 @@ interface ResolvedAIDConfig {
   syncTabs: boolean;
   refreshAheadSeconds: number;
   dpop: boolean;
+  persistDpopKey: boolean;
+  dpopKeyPersistence?: DpopKeyPersistence;
 }
 
 export interface AIDProfileOptions {
@@ -179,6 +200,8 @@ export class AID {
   private readonly rawConfig: AIDConfig;
   private readonly discoveryCache: DiscoveryCache;
   private readonly logger: AIDLogger;
+  private readonly fetch: typeof fetch;
+  private readonly jwksFetch?: typeof fetch;
   private readonly state = new SessionStateEmitter();
   private readonly events = new AuthEventBus();
   private readonly profileFlight = new SingleFlight();
@@ -210,6 +233,10 @@ export class AID {
   private sessionEpoch = 0;
   private dpopKeyPair?: DpopKeyPair;
   private dpopKeyPromise?: Promise<DpopKeyPair>;
+  private readonly dpopKeyPersistence?: DpopKeyPersistence;
+  private readonly dpopKeyStorageKey: string;
+  private readonly dpopNonces = new Map<string, string>();
+  private readonly seenLogoutTokens = new Set<string>();
   private devicePollAbort?: AbortController;
   private devicePollActive = false;
 
@@ -243,6 +270,17 @@ export class AID {
     const maxRetries = config.maxRetries ?? 2;
     const refreshAheadSeconds = config.refreshAheadSeconds ?? 120;
     const dpop = config.dpop === true;
+    const persistDpopKey = config.persistDpopKey === true || config.dpopKeyPersistence !== undefined;
+    let dpopKeyPersistence = config.dpopKeyPersistence;
+    if (persistDpopKey && !dpopKeyPersistence) {
+      if (typeof globalThis.indexedDB === 'undefined') {
+        throw new AIDError(
+          'CONFIGURATION_ERROR',
+          'persistDpopKey requires IndexedDB or a dpopKeyPersistence secure-storage adapter',
+        );
+      }
+      dpopKeyPersistence = new IndexedDBDpopKeyPersistence();
+    }
 
     this.config = {
       issuer,
@@ -267,8 +305,14 @@ export class AID {
       syncTabs: config.syncTabs !== false,
       refreshAheadSeconds,
       dpop,
+      persistDpopKey,
+      ...(dpopKeyPersistence ? { dpopKeyPersistence } : {}),
     };
+    this.dpopKeyPersistence = dpopKeyPersistence;
+    this.dpopKeyStorageKey = `${this.config.storageKeyPrefix}:dpop-key:${this.config.issuer}:${this.config.clientId}`;
     this.rawConfig = config;
+    this.fetch = config.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    this.jwksFetch = config.fetch;
     this.logger = createLogger({
       debug: config.debug === true,
       ...(config.logger ? { logger: config.logger } : {}),
@@ -277,6 +321,7 @@ export class AID {
       ttlMs: discoveryCacheTtlMs,
       timeoutMs: requestTimeoutMs,
       retry: { maxRetries },
+      fetch: this.fetch,
     });
     this.transactionKey = `${this.config.storageKeyPrefix}:transaction`;
     this.authorizationFlowLockKey = `${this.config.storageKeyPrefix}:authorization-flow-lock`;
@@ -322,6 +367,8 @@ export class AID {
     const nonce = randomString(32);
     const codeVerifier = createCodeVerifier();
     const codeChallenge = await createCodeChallenge(codeVerifier);
+    const silent = typeof authorizationOptions.prompt === 'string' &&
+      authorizationOptions.prompt.split(/\s+/).includes('none');
     const transaction: AuthTransaction = {
       state,
       nonce,
@@ -330,6 +377,7 @@ export class AID {
       createdAt: Date.now(),
       ...(maxAgeSeconds !== undefined ? { maxAgeSeconds } : {}),
       ...(returnTo !== undefined ? { returnTo } : {}),
+      ...(silent ? { silent: true } : {}),
     };
 
     const authorizationUrl = new URL(discovery.authorization_endpoint);
@@ -350,12 +398,17 @@ export class AID {
     // only the transport changes.
     const parEndpoint = discovery.pushed_authorization_request_endpoint;
     if (typeof parEndpoint === 'string' && parEndpoint.length > 0) {
-      const { response, payload } = await postFormJson(
-        parEndpoint,
-        params,
-        'Pushed authorization request failed',
-        this.config.requestTimeoutMs,
-      );
+      const { response, payload } = await postFormJson({
+        url: parEndpoint,
+        body: params,
+        errorMessage: 'Pushed authorization request failed',
+        timeoutMs: this.config.requestTimeoutMs,
+        fetch: this.fetch,
+        ...(this.config.dpop ? { dpop: this.dpopRequestHooks() } : {}),
+        retry: { maxRetries: this.config.maxRetries },
+        retryResponse: (response) =>
+          (response.status === 503 || response.status === 429) && retryAfterMs(response) !== undefined,
+      });
       if (!response.ok) {
         const err = typeof payload['error'] === 'string' ? payload['error'] : undefined;
         throw new AIDTokenError(`Pushed authorization request failed: HTTP ${response.status}`, undefined, err);
@@ -645,6 +698,60 @@ export class AID {
   }
 
   /**
+   * Handle an OAuth `response_mode=form_post` response. The host application
+   * must invoke this only after accepting an application/x-www-form-urlencoded
+   * POST at the registered redirect URI; the body is then checked by the same
+   * origin, duplicate-parameter, state and nonce logic as a query callback.
+   */
+  async handleCallbackFormPost(
+    body: string | URLSearchParams | FormData | Record<string, string>,
+  ): Promise<AIDCallbackResult> {
+    return this.processCallback(
+      callbackUrlFromFormPost(body, this.config.redirectUri),
+      undefined,
+      'redirect',
+    );
+  }
+
+  /** Start an OIDC silent authentication flow using prompt=none. */
+  async signInSilently(
+    options: Omit<AIDAuthorizationOptions, 'prompt'> & { prompt?: never; returnTo?: string } = {},
+  ): Promise<void> {
+    if (options.prompt !== undefined) {
+      throw new AIDError('CONFIGURATION_ERROR', 'signInSilently manages prompt=none itself');
+    }
+    return this.signIn({ ...options, prompt: 'none' });
+  }
+
+  /** Alias for applications that use the verb-first naming convention. */
+  async silentSignIn(
+    options: Omit<AIDAuthorizationOptions, 'prompt'> & { prompt?: never; returnTo?: string } = {},
+  ): Promise<void> {
+    return this.signInSilently(options);
+  }
+
+  /** Silent popup variant; provider interaction errors remain typed. */
+  async signInWithPopupSilently(
+    options: Omit<AIDAuthorizationOptions, 'prompt'> & { prompt?: never; returnTo?: string } = {},
+  ): Promise<AIDCallbackResult> {
+    if (options.prompt !== undefined) {
+      throw new AIDError('CONFIGURATION_ERROR', 'signInWithPopupSilently manages prompt=none itself');
+    }
+    return this.signInWithPopup({ ...options, prompt: 'none' });
+  }
+
+  /**
+   * Export the current session as a versioned JSON envelope. The envelope
+   * contains credentials and must be stored or transmitted only through a
+   * secure channel. Use importSession() to verify and restore it.
+   */
+  exportSession(): string {
+    const session = this.getSession();
+    if (!session) throw new AIDSessionError('No session is available to export');
+    return serializeSessionExport(session);
+  }
+
+  /**
    * Request a device authorization (RFC 8628 §3.1).
    *
    * The person types `formattedUserCode` at `verificationUri` on any device.
@@ -664,15 +771,15 @@ export class AID {
       client_id: this.config.clientId,
       scope: options.scope ?? this.config.scope,
     });
-    const headers = await this.dpopHeaders('POST', endpoint);
-    const { response, payload } = await postFormJson(
-      endpoint,
+    const { response, payload } = await postFormJson({
+      url: endpoint,
       body,
-      'Device authorization request failed',
-      this.config.requestTimeoutMs,
-      options.signal,
-      headers,
-    );
+      errorMessage: 'Device authorization request failed',
+      timeoutMs: this.config.requestTimeoutMs,
+      fetch: this.fetch,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(this.config.dpop ? { dpop: this.dpopRequestHooks() } : {}),
+    });
     if (!response.ok) {
       const err = typeof payload['error'] === 'string' ? payload['error'] : undefined;
       throw new AIDTokenError(`Device authorization request failed: HTTP ${response.status}`, undefined, err);
@@ -749,15 +856,15 @@ export class AID {
           device_code: authorization.deviceCode,
           client_id: this.config.clientId,
         });
-        const headers = await this.dpopHeaders('POST', discovery.token_endpoint);
-        const { response, payload } = await postFormJson(
-          discovery.token_endpoint,
+        const { response, payload } = await postFormJson({
+          url: discovery.token_endpoint,
           body,
-          'Device token request failed',
-          this.config.requestTimeoutMs,
-          combined,
-          headers,
-        );
+          errorMessage: 'Device token request failed',
+          timeoutMs: this.config.requestTimeoutMs,
+          signal: combined,
+          fetch: this.fetch,
+          ...(this.config.dpop ? { dpop: this.dpopRequestHooks() } : {}),
+        });
         if (response.ok) {
           if (combined.aborted || this.sessionEpoch !== epoch || this.destroyed) {
             throw new AIDAuthenticationError('Device authorization poll was cancelled before the session could be saved');
@@ -770,10 +877,12 @@ export class AID {
             issuer: discovery.issuer,
             audience: this.config.clientId,
             clockToleranceSeconds: this.config.clockSkewSeconds,
+            ...(this.jwksFetch ? { fetch: this.jwksFetch } : {}),
             algorithms: resolveSigningAlgorithms(
               discovery.id_token_signing_alg_values_supported,
               this.config.allowedSigningAlgorithms,
             ),
+            tokenHashes: { accessToken: tokens.accessToken, requireTokenHashes: true },
           });
           if (combined.aborted || this.sessionEpoch !== epoch || this.destroyed) {
             throw new AIDAuthenticationError('Device authorization poll was cancelled before the session could be saved');
@@ -787,6 +896,7 @@ export class AID {
             user: userFromClaims(verifiedClaims),
             tokens,
             ...(authTime !== undefined ? { authTime } : {}),
+            ...(typeof verifiedClaims.sid === 'string' ? { sid: verifiedClaims.sid } : {}),
           };
           this.verifiedClaimsCache = { idToken: tokens.idToken, claims: cloneClaims(verifiedClaims) };
           const persisted = this.saveSession(session, { force: true });
@@ -841,6 +951,47 @@ export class AID {
   }
 
   /**
+   * Verify and apply an OIDC back-channel logout token. Returns false for an
+   * unsupported or already-expired event rather than disrupting the login.
+   */
+  async handleBackChannelLogout(token: string): Promise<boolean> {
+    if (this.destroyed) return false;
+    if (this.seenLogoutTokens.has(token)) {
+      throw new AIDTokenError('Back-channel logout token has already been processed');
+    }
+    const discovery = await this.getDiscovery();
+    if (!discovery.jwks_uri) {
+      throw new AIDDiscoveryError('Discovery document is missing "jwks_uri" required to verify the logout token');
+    }
+    const payload = await verifyLogoutTokenJwt({
+      logoutToken: token,
+      issuer: discovery.issuer,
+      audience: this.config.clientId,
+      jwksUri: discovery.jwks_uri,
+      algorithms: resolveSigningAlgorithms(
+        discovery.id_token_signing_alg_values_supported,
+        this.config.allowedSigningAlgorithms,
+      ),
+      clockToleranceSeconds: this.config.clockSkewSeconds,
+      ...(this.rawConfig.fetch ? { fetch: this.rawConfig.fetch } : {}),
+    });
+    this.rememberLogoutToken(token);
+    const sid = typeof payload.sid === 'string' ? payload.sid : undefined;
+    const subject = typeof payload.sub === 'string' ? payload.sub : undefined;
+    const session = this.getSession();
+    const matches = sid !== undefined
+      ? session?.sid === sid
+      : subject !== undefined && session?.user.sub === subject;
+    if (!session || !matches) return false;
+    this.clearSession('provider-logout');
+    this.events.emit('backchannel', {
+      ...(sid !== undefined ? { sid } : {}),
+      ...(subject !== undefined ? { sub: subject } : {}),
+    });
+    return true;
+  }
+
+  /**
    * Adopt tokens obtained outside the SDK (device grant, native SSO, migration).
    *
    * The `id_token` is verified against the issuer JWKS and refused when its
@@ -848,7 +999,21 @@ export class AID {
    * it survives a restart. When `user` is omitted, the user is derived from the
    * verified claims.
    */
-  async importSession(tokens: AIDTokens, user?: AIDUser): Promise<AIDSession> {
+  async importSession(input: AIDTokens | string, user?: AIDUser): Promise<AIDSession> {
+    let tokens: AIDTokens;
+    let importedNonce: string | undefined;
+    let importedSid: string | undefined;
+    if (typeof input === 'string') {
+      const imported = parseSessionExport(input);
+      if (!isValidSession(imported)) throw new AIDSessionError('Exported session failed validation');
+      assertSessionExportTenant(imported, this.config.issuer, this.config.clientId);
+      tokens = imported.tokens;
+      user = imported.user;
+      importedNonce = imported.nonce;
+      importedSid = imported.sid;
+    } else {
+      tokens = input;
+    }
     if (!tokens || typeof tokens.accessToken !== 'string' || !tokens.accessToken) {
       throw new AIDError('CONFIGURATION_ERROR', 'importSession requires tokens with an accessToken');
     }
@@ -865,23 +1030,43 @@ export class AID {
       issuer: discovery.issuer,
       audience: this.config.clientId,
       clockToleranceSeconds: this.config.clockSkewSeconds,
+      ...(this.jwksFetch ? { fetch: this.jwksFetch } : {}),
       algorithms: resolveSigningAlgorithms(
         discovery.id_token_signing_alg_values_supported,
         this.config.allowedSigningAlgorithms,
       ),
+      ...(importedNonce !== undefined ? { nonce: importedNonce, nonceRequired: false } : {}),
+      tokenHashes: {
+        accessToken: tokens.accessToken,
+        // Raw externally obtained tokens predate exportSession and may not have
+        // an at_hash. Exported envelopes are new in this version and require the
+        // binding so their access token cannot be substituted.
+        requireTokenHashes: typeof input === 'string',
+      },
     });
     const verifiedClaims = claims as AIDIdTokenClaims;
     if (user && user.sub !== verifiedClaims.sub) {
       throw new AIDTokenError('Imported user subject does not match the ID token subject');
+    }
+    // Never trust profile fields from the exported envelope: the ID token is
+    // the authenticated source of identity and profile claims.
+    const verifiedUser = userFromClaims(verifiedClaims);
+    if (importedNonce !== undefined && verifiedClaims.nonce !== importedNonce) {
+      throw new AIDTokenError('Exported session nonce does not match the ID token');
+    }
+    if (typeof verifiedClaims.sid === 'string' && importedSid !== undefined && verifiedClaims.sid !== importedSid) {
+      throw new AIDTokenError('Exported session identifier does not match the ID token');
     }
     const authTime =
       typeof verifiedClaims.auth_time === 'number' && Number.isFinite(verifiedClaims.auth_time)
         ? verifiedClaims.auth_time
         : undefined;
     const session: AIDSession = {
-      user: user ?? userFromClaims(verifiedClaims),
+      user: verifiedUser,
       tokens,
       ...(authTime !== undefined ? { authTime } : {}),
+      ...(importedNonce !== undefined ? { nonce: importedNonce } : {}),
+      ...(typeof verifiedClaims.sid === 'string' ? { sid: verifiedClaims.sid } : {}),
     };
     this.verifiedClaimsCache = { idToken: tokens.idToken, claims: cloneClaims(verifiedClaims) };
     const persisted = this.saveSession(session, { force: true });
@@ -895,22 +1080,65 @@ export class AID {
   private async getDpopKeyPair(): Promise<DpopKeyPair> {
     if (this.dpopKeyPair) return this.dpopKeyPair;
     if (!this.dpopKeyPromise) {
-      this.dpopKeyPromise = createDpopKeyPair().then((kp) => {
-        this.dpopKeyPair = kp;
-        return kp;
+      this.dpopKeyPromise = (async () => {
+        if (this.config.persistDpopKey && this.dpopKeyPersistence) {
+          const persisted = await this.dpopKeyPersistence.load(this.dpopKeyStorageKey);
+          if (persisted) {
+            this.dpopKeyPair = persisted;
+            return persisted;
+          }
+          const created = await createDpopKeyPair();
+          // Do not silently fall back to an ephemeral key when the caller
+          // explicitly requested persistence: a failed write would invalidate
+          // every DPoP-bound token issued with this key.
+          await this.dpopKeyPersistence.save(this.dpopKeyStorageKey, created);
+          this.dpopKeyPair = created;
+          return created;
+        }
+        const created = await createDpopKeyPair();
+        this.dpopKeyPair = created;
+        return created;
+      })().catch((err) => {
+        this.dpopKeyPromise = undefined;
+        throw err;
       });
     }
     return this.dpopKeyPromise;
   }
 
-  private async dpopProofFor(method: string, url: string): Promise<string> {
+  private async dpopProofFor(method: string, url: string, nonce?: string): Promise<string> {
     const keyPair = await this.getDpopKeyPair();
-    return createDpopProof(keyPair, { httpMethod: method, httpUrl: url });
+    const effectiveNonce = nonce ?? this.dpopNonces.get(dpopNonceKey(url));
+    return createDpopProof(keyPair, {
+      httpMethod: method,
+      httpUrl: url,
+      ...(effectiveNonce !== undefined ? { nonce: effectiveNonce } : {}),
+    });
   }
 
-  private async dpopHeaders(method: string, url: string): Promise<Record<string, string>> {
+  private async dpopHeaders(method: string, url: string, nonce?: string): Promise<Record<string, string>> {
     if (!this.config.dpop) return {};
-    return { DPoP: await this.dpopProofFor(method, url) };
+    return { DPoP: await this.dpopProofFor(method, url, nonce) };
+  }
+
+  /** Hooks shared by token, PAR, device and revocation form POSTs. */
+  private dpopRequestHooks(): DpopRequestHooks {
+    return {
+      headers: (method, url) => this.dpopHeaders(method, url),
+      onResponse: (response, _payload, url) => {
+        const nonce = response.headers.get('dpop-nonce');
+        if (nonce && nonce.length <= 2048 && !/[\u0000-\u001f\u007f]/.test(nonce)) {
+          this.dpopNonces.set(dpopNonceKey(url), nonce);
+        }
+      },
+      shouldRetry: (response, payload) => {
+        const nonce = response.headers.get('dpop-nonce');
+        const error = typeof payload.error === 'string' ? payload.error : undefined;
+        return !response.ok && !!nonce &&
+          (error === 'invalid_dpop_proof' || error === 'use_dpop_nonce');
+      },
+      clearNonce: (url) => this.dpopNonces.delete(dpopNonceKey(url)),
+    };
   }
 
   private async processCallback(
@@ -948,12 +1176,21 @@ export class AID {
       this.logger.warn('callback.provider_error', 'Authorization server returned an error', {
         error: params.error,
       });
-      const providerErr = new AIDCallbackError(
-        `Authorization error: ${params.error}` +
-          (params.errorDescription ? ` — ${params.errorDescription}` : ''),
-        undefined,
-        params.error === 'access_denied' ? { details: { reason: 'provider_cancelled' } } : undefined,
-      );
+      const silentReason = transaction.silent && SILENT_AUTH_ERRORS.has(params.error)
+        ? params.error
+        : undefined;
+      const providerErr = silentReason
+        ? new AIDAuthenticationError(
+          `Silent authorization failed: ${silentReason}`,
+          undefined,
+          { details: { reason: silentReason } },
+        )
+        : new AIDCallbackError(
+          `Authorization error: ${params.error}` +
+            (params.errorDescription ? ` — ${params.errorDescription}` : ''),
+          undefined,
+          params.error === 'access_denied' ? { details: { reason: 'provider_cancelled' } } : undefined,
+        );
       this.events.emit('error', { operation: 'callback', error: providerErr });
       throw providerErr;
     }
@@ -1003,7 +1240,8 @@ export class AID {
         tokenEndpoint: discovery.token_endpoint, clientId: this.config.clientId,
         code: params.code, redirectUri: transaction.redirectUri,
         codeVerifier: transaction.codeVerifier, timeoutMs: this.config.requestTimeoutMs,
-        headers: await this.dpopHeaders('POST', discovery.token_endpoint),
+        fetch: this.fetch,
+        ...(this.config.dpop ? { dpop: this.dpopRequestHooks() } : {}),
       });
       if (!tokens.idToken) throw new AIDTokenError('Token response is missing "id_token"');
       if (!discovery.jwks_uri) {
@@ -1014,11 +1252,13 @@ export class AID {
         idToken: tokens.idToken, jwksUri: discovery.jwks_uri,
         issuer: discovery.issuer, audience: this.config.clientId, nonce: transaction.nonce,
         clockToleranceSeconds: this.config.clockSkewSeconds,
+        ...(this.jwksFetch ? { fetch: this.jwksFetch } : {}),
         algorithms: resolveSigningAlgorithms(
           discovery.id_token_signing_alg_values_supported,
           this.config.allowedSigningAlgorithms,
         ),
         ...(transaction.maxAgeSeconds !== undefined ? { maxAgeSeconds: transaction.maxAgeSeconds } : {}),
+        tokenHashes: { accessToken: tokens.accessToken, authorizationCode: params.code, requireTokenHashes: true },
       });
       // A timeout/cancel can settle the popup while its network exchange is
       // still pending. Never let that late callback create a session afterward.
@@ -1039,6 +1279,7 @@ export class AID {
         tokens,
         nonce: transaction.nonce,
         ...(authTime !== undefined ? { authTime } : {}),
+        ...(typeof verifiedClaims.sid === 'string' ? { sid: verifiedClaims.sid } : {}),
       };
       this.verifiedClaimsCache = { idToken: tokens.idToken, claims: cloneClaims(verifiedClaims) };
       // Persist the session without the navigation hint: returnTo belongs to
@@ -1251,10 +1492,12 @@ export class AID {
       nonce: session.nonce,
       nonceRequired: false,
       clockToleranceSeconds: this.config.clockSkewSeconds,
+      ...(this.jwksFetch ? { fetch: this.jwksFetch } : {}),
       algorithms: resolveSigningAlgorithms(
         discovery.id_token_signing_alg_values_supported,
         this.config.allowedSigningAlgorithms,
       ),
+      tokenHashes: { accessToken: session.tokens.accessToken },
     });
     const verified = claims as AIDIdTokenClaims;
     if (verified.sub !== session.user.sub) {
@@ -1322,6 +1565,7 @@ export class AID {
     const defaultOrigin = new URL(this.config.redirectUri).origin;
     return createAuthorizedFetch(this, {
       ...options,
+      fetch: options.fetch ?? this.fetch,
       allowedOrigins: options.allowedOrigins ?? [defaultOrigin],
     });
   }
@@ -1471,6 +1715,7 @@ export class AID {
           expectedSubject: session.user.sub,
           timeoutMs: this.config.requestTimeoutMs,
           retry: { maxRetries: this.config.maxRetries },
+          fetch: this.fetch,
           ...(signal ? { signal } : {}),
         });
 
@@ -1538,6 +1783,8 @@ export class AID {
             revocationEndpoint: discovery.revocation_endpoint,
             clientId: this.config.clientId, token: session.tokens.refreshToken,
             tokenTypeHint: 'refresh_token', timeoutMs: this.config.requestTimeoutMs,
+            fetch: this.fetch,
+            ...(this.config.dpop ? { dpop: this.dpopRequestHooks() } : {}),
           });
           revoked = true;
         } catch {
@@ -1727,8 +1974,9 @@ export class AID {
           refreshToken: previousRefreshToken,
           scope: session.tokens.scope,
           timeoutMs: this.config.requestTimeoutMs,
+          fetch: this.fetch,
           ...(signal ? { signal } : {}),
-          headers: await this.dpopHeaders('POST', discovery.token_endpoint),
+          ...(this.config.dpop ? { dpop: this.dpopRequestHooks() } : {}),
         });
       } catch (err) {
         // Cross-tab rotation race recovery: if another tab rotated the refresh
@@ -1777,10 +2025,12 @@ export class AID {
             nonce: session.nonce,
             nonceRequired: false,
             clockToleranceSeconds: this.config.clockSkewSeconds,
+            ...(this.jwksFetch ? { fetch: this.jwksFetch } : {}),
             algorithms: resolveSigningAlgorithms(
               discovery.id_token_signing_alg_values_supported,
               this.config.allowedSigningAlgorithms,
             ),
+            tokenHashes: { accessToken: tokens.accessToken, requireTokenHashes: true },
           });
           if (typeof claims.sub !== 'string' || claims.sub !== session.user.sub) {
             throw new AIDTokenError('Refreshed ID token subject does not match the current session');
@@ -1812,6 +2062,7 @@ export class AID {
         ...(authTime !== undefined ? { authTime } : {}),
         issuer: this.config.issuer,
         clientId: this.config.clientId,
+        sid: session.sid,
       };
       const persisted = this.saveSession(refreshedSession);
       const rotated = Boolean(
@@ -1888,7 +2139,16 @@ export class AID {
     return cloneSession(stamped);
   }
 
-  private clearSession(reason: 'local' | 'tab-sync' | 'invalid-grant' = 'local'): void {
+  private rememberLogoutToken(token: string): void {
+    this.seenLogoutTokens.add(token);
+    // Bound replay state for long-lived browser clients; never log this set.
+    if (this.seenLogoutTokens.size > 1024) {
+      const oldest = this.seenLogoutTokens.values().next();
+      if (!oldest.done) this.seenLogoutTokens.delete(oldest.value);
+    }
+  }
+
+  private clearSession(reason: 'local' | 'tab-sync' | 'invalid-grant' | 'provider-logout' = 'local'): void {
     const hadSession = this.cachedSessionValue !== undefined || this.state.current.status !== 'unauthenticated';
     this.sessionEpoch += 1;
     this.cachedSessionRaw = undefined;
@@ -2409,8 +2669,9 @@ export class AID {
           typeof transaction.codeVerifier !== 'string' || !transaction.codeVerifier ||
           typeof transaction.redirectUri !== 'string' || !transaction.redirectUri ||
           typeof transaction.createdAt !== 'number' || !Number.isFinite(transaction.createdAt) ||
-          (transaction.maxAgeSeconds !== undefined &&
-            (typeof transaction.maxAgeSeconds !== 'number' || !Number.isSafeInteger(transaction.maxAgeSeconds) || transaction.maxAgeSeconds < 0))) {
+            (transaction.maxAgeSeconds !== undefined &&
+            (typeof transaction.maxAgeSeconds !== 'number' || !Number.isSafeInteger(transaction.maxAgeSeconds) || transaction.maxAgeSeconds < 0)) ||
+            (transaction.silent !== undefined && typeof transaction.silent !== 'boolean')) {
         this.clearTransaction(); return null;
       }
       // Re-validate a persisted return target: a poisoned transaction must not
@@ -2441,7 +2702,8 @@ export class AID {
 interface ExchangeOpts {
   tokenEndpoint: string; clientId: string; code: string;
   redirectUri: string; codeVerifier: string; timeoutMs: number;
-  headers?: Record<string, string>;
+  dpop?: DpopRequestHooks;
+  fetch?: typeof fetch;
 }
 
 async function exchangeCodeForTokens(opts: ExchangeOpts): Promise<AIDTokens> {
@@ -2451,16 +2713,22 @@ async function exchangeCodeForTokens(opts: ExchangeOpts): Promise<AIDTokens> {
     code_verifier: opts.codeVerifier,
   });
   // An authorization code is single-use: never retried, even on a 503.
-  const { response, payload } = await postFormJson(
-    opts.tokenEndpoint, body, 'Token endpoint request failed', opts.timeoutMs, undefined, opts.headers,
-  );
+  const { response, payload } = await postFormJson({
+    url: opts.tokenEndpoint,
+    body,
+    errorMessage: 'Token endpoint request failed',
+    timeoutMs: opts.timeoutMs,
+    ...(opts.dpop ? { dpop: opts.dpop } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
   return parseTokenResponse(response, payload);
 }
 
 interface RefreshOpts {
   tokenEndpoint: string; clientId: string; refreshToken: string;
   scope?: string; timeoutMs: number; signal?: AbortSignal;
-  headers?: Record<string, string>;
+  dpop?: DpopRequestHooks;
+  fetch?: typeof fetch;
 }
 
 async function refreshTokens(opts: RefreshOpts): Promise<AIDTokens> {
@@ -2470,51 +2738,145 @@ async function refreshTokens(opts: RefreshOpts): Promise<AIDTokens> {
   if (opts.scope) body.set('scope', opts.scope);
   // A rotating refresh token may already have been redeemed by the failed
   // attempt, so a retry could invalidate the whole session. No retries here.
-  const { response, payload } = await postFormJson(
-    opts.tokenEndpoint, body, 'Token refresh request failed', opts.timeoutMs, opts.signal, opts.headers,
-  );
+  const { response, payload } = await postFormJson({
+    url: opts.tokenEndpoint,
+    body,
+    errorMessage: 'Token refresh request failed',
+    timeoutMs: opts.timeoutMs,
+    ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.dpop ? { dpop: opts.dpop } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
   return parseTokenResponse(response, payload, opts.refreshToken);
 }
 
 interface RevokeTokenOpts {
   revocationEndpoint: string; clientId: string; token: string;
   tokenTypeHint?: 'access_token' | 'refresh_token'; timeoutMs: number;
+  dpop?: DpopRequestHooks;
+  fetch?: typeof fetch;
 }
 
 async function revokeToken(opts: RevokeTokenOpts): Promise<void> {
   const body = new URLSearchParams({ token: opts.token, client_id: opts.clientId });
   if (opts.tokenTypeHint) body.set('token_type_hint', opts.tokenTypeHint);
-  const { response } = await postFormJson(
-    opts.revocationEndpoint, body, 'Token revocation request failed', opts.timeoutMs,
-  );
+  const { response } = await postFormJson({
+    url: opts.revocationEndpoint,
+    body,
+    errorMessage: 'Token revocation request failed',
+    timeoutMs: opts.timeoutMs,
+    ...(opts.dpop ? { dpop: opts.dpop } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
   if (!response.ok) throw new AIDTokenError(`Token revocation request failed: HTTP ${response.status}`);
 }
 
+interface PostFormJsonOptions {
+  url: string;
+  body: URLSearchParams;
+  errorMessage: string;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+  dpop?: DpopRequestHooks;
+  /** Retry only idempotent requests such as PAR; token/code requests omit this. */
+  retry?: Partial<RetryPolicy> | false;
+  /** PAR retries require Retry-After and 503/429 by default. */
+  retryResponse?: (response: Response) => boolean;
+  /** Network retries are opt-in because the request may have been received. */
+  retryNetwork?: boolean;
+  fetch?: typeof fetch;
+}
+
 async function postFormJson(
-  url: string,
-  body: URLSearchParams,
-  errorMessage: string,
-  timeoutMs: number,
-  callerSignal?: AbortSignal,
-  extraHeaders?: Record<string, string>,
+  opts: PostFormJsonOptions,
 ): Promise<{ response: Response; payload: Record<string, unknown> }> {
-  const timeout = withRequestTimeout(timeoutMs);
-  const signal = combineSignals(timeout.signal, callerSignal);
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', ...(extraHeaders ?? {}) },
-      body: body.toString(), signal, cache: 'no-store', redirect: 'manual',
-    });
-    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399)) {
-      throw new AIDTokenError(`Unexpected HTTP redirect (${response.status || 302}) from token endpoint`);
+  const fetcher = opts.fetch ?? globalThis.fetch;
+  if (typeof fetcher !== 'function') throw new AIDTokenError('fetch is not available in this environment');
+  const policy: RetryPolicy = opts.retry === false
+    ? { ...DEFAULT_RETRY_POLICY, maxRetries: 0 }
+    : { ...DEFAULT_RETRY_POLICY, ...(opts.retry ?? {}) };
+  const retriesEnabled = opts.retry !== undefined && opts.retry !== false;
+  const canRetryResponse = (response: Response): boolean =>
+    retriesEnabled && isRetryableStatus(response.status) &&
+    (opts.retryResponse ? opts.retryResponse(response) : retryAfterMs(response) !== undefined);
+  let retryAttempt = 0;
+  let dpopRetryUsed = false;
+
+  for (;;) {
+    const timeout = withRequestTimeout(opts.timeoutMs);
+    const signal = combineSignals(timeout.signal, opts.signal);
+    try {
+      const extraHeaders = opts.dpop
+        ? await opts.dpop.headers('POST', opts.url)
+        : opts.headers;
+      const response = await fetcher(opts.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+          ...(extraHeaders ?? {}),
+        },
+        body: opts.body.toString(), signal, cache: 'no-store', redirect: 'manual',
+      });
+      if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399)) {
+        throw new AIDTokenError(`Unexpected HTTP redirect (${response.status || 302}) from token endpoint`);
+      }
+
+      let payload: Record<string, unknown>;
+      try {
+        payload = await readResponseJson(response);
+      } catch (err) {
+        if (canRetryResponse(response) && retryAttempt < policy.maxRetries) {
+          retryAttempt += 1;
+          await retryDelay(response, retryAttempt - 1, policy, opts.signal);
+          continue;
+        }
+        throw err;
+      }
+      opts.dpop?.onResponse(response, payload, opts.url);
+
+      // RFC 9449 nonce recovery is a single, explicit retry with a freshly
+      // minted proof. It is independent of the PAR transient-status policy.
+      if (opts.dpop && !dpopRetryUsed && opts.dpop.shouldRetry(response, payload)) {
+        dpopRetryUsed = true;
+        continue;
+      }
+      if (opts.dpop && dpopRetryUsed && opts.dpop.shouldRetry(response, payload)) {
+        opts.dpop.clearNonce?.(opts.url);
+      }
+      if (canRetryResponse(response) && retryAttempt < policy.maxRetries) {
+        retryAttempt += 1;
+        await retryDelay(response, retryAttempt - 1, policy, opts.signal);
+        continue;
+      }
+      return { response, payload };
+    } catch (err) {
+      if (err instanceof AIDTokenError) throw err;
+      if (opts.retryNetwork === true && retryAttempt < policy.maxRetries && !opts.signal?.aborted) {
+        retryAttempt += 1;
+        await retryDelay(undefined, retryAttempt - 1, policy, opts.signal);
+        continue;
+      }
+      throw new AIDTokenError(opts.errorMessage, err);
+    } finally {
+      timeout.dispose();
     }
-    const payload = await readResponseJson(response);
-    return { response, payload };
-  } catch (err) {
-    if (err instanceof AIDTokenError) throw err;
-    throw new AIDTokenError(errorMessage, err);
-  } finally { timeout.dispose(); }
+  }
+}
+
+async function retryDelay(
+  response: Response | undefined,
+  attempt: number,
+  policy: RetryPolicy,
+  signal?: AbortSignal,
+): Promise<void> {
+  const hinted = response ? retryAfterMs(response) : undefined;
+  const exponential = Math.min(policy.baseDelayMs * 2 ** attempt, policy.maxDelayMs);
+  const delay = hinted !== undefined
+    ? Math.min(hinted, policy.maxDelayMs)
+    : policy.jitter ? Math.round(exponential * (0.5 + Math.random() * 0.5)) : exponential;
+  await sleepAbortable(delay, signal ?? new AbortController().signal);
 }
 
 async function readResponseJson(res: Response): Promise<Record<string, unknown>> {
@@ -2571,6 +2933,8 @@ function isValidSession(value: unknown): value is AIDSession {
   )) return false;
   if (session.issuer !== undefined && (typeof session.issuer !== 'string' || !session.issuer)) return false;
   if (session.clientId !== undefined && (typeof session.clientId !== 'string' || !session.clientId)) return false;
+  if (session.sid !== undefined && (typeof session.sid !== 'string' || !session.sid)) return false;
+  if (session.nonce !== undefined && (typeof session.nonce !== 'string' || !session.nonce)) return false;
   return true;
 }
 
@@ -2696,6 +3060,11 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+function dpopNonceKey(url: string): string {
+  try { return new URL(url).origin; }
+  catch { return url; }
+}
+
 function getCurrentUrl(): string {
   if (typeof globalThis.location === 'undefined') {
     throw new AIDCallbackError('handleCallback requires an explicit URL argument in non-browser environments');
@@ -2796,6 +3165,7 @@ const RESERVED_AUTHORIZATION_PARAMETERS = new Set([
   'client_id', 'redirect_uri', 'response_type', 'scope', 'state', 'nonce',
   'code_challenge', 'code_challenge_method', 'code_verifier', 'grant_type',
   'request', 'request_uri', 'prompt', 'login_hint', 'max_age', 'acr_values', 'ui_locales',
+  'claims', 'response_mode',
 ]);
 
 function normalizeAuthorizationOptions(options: AIDAuthorizationOptions): Record<string, string> {
@@ -2817,6 +3187,10 @@ function normalizeAuthorizationOptions(options: AIDAuthorizationOptions): Record
     normalized[key] = values.join(' ');
   };
   addTokenList('prompt', options.prompt);
+  const prompts = normalized.prompt?.split(/\s+/) ?? [];
+  if (prompts.includes('none') && prompts.length > 1) {
+    throw new AIDError('CONFIGURATION_ERROR', 'prompt=none cannot be combined with other prompt values');
+  }
   if (options.loginHint !== undefined) {
     if (typeof options.loginHint !== 'string' || !options.loginHint.trim() ||
         /[\u0000-\u001f\u007f]/.test(options.loginHint)) {
@@ -2832,6 +3206,33 @@ function normalizeAuthorizationOptions(options: AIDAuthorizationOptions): Record
   }
   addTokenList('acr_values', options.acrValues);
   addTokenList('ui_locales', options.uiLocales);
+  if (options.claims !== undefined) {
+    if (!options.claims || typeof options.claims !== 'object' || Array.isArray(options.claims)) {
+      throw new AIDError('CONFIGURATION_ERROR', 'claims must be a JSON object');
+    }
+    for (const section of Object.keys(options.claims)) {
+      if (section !== 'id_token' && section !== 'userinfo') {
+        throw new AIDError('CONFIGURATION_ERROR', 'claims may contain only id_token and userinfo sections');
+      }
+      const value = options.claims[section];
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new AIDError('CONFIGURATION_ERROR', `claims.${section} must be a JSON object`);
+      }
+    }
+    let serialized: string | undefined;
+    try { serialized = JSON.stringify(options.claims); }
+    catch (err) { throw new AIDError('CONFIGURATION_ERROR', 'claims must be JSON-serializable', err); }
+    if (!serialized || serialized.length > 8 * 1024) {
+      throw new AIDError('CONFIGURATION_ERROR', 'claims must be a non-empty JSON object of at most 8 KiB');
+    }
+    normalized.claims = serialized;
+  }
+  if (options.responseMode !== undefined) {
+    if (options.responseMode !== 'query' && options.responseMode !== 'form_post') {
+      throw new AIDError('CONFIGURATION_ERROR', 'responseMode must be query or form_post');
+    }
+    normalized.response_mode = options.responseMode;
+  }
   if (options.additionalParameters !== undefined) {
     if (!options.additionalParameters || typeof options.additionalParameters !== 'object' || Array.isArray(options.additionalParameters)) {
       throw new AIDError('CONFIGURATION_ERROR', 'additionalParameters must be a string map');

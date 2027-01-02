@@ -43,7 +43,9 @@ describe('package manifest', () => {
       expect(JSON.stringify(e), entry).toMatch(/require/);
     }
   });
-  it('keeps jose as the only runtime dependency', () => {
-    expect(Object.keys(pkg.dependencies)).toEqual(['jose']);
+  it('keeps the runtime dependency set explicit and minimal', () => {
+    // jose handles JWT/JWKS; @noble/ciphers provides synchronous AES-GCM for
+    // the AIDStorage adapter (which cannot use async WebCrypto).
+    expect(Object.keys(pkg.dependencies)).toEqual(['@noble/ciphers', 'jose']);
   });
 });

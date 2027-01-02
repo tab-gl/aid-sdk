@@ -1,0 +1,56 @@
+plugins {
+    id 'java'
+    id 'maven-publish'
+}
+
+group = 'cc.ace-base'
+version = providers.gradleProperty('version').get()
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+    withSourcesJar()
+    withJavadocJar()
+}
+
+repositories { mavenCentral() }
+
+// The runtime intentionally has no third-party dependencies. The executable
+// protocol harness keeps offline bootstrapping and CI verification possible.
+tasks.register('protocolTest', JavaExec) {
+    group = 'verification'
+    description = 'Run the dependency-free JVM OIDC protocol harness.'
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'cc.acebase.aceid.ProtocolTest'
+}
+check.dependsOn protocolTest
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            pom {
+                name = 'Ace ID JVM SDK'
+                description = 'Java 17 OpenID Connect client with PKCE, DPoP and secure storage'
+                url = 'https://github.com/tab-gl/aid-sdk'
+                licenses {
+                    license {
+                        name = 'MIT'
+                        url = 'https://opensource.org/licenses/MIT'
+                    }
+                }
+                developers {
+                    developer {
+                        name = 'Ace ID contributors'
+                    }
+                }
+                scm {
+                    connection = 'scm:git:https://github.com/tab-gl/aid-sdk.git'
+                    developerConnection = 'scm:git:ssh://git@github.com/tab-gl/aid-sdk.git'
+                    url = 'https://github.com/tab-gl/aid-sdk'
+                }
+            }
+        }
+    }
+}

@@ -15,6 +15,7 @@ The coordinated v0.2.9 artifacts are built and validated by CI, a shared **154-v
 - [API-Surface & Conformance Parity Report](docs/API-PARITY.md)
 - [Migration Guide: v0.2.5 → v0.2.6](docs/MIGRATION-0.2.5-TO-0.2.6.md) (v0.2.9 adds the device grant and related features with no breaking changes)
 - [Browser Storage Security](docs/STORAGE-SECURITY.md)
+- [Roadmap: Protocol Hardening & Ruby / KMP / JVM Expansion](docs/ROADMAP.md)
 - [Security Policy](SECURITY.md) · [SDK Support Policy](SUPPORT.md) · [Release Checklist](RELEASE-CHECKLIST.md)
 
 | Platform | v0.2.9 artifact / path |

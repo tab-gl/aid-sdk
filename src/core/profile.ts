@@ -40,6 +40,8 @@ export interface FetchProfileOptions {
   retry?: Partial<RetryPolicy> | false;
   maxBytes?: number;
   signal?: AbortSignal;
+  /** Injectable fetch implementation. */
+  fetch?: typeof fetch;
 }
 
 export interface ProfileResult {
@@ -76,6 +78,7 @@ export async function fetchUserProfile(options: FetchProfileOptions): Promise<Pr
         retry: options.retry ?? {},
         maxBytes: options.maxBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
         ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
       },
     );
     response = result.response;

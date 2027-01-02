@@ -6,7 +6,7 @@ import ipaddress
 import re
 from dataclasses import dataclass
 from typing import Sequence
-from urllib.parse import SplitResult, parse_qs, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, parse_qs, parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from .errors import AIDCallbackError, AIDConfigurationError, AIDDiscoveryError
 
@@ -281,6 +281,31 @@ def assert_callback_url(
         if len(query.get(param, [])) > 1:
             raise AIDCallbackError(f'Callback URL contains duplicate "{param}" parameters')
     return parsed
+
+
+def callback_url_from_form_post(body: str | dict[str, str], redirect_uri: str) -> str:
+    """Convert a form_post response to a callback URL with strict pollution checks."""
+    if isinstance(body, str):
+        if len(body.encode("utf-8")) > 16 * 1024:
+            raise AIDCallbackError("form_post callback body exceeds the accepted size limit")
+        pairs = parse_qsl(body, keep_blank_values=True, strict_parsing=False)
+    elif isinstance(body, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in body.items()):
+        pairs = list(body.items())
+    else:
+        raise AIDCallbackError("form_post callback body must be form-encoded data")
+    if len(pairs) > 100 or len(urlencode(pairs).encode("utf-8")) > 16 * 1024:
+        raise AIDCallbackError("form_post callback body exceeds the accepted size or field limit")
+    names = [key for key, _ in pairs]
+    if len(names) != len(set(names)):
+        raise AIDCallbackError("form_post callback body contains duplicate parameters")
+    if any(key.lower() == "redirect_uri" for key in names):
+        raise AIDCallbackError("form_post must not contain a redirect_uri parameter")
+    registered = urlsplit(redirect_uri)
+    existing = {key for key, _ in parse_qsl(registered.query, keep_blank_values=True)}
+    if existing.intersection(names):
+        raise AIDCallbackError("form_post parameter collides with the redirect URI")
+    query = urlencode([*parse_qsl(registered.query, keep_blank_values=True), *pairs])
+    return urlunsplit((registered.scheme, registered.netloc, registered.path, query, ""))
 
 
 def parse_callback(url: str) -> CallbackParams:

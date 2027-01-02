@@ -1,6 +1,7 @@
-import { createRemoteJWKSet } from 'jose';
-import { hasObfuscatedHostSyntax, isProhibitedInternalHost } from './discovery.js';
+import { createRemoteJWKSet, type JSONWebKeySet } from 'jose';
+import { hasObfuscatedHostSyntax, isLoopbackHost, isProhibitedInternalHost } from './discovery.js';
 import { AIDTokenError } from './errors.js';
+import { requestJson } from './http.js';
 
 /**
  * Bounded, issuer-keyed cache of remote JWK sets.
@@ -35,8 +36,8 @@ export interface JwksCacheOptions {
   timeoutMs?: number;
 }
 
-/** Return the cached remote JWK set for `jwksUri`, creating it on first use. */
-export function jwksFor(jwksUri: string, options: JwksCacheOptions = {}): RemoteJWKSet {
+/** Validate a JWKS URL before either remote or injected transport is used. */
+export function validateJwksUri(jwksUri: string): URL {
   if (hasObfuscatedHostSyntax(jwksUri)) {
     throw new AIDTokenError('JWKS URI contains an obfuscated, non-canonical, or prohibited host');
   }
@@ -46,13 +47,55 @@ export function jwksFor(jwksUri: string, options: JwksCacheOptions = {}): Remote
   } catch (err) {
     throw new AIDTokenError('JWKS URI is not a valid URL', err);
   }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new AIDTokenError('JWKS URI must use HTTPS (loopback HTTP is allowed for development)');
+  }
+  if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+    throw new AIDTokenError('JWKS URI must use HTTPS outside loopback development');
+  }
   if (isProhibitedInternalHost(parsed.hostname)) {
     throw new AIDTokenError('JWKS URI must not point to a prohibited private, link-local, or metadata host');
   }
   if (parsed.username || parsed.password || jwksUri.includes('#') || parsed.hash) {
     throw new AIDTokenError('JWKS URI must not contain user information or a fragment');
   }
+  return parsed;
+}
 
+/**
+ * Retrieve a JWKS through an injected fetch implementation. The normal jose
+ * remote cache is used when no injection is requested; this path is bounded
+ * and never follows redirects, and is useful for custom agents and hermetic
+ * conformance tests.
+ */
+export async function fetchJwks(
+  jwksUri: string,
+  options: { fetch: typeof fetch; timeoutMs?: number; maxBytes?: number },
+): Promise<JSONWebKeySet> {
+  validateJwksUri(jwksUri);
+  let result: { response: Response; payload: Record<string, unknown> };
+  try {
+    result = await requestJson(jwksUri, { method: 'GET', headers: { Accept: 'application/json' } }, {
+      fetch: options.fetch,
+      timeoutMs: options.timeoutMs,
+      maxBytes: options.maxBytes,
+      retry: { maxRetries: 1 },
+    });
+  } catch (err) {
+    if (err instanceof AIDTokenError) throw err;
+    throw new AIDTokenError('Could not fetch the issuer JWKS', err);
+  }
+  if (!result.response.ok) throw new AIDTokenError(`JWKS request failed: HTTP ${result.response.status}`);
+  if (!Array.isArray(result.payload.keys) || result.payload.keys.length === 0 ||
+      result.payload.keys.some((key) => !key || typeof key !== 'object' || Array.isArray(key))) {
+    throw new AIDTokenError('JWKS response must contain a non-empty keys array');
+  }
+  return result.payload as unknown as JSONWebKeySet;
+}
+
+/** Return the cached remote JWK set for `jwksUri`, creating it on first use. */
+export function jwksFor(jwksUri: string, options: JwksCacheOptions = {}): RemoteJWKSet {
+  const parsed = validateJwksUri(jwksUri);
   const cached = jwksSets.get(jwksUri);
   if (cached) return cached;
 

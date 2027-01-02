@@ -13,9 +13,18 @@ kotlin {
     jvm()
 
     sourceSets {
-        commonMain.dependencies { implementation(kotlin("stdlib")) }
+        commonMain {
+            kotlin.srcDir("shared/src/commonMain/kotlin")
+            dependencies { implementation(kotlin("stdlib")) }
+        }
         commonTest.dependencies { implementation(kotlin("test")) }
-        jvmTest.dependencies { implementation(kotlin("test")) }
+        jvmMain {
+            kotlin.srcDir("jvm/src/jvmMain/kotlin")
+        }
+        jvmTest {
+            kotlin.srcDir("jvm/src/jvmTest/kotlin")
+            dependencies { implementation(kotlin("test")) }
+        }
     }
 }
 

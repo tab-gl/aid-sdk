@@ -9,9 +9,8 @@ version = providers.gradleProperty("version").get()
 repositories { mavenCentral() }
 
 kotlin {
-    jvm {
-        toolchain { languageVersion.set(JavaLanguageVersion.of(17)) }
-    }
+    jvmToolchain(17)
+    jvm()
 
     sourceSets {
         commonMain.dependencies { implementation(kotlin("stdlib")) }

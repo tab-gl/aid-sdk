@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Sign-in no longer fails when the provider omits `at_hash`/`c_hash`.** Both claims are
+  optional in token-endpoint ID tokens (OIDC Core §3.1.3.6), but the TypeScript, Ruby, KMP
+  and JVM clients required them on callback, device or import paths (TypeScript also on
+  refresh; Python on importing an exported session). They are now verified whenever
+  present and never demanded by the SDK flows.
+
 ## [0.2.9] - 2027-01-01
 
 ### Added

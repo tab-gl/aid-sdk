@@ -118,7 +118,7 @@ public class AceIdClient {
       DiscoveryDocument document = discovery(); Map<String, String> form = new LinkedHashMap<>(); form.put("grant_type", "authorization_code"); form.put("code", code); form.put("redirect_uri", redirectUri); form.put("client_id", clientId); form.put("code_verifier", (String) transaction.get("codeVerifier"));
       Map<String, Object> response = postForm(document.tokenEndpoint(), form, true); AceIdTokens tokens = tokens(response, null);
       if (tokens.idToken() == null) throw AceIdException.token("Token response is missing id_token");
-      Map<String, Object> claims = verifyIdToken(tokens.idToken(), tokens.accessToken(), code, (String) transaction.get("nonce"), true, ModelSupport.number(transaction, "maxAgeSeconds") == null ? null : ModelSupport.number(transaction, "maxAgeSeconds").longValue(), true);
+      Map<String, Object> claims = verifyIdToken(tokens.idToken(), tokens.accessToken(), code, (String) transaction.get("nonce"), true, ModelSupport.number(transaction, "maxAgeSeconds") == null ? null : ModelSupport.number(transaction, "maxAgeSeconds").longValue(), false);
       AceIdSession next = new AceIdSession(AceIdUser.fromClaims(claims), tokens, (String) transaction.get("nonce"), ModelSupport.number(claims, "auth_time"), issuer, clientId, ModelSupport.string(claims, "sid"));
       saveSession(next); verifiedClaims = claims; config.eventBus.emit("login", Map.of("session", next, "method", "redirect")); state = new AceIdSessionState("authenticated", next, null);
       return new AceIdCallbackResult(next, (String) transaction.get("returnTo"));
@@ -128,11 +128,11 @@ public class AceIdClient {
   public AceIdSession exportImport(String raw) { return importSession(raw); }
   public String exportSession() { AceIdSession current = session; if (current == null) throw AceIdException.configuration("No session is available to export"); SessionExport.assertTenant(current, issuer, clientId); return SessionExport.serialize(current); }
   public AceIdSession importSession(String raw) {
-    AceIdSession imported = SessionExport.parse(raw); SessionExport.assertTenant(imported, issuer, clientId); return importVerified(imported, true);
+    AceIdSession imported = SessionExport.parse(raw); SessionExport.assertTenant(imported, issuer, clientId); return importVerified(imported);
   }
-  public AceIdSession importSession(AceIdTokens tokens) { if (tokens == null || tokens.idToken() == null) throw AceIdException.configuration("importSession requires an ID token"); AceIdUser user = verifiedUser(tokens.idToken()); AceIdSession imported = new AceIdSession(user, tokens, null, null, issuer, clientId, ModelSupport.string(Jwt.payload(tokens.idToken()), "sid")); return importVerified(imported, false); }
-  private AceIdSession importVerified(AceIdSession imported, boolean requireHashes) {
-    Map<String, Object> claims = verifyIdToken(imported.tokens().idToken(), imported.tokens().accessToken(), null, imported.nonce(), false, null, requireHashes);
+  public AceIdSession importSession(AceIdTokens tokens) { if (tokens == null || tokens.idToken() == null) throw AceIdException.configuration("importSession requires an ID token"); AceIdUser user = verifiedUser(tokens.idToken()); AceIdSession imported = new AceIdSession(user, tokens, null, null, issuer, clientId, ModelSupport.string(Jwt.payload(tokens.idToken()), "sid")); return importVerified(imported); }
+  private AceIdSession importVerified(AceIdSession imported) {
+    Map<String, Object> claims = verifyIdToken(imported.tokens().idToken(), imported.tokens().accessToken(), null, imported.nonce(), false, null, false);
     if (!imported.user().sub().equals(ModelSupport.string(claims, "sub"))) throw AceIdException.token("Imported user subject mismatch");
     if (imported.nonce() != null && !imported.nonce().equals(ModelSupport.string(claims, "nonce"))) throw AceIdException.token("Imported nonce mismatch");
     if (imported.sid() != null && !imported.sid().equals(ModelSupport.string(claims, "sid"))) throw AceIdException.token("Imported sid mismatch");
@@ -213,7 +213,7 @@ public class AceIdClient {
         cancellation.throwIfCancelled();
         AceIdTokens deviceTokens = tokens(payload, null);
         if (deviceTokens.idToken() == null) throw AceIdException.token("Token response is missing id_token");
-        Map<String, Object> claims = verifyIdToken(deviceTokens.idToken(), deviceTokens.accessToken(), null, null, false, null, true);
+        Map<String, Object> claims = verifyIdToken(deviceTokens.idToken(), deviceTokens.accessToken(), null, null, false, null, false);
         cancellation.throwIfCancelled();
         AceIdSession next = new AceIdSession(AceIdUser.fromClaims(claims), deviceTokens, null, ModelSupport.number(claims, "auth_time"), issuer, clientId, ModelSupport.string(claims, "sid"));
         saveSession(next); verifiedClaims = claims; state = new AceIdSessionState("authenticated", next, null);

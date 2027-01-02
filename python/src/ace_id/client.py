@@ -966,7 +966,6 @@ class AID:
         """
         imported_nonce: str | None = None
         imported_sid: str | None = None
-        require_hashes = isinstance(tokens, str)
         if isinstance(tokens, str):
             imported = parse_session_export(tokens)
             assert_session_export_tenant(imported, self._issuer, self._client_id)
@@ -987,7 +986,6 @@ class AID:
         claims = verify_id_token(
             id_token=tokens.id_token,
             access_token=tokens.access_token,
-            require_token_hashes=require_hashes,
             jwks_uri=jwks_uri,
             issuer=discovery["issuer"],
             audience=self._client_id,

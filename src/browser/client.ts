@@ -882,7 +882,7 @@ export class AID {
               discovery.id_token_signing_alg_values_supported,
               this.config.allowedSigningAlgorithms,
             ),
-            tokenHashes: { accessToken: tokens.accessToken, requireTokenHashes: true },
+            tokenHashes: { accessToken: tokens.accessToken },
           });
           if (combined.aborted || this.sessionEpoch !== epoch || this.destroyed) {
             throw new AIDAuthenticationError('Device authorization poll was cancelled before the session could be saved');
@@ -1036,13 +1036,7 @@ export class AID {
         this.config.allowedSigningAlgorithms,
       ),
       ...(importedNonce !== undefined ? { nonce: importedNonce, nonceRequired: false } : {}),
-      tokenHashes: {
-        accessToken: tokens.accessToken,
-        // Raw externally obtained tokens predate exportSession and may not have
-        // an at_hash. Exported envelopes are new in this version and require the
-        // binding so their access token cannot be substituted.
-        requireTokenHashes: typeof input === 'string',
-      },
+      tokenHashes: { accessToken: tokens.accessToken },
     });
     const verifiedClaims = claims as AIDIdTokenClaims;
     if (user && user.sub !== verifiedClaims.sub) {
@@ -1258,7 +1252,7 @@ export class AID {
           this.config.allowedSigningAlgorithms,
         ),
         ...(transaction.maxAgeSeconds !== undefined ? { maxAgeSeconds: transaction.maxAgeSeconds } : {}),
-        tokenHashes: { accessToken: tokens.accessToken, authorizationCode: params.code, requireTokenHashes: true },
+        tokenHashes: { accessToken: tokens.accessToken, authorizationCode: params.code },
       });
       // A timeout/cancel can settle the popup while its network exchange is
       // still pending. Never let that late callback create a session afterward.
@@ -2030,7 +2024,7 @@ export class AID {
               discovery.id_token_signing_alg_values_supported,
               this.config.allowedSigningAlgorithms,
             ),
-            tokenHashes: { accessToken: tokens.accessToken, requireTokenHashes: true },
+            tokenHashes: { accessToken: tokens.accessToken },
           });
           if (typeof claims.sub !== 'string' || claims.sub !== session.user.sub) {
             throw new AIDTokenError('Refreshed ID token subject does not match the current session');

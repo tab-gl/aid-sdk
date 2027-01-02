@@ -134,7 +134,7 @@ module AceID
         form = { "grant_type" => "authorization_code", "code" => code, "redirect_uri" => @config.redirect_uri, "client_id" => @config.client_id, "code_verifier" => transaction["codeVerifier"] }
         tokens = Tokens.from_oauth(post_form(discovery["token_endpoint"], form))
         raise Errors::TokenError, "Token response is missing id_token" unless tokens.id_token
-        claims = verify_id_token(tokens.id_token, access_token: tokens.access_token, authorization_code: code, nonce: transaction["nonce"], nonce_required: true, max_age_seconds: transaction["maxAgeSeconds"], require_hashes: true)
+        claims = verify_id_token(tokens.id_token, access_token: tokens.access_token, authorization_code: code, nonce: transaction["nonce"], nonce_required: true, max_age_seconds: transaction["maxAgeSeconds"])
         next_session = Session.new(user: User.from_claims(claims), tokens: tokens, nonce: transaction["nonce"], auth_time: claims["auth_time"], issuer: @config.issuer, client_id: @config.client_id, sid: claims["sid"])
         save_session(next_session)
         emit("login", { session: next_session, method: "redirect" })
@@ -154,7 +154,7 @@ module AceID
       if raw
         imported = SessionExport.parse(raw)
         SessionExport.assert_tenant!(imported, @config.issuer, @config.client_id)
-        return import_verified(imported, require_hashes: true)
+        return import_verified(imported)
       end
       unless tokens.is_a?(Tokens) && tokens.id_token.is_a?(String) && !tokens.id_token.empty?
         raise Errors::ConfigurationError, "tokens with an id_token are required"
@@ -163,7 +163,7 @@ module AceID
         raise Errors::ConfigurationError, "user must be a User"
       end
       imported = Session.new(user: user, tokens: tokens, issuer: @config.issuer, client_id: @config.client_id)
-      import_verified(imported, require_hashes: false)
+      import_verified(imported)
     rescue JSON::ParserError, KeyError => e
       raise Errors::SessionError, "Invalid session export: #{e.class}"
     end
@@ -395,8 +395,8 @@ module AceID
       @storage.remove("aid:session")
       nil
     end
-    def import_verified(imported, require_hashes:)
-      claims = verify_id_token(imported.tokens.id_token, access_token: imported.tokens.access_token, nonce: imported.nonce, nonce_required: false, require_hashes: require_hashes)
+    def import_verified(imported)
+      claims = verify_id_token(imported.tokens.id_token, access_token: imported.tokens.access_token, nonce: imported.nonce, nonce_required: false)
       if imported.user && imported.user.sub != claims["sub"]
         raise Errors::TokenError, "Imported user subject mismatch"
       end

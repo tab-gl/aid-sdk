@@ -91,6 +91,21 @@ describe('roadmap protocol core', () => {
     expect(result.user.sub).toBe('user-1');
   });
 
+  it('signs in and round-trips a session when the provider omits at_hash and c_hash', async () => {
+    fixture = await startOidcFixture({ omitTokenHashes: true });
+    const storage = new MemoryStorage();
+    storage.set('aid:transaction', JSON.stringify({
+      state: 'expected-state', nonce: 'nonce-1', codeVerifier: 'v'.repeat(43),
+      redirectUri: REDIRECT, createdAt: Date.now(),
+    }));
+    const config = { issuer: fixture.issuer, clientId: 'client-1', redirectUri: REDIRECT };
+    const aid = new AID({ ...config, storage });
+    await aid.handleCallback(`${REDIRECT}?code=abc&state=expected-state`);
+    await aid.refresh();
+    const restored = new AID({ ...config, storage: new MemoryStorage() });
+    await expect(restored.importSession(aid.exportSession())).resolves.toMatchObject({ user: { sub: 'user-1' } });
+  });
+
   it('maps login_required from a silent transaction to a typed authentication error', async () => {
     const storage = new MemoryStorage();
     storage.set('aid:transaction', JSON.stringify({

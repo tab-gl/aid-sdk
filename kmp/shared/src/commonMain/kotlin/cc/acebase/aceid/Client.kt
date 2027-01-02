@@ -100,7 +100,7 @@ open class AceIDClient(val config: AceIDConfig) {
             val form = linkedMapOf("grant_type" to "authorization_code", "code" to code, "redirect_uri" to (config.redirectUri ?: ""), "client_id" to config.clientId, "code_verifier" to (transaction["codeVerifier"] as String))
             val tokens = AceIDTokens.fromOAuth(postForm(discovery()["token_endpoint"] as String, form))
             val idToken = tokens.idToken ?: throw AceIDError.token("Token response is missing id_token")
-            val claims = verifyIdToken(idToken, tokens.accessToken, code, transaction["nonce"] as? String, true, (transaction["maxAgeSeconds"] as? Number)?.toLong(), true)
+            val claims = verifyIdToken(idToken, tokens.accessToken, code, transaction["nonce"] as? String, true, (transaction["maxAgeSeconds"] as? Number)?.toLong(), false)
             val next = AceIDSession(AceIDUser.fromClaims(claims), tokens, transaction["nonce"] as? String, (claims["auth_time"] as? Number)?.toLong(), config.issuer, config.clientId, claims["sid"] as? String)
             saveSession(next); verifiedClaims = claims; events.emit("login", mapOf("session" to next, "method" to "redirect")); state = AceIDSessionState("authenticated", next)
             return AceIDCallbackResult(next, transaction["returnTo"] as? String)
@@ -115,14 +115,14 @@ open class AceIDClient(val config: AceIDConfig) {
     @Suppress("UNCHECKED_CAST")
     fun importSession(raw: String): AceIDSession {
         val imported = AceIDSessionExport.parse(raw); AceIDSessionExport.assertTenant(imported, config.issuer, config.clientId)
-        return importVerified(imported, true)
+        return importVerified(imported)
     }
     fun importSession(tokens: AceIDTokens): AceIDSession {
         val claims = verifyIdToken(tokens.idToken ?: throw AceIDError.configuration("ID token is required"), tokens.accessToken, null, null, false, null, false)
-        return importVerified(AceIDSession(AceIDUser.fromClaims(claims), tokens, issuer = config.issuer, clientId = config.clientId, sid = claims["sid"] as? String), false)
+        return importVerified(AceIDSession(AceIDUser.fromClaims(claims), tokens, issuer = config.issuer, clientId = config.clientId, sid = claims["sid"] as? String))
     }
-    private fun importVerified(imported: AceIDSession, requireHashes: Boolean): AceIDSession {
-        val claims = verifyIdToken(imported.tokens.idToken ?: throw AceIDError.token("ID token is required"), imported.tokens.accessToken, null, imported.nonce, false, null, requireHashes)
+    private fun importVerified(imported: AceIDSession): AceIDSession {
+        val claims = verifyIdToken(imported.tokens.idToken ?: throw AceIDError.token("ID token is required"), imported.tokens.accessToken, null, imported.nonce, false, null, false)
         if (imported.user.sub != claims["sub"] as? String) throw AceIDError.token("Imported user subject mismatch")
         if (imported.nonce != null && imported.nonce != claims["nonce"] as? String) throw AceIDError.token("Imported nonce mismatch")
         if (imported.sid != null && imported.sid != claims["sid"] as? String) throw AceIDError.token("Imported sid mismatch")
@@ -196,7 +196,7 @@ open class AceIDClient(val config: AceIDConfig) {
                 cancellation?.throwIfCancelled()
                 val tokens = AceIDTokens.fromOAuth(payload)
                 val idToken = tokens.idToken ?: throw AceIDError.token("Token response is missing id_token")
-                val claims = verifyIdToken(idToken, tokens.accessToken, null, null, false, null, true)
+                val claims = verifyIdToken(idToken, tokens.accessToken, null, null, false, null, false)
                 cancellation?.throwIfCancelled()
                 val next = AceIDSession(AceIDUser.fromClaims(claims), tokens, authTime = (claims["auth_time"] as? Number)?.toLong(), issuer = config.issuer, clientId = config.clientId, sid = claims["sid"] as? String)
                 saveSession(next); verifiedClaims = claims; state = AceIDSessionState("authenticated", next)

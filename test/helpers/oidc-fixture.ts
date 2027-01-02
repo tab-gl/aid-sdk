@@ -12,6 +12,8 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
  * endpoints over a real loopback HTTP server, which is exempt from the SDK's HTTPS rule.
  */
 export interface OidcFixtureOptions {
+  /** Issue ID tokens without at_hash/c_hash, as many providers do. */
+  omitTokenHashes?: boolean;
   clientId?: string;
   nonce?: string;
   kid?: string;
@@ -245,7 +247,7 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
             const accessToken = `device-access-${generation}`;
             send({
               access_token: accessToken,
-              id_token: await signIdToken({ nonce: nonceOverride ?? nonce, at_hash: tokenHash(accessToken) }),
+              id_token: await signIdToken({ nonce: nonceOverride ?? nonce, ...(options.omitTokenHashes ? {} : { at_hash: tokenHash(accessToken) }) }),
               refresh_token: `device-refresh-${generation}`,
               token_type: options.deviceTokenType ?? 'Bearer',
               scope: 'openid profile email',
@@ -298,8 +300,8 @@ export async function startOidcFixture(options: OidcFixtureOptions = {}): Promis
             access_token: accessToken,
             id_token: await signIdToken({
               nonce: nonceOverride ?? issuedCode?.nonce ?? nonce,
-              at_hash: tokenHash(accessToken),
-              ...(code ? { c_hash: tokenHash(code) } : {}),
+              ...(options.omitTokenHashes ? {} : { at_hash: tokenHash(accessToken) }),
+              ...(code && !options.omitTokenHashes ? { c_hash: tokenHash(code) } : {}),
             }),
             refresh_token: `refresh-${generation}`,
             token_type: 'Bearer',

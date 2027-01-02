@@ -43,7 +43,7 @@ jobs:
           gradle --no-daemon check --console=plain > /tmp/aid-jvm-gradle.log 2>&1
           status=$?
           if [ "$status" -ne 0 ]; then
-            tail -20 /tmp/aid-jvm-gradle.log | while IFS= read -r line; do
+            grep -Ei 'what went wrong|execution failed|could not|exception|error|failed|junit|test framework|no tests' /tmp/aid-jvm-gradle.log | tail -10 | while IFS= read -r line; do
               printf '::error::%s\n' "$line"
             done
           fi

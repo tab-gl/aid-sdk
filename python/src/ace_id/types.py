@@ -152,6 +152,7 @@ class AIDSession:
     auth_time: int | None = None
     issuer: str | None = None
     client_id: str | None = None
+    sid: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -166,6 +167,8 @@ class AIDSession:
             out["issuer"] = self.issuer
         if self.client_id is not None:
             out["clientId"] = self.client_id
+        if self.sid is not None:
+            out["sid"] = self.sid
         return out
 
     @classmethod
@@ -177,6 +180,7 @@ class AIDSession:
             auth_time=data.get("authTime"),
             issuer=data.get("issuer"),
             client_id=data.get("clientId"),
+            sid=data.get("sid"),
         )
 
 @dataclass
@@ -199,6 +203,8 @@ class AIDAuthorizationOptions:
     max_age: int | None = None
     acr_values: Sequence[str] | None = None
     ui_locales: Sequence[str] | None = None
+    claims: dict[str, Any] | None = None
+    response_mode: Literal["query", "form_post"] | None = None
     additional_parameters: dict[str, str] | None = None
     return_to: str | None = None
 
@@ -242,6 +248,21 @@ class AIDSessionInfo:
     expiring_soon: bool = False
 
 @dataclass
+class AIDIntrospectionResult:
+    active: bool
+    sub: str | None = None
+    client_id: str | None = None
+    scope: str | None = None
+    iss: str | None = None
+    token_type: str | None = None
+    username: str | None = None
+    aud: str | list[str] | None = None
+    exp: float | None = None
+    iat: float | None = None
+    nbf: float | None = None
+
+
+@dataclass
 class AIDConfigCheck:
     name: str
     status: AIDCheckStatus
@@ -275,16 +296,22 @@ class AIDConfig:
     unknown_expiry_refresh_interval_ms: int = 60_000
     refresh_ahead_seconds: int = 120
     dpop: bool = False
+    persist_dpop_key: bool = False
+    dpop_key_persistence: Any | None = None
 
 @dataclass
 class AIDServerConfig:
     issuer: str
     client_id: str
-    client_secret: str
+    client_secret: str | None = None
+    client_assertion: dict[str, Any] | None = None
     scope: str = "openid profile email"
     request_timeout_s: float = 10.0
     max_retries: int = 2
     debug: bool = False
     logger: Callable[[Any], None] | None = None
     allowed_signing_algorithms: Sequence[str] | None = None
+    clock_skew_seconds: int = 60
     dpop: bool = False
+    persist_dpop_key: bool = False
+    dpop_key_persistence: Any | None = None

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCodeChallenge, createCodeVerifier } from '../src/browser/pkce.js';
+import { base64UrlDecode, base64UrlEncode } from '../src/core/base64url.js';
 
 describe('PKCE', () => {
   it('produces verifiers within RFC 7636 bounds', () => {
@@ -24,5 +25,16 @@ describe('PKCE', () => {
   it('rejects verifier lengths outside 43..128', async () => {
     await expect(createCodeChallenge('short')).rejects.toThrow(RangeError);
     await expect(createCodeChallenge('x'.repeat(129))).rejects.toThrow(RangeError);
+  });
+
+  it('decodes only canonical base64url values', () => {
+    expect(base64UrlEncode(base64UrlDecode('Zg'))).toBe('Zg');
+    expect(base64UrlEncode(base64UrlDecode('Zg=='))).toBe('Zg');
+    expect(base64UrlEncode(base64UrlDecode('Zm8='))).toBe('Zm8');
+    expect(() => base64UrlDecode('Zh')).toThrow(/non-canonical/);
+    expect(() => base64UrlDecode('Zg=')).toThrow(/padding/);
+    expect(() => base64UrlDecode('Zm9v====')).toThrow(/padding/);
+    expect(() => base64UrlDecode('Zg===' )).toThrow(/padding/);
+    expect(() => base64UrlDecode('Zg+')).toThrow(/invalid/);
   });
 });

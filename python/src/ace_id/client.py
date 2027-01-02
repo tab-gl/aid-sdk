@@ -21,6 +21,8 @@ from .device import (
 )
 from .dpop import (
     DpopKeyPair,
+    DpopNonceCache,
+    DpopNonceTransport,
     authorization_scheme,
     create_dpop_key_pair,
     create_dpop_proof,
@@ -34,6 +36,7 @@ from .errors import (
     AIDError,
     AIDNetworkError,
     AIDProfileError,
+    AIDSessionError,
     AIDStorageError,
     AIDTokenError,
 )
@@ -47,6 +50,9 @@ from .http import (
     is_retryable_status,
     request_with_retry,
 )
+from .client_assertion import CLIENT_ASSERTION_TYPE, create_client_assertion
+from .introspection import parse_introspection_response
+from .logout import LogoutTokenReplayCache, verify_logout_token
 from .jwt import (
     DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
     JwksCache,
@@ -57,6 +63,7 @@ from .logging import create_logger
 from .pkce import create_code_challenge, create_code_verifier, random_string
 from .redirect import (
     assert_callback_url,
+    callback_url_from_form_post,
     is_secure_url,
     normalize_issuer,
     normalize_return_to,
@@ -64,6 +71,7 @@ from .redirect import (
     url_origin,
     validate_post_logout_redirect,
 )
+from .session_export import assert_session_export_tenant, parse_session_export, serialize_session_export
 from .session import (
     derive_session_state,
     introspect_session,
@@ -77,6 +85,7 @@ from .types import (
     AIDConfig,
     AIDConfigCheck,
     AIDConfigReport,
+    AIDIntrospectionResult,
     AIDServerConfig,
     AIDSession,
     AIDSessionInfo,
@@ -120,6 +129,8 @@ _RESERVED_AUTH_PARAMS = frozenset(
         "max_age",
         "acr_values",
         "ui_locales",
+        "claims",
+        "response_mode",
     }
 )
 _ASYMMETRIC_ALG = re.compile(r"^(?:(?:RS|PS|ES)\d{3}|EdDSA)$")
@@ -305,6 +316,20 @@ def _normalize_auth_options(options: AIDAuthorizationOptions | None) -> dict[str
         out["max_age"] = str(options.max_age)
     add_list("acr_values", options.acr_values)
     add_list("ui_locales", options.ui_locales)
+    if options.claims is not None:
+        if not isinstance(options.claims, dict):
+            raise AIDConfigurationError("claims must be a JSON object")
+        try:
+            encoded = json.dumps(options.claims, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise AIDConfigurationError("claims must be a finite JSON object", cause=exc) from exc
+        if len(encoded.encode("utf-8")) > 16 * 1024:
+            raise AIDConfigurationError("claims exceeds the 16 KiB authorization-request limit")
+        out["claims"] = encoded
+    if options.response_mode is not None:
+        if options.response_mode not in ("query", "form_post"):
+            raise AIDConfigurationError("response_mode must be query or form_post")
+        out["response_mode"] = options.response_mode
     if options.additional_parameters:
         for k, v in options.additional_parameters.items():
             if not _PARAM_NAME.match(k) or k.lower() in _RESERVED_AUTH_PARAMS:
@@ -444,6 +469,14 @@ class AID:
         self._refresh_ahead_seconds = config.refresh_ahead_seconds
         self._dpop = config.dpop
         self._dpop_key_pair: DpopKeyPair | None = None
+        self._dpop_key_persistence = config.dpop_key_persistence
+        self._persist_dpop_key = config.persist_dpop_key or config.dpop_key_persistence is not None
+        self._dpop_nonces = DpopNonceCache()
+        self._dpop_storage_key = f"{config.storage_key_prefix}:dpop:{self._issuer}:{self._client_id}"
+        if config.persist_dpop_key and self._dpop_key_persistence is None:
+            raise AIDConfigurationError("persist_dpop_key requires dpop_key_persistence")
+        if self._dpop:
+            self._transport = DpopNonceTransport(transport, self._get_dpop_key_pair, self._dpop_nonces)
         self._device_poll_active = False
         self._device_poll_cancel = threading.Event()
         self._proactive_timer: threading.Timer | None = None
@@ -482,6 +515,9 @@ class AID:
             tx["maxAgeSeconds"] = options.max_age
         if return_to is not None:
             tx["returnTo"] = return_to
+        prompt_values = [options.prompt] if options and isinstance(options.prompt, str) else list(options.prompt or ()) if options else []
+        if "none" in prompt_values:
+            tx["silent"] = True
 
         parsed_auth = urlsplit(discovery["authorization_endpoint"])
         query_items = dict(parse_qsl(parsed_auth.query, keep_blank_values=True))
@@ -542,6 +578,27 @@ class AID:
             code_challenge=code_challenge,
         )
 
+    def sign_in_silently(self, options: AIDAuthorizationOptions | None = None) -> AIDAuthorizationRequest:
+        """Start prompt=none re-authentication with typed interaction errors."""
+        if options is not None and options.prompt is not None:
+            raise AIDConfigurationError("sign_in_silently manages prompt=none itself")
+        silent_options = AIDAuthorizationOptions(
+            prompt="none",
+            login_hint=options.login_hint if options else None,
+            max_age=options.max_age if options else None,
+            acr_values=options.acr_values if options else None,
+            ui_locales=options.ui_locales if options else None,
+            claims=options.claims if options else None,
+            response_mode=options.response_mode if options else None,
+            additional_parameters=options.additional_parameters if options else None,
+            return_to=options.return_to if options else None,
+        )
+        return self.create_authorization_request(silent_options)
+
+    def handle_callback_form_post(self, body: str | dict[str, str]) -> AIDCallbackResult:
+        """Validate and process an application/x-www-form-urlencoded callback."""
+        return self.handle_callback(callback_url_from_form_post(body, self._redirect_uri))
+
     def handle_callback(self, callback_url: str) -> AIDCallbackResult:
         """Validate callback, exchange code with PKCE verifier, verify ID token, store session."""
         assert_callback_url(
@@ -570,7 +627,16 @@ class AID:
                 raise AIDCallbackError("OAuth state mismatch in the provider error response")
             self._clear_transaction_for_state(tx["state"])
             suffix = f" — {params.error_description}" if params.error_description else ""
-            err = AIDCallbackError(f"Authorization error: {params.error}{suffix}")
+            if tx.get("silent") is True and params.error in {
+                "login_required", "interaction_required", "account_selection_required", "consent_required",
+                "request_uri_not_supported", "request_not_supported", "invalid_request_object",
+            }:
+                err = AIDAuthenticationError(
+                    f"Silent authorization failed: {params.error}{suffix}",
+                    details={"reason": params.error, "oauthError": params.error},
+                )
+            else:
+                err = AIDCallbackError(f"Authorization error: {params.error}{suffix}")
             self._emit_event("error", {"operation": "callback", "error": err})
             raise err
 
@@ -622,6 +688,8 @@ class AID:
 
             claims = verify_id_token(
                 id_token=tokens.id_token,
+                access_token=tokens.access_token,
+                authorization_code=params.code,
                 jwks_uri=jwks_uri,
                 issuer=discovery["issuer"],
                 audience=self._client_id,
@@ -645,6 +713,7 @@ class AID:
                     auth_time=int(auth_time) if isinstance(auth_time, (int, float)) and not isinstance(auth_time, bool) else None,
                     issuer=self._issuer,
                     client_id=self._client_id,
+                    sid=claims.get("sid") if isinstance(claims.get("sid"), str) else None,
                 )
                 self._verified_claims_cache = (tokens.id_token, dict(claims))
             self._save_session(session, force=True)
@@ -803,6 +872,7 @@ class AID:
                         raise AIDTokenError('Token response is missing "id_token"')
                     claims = verify_id_token(
                         id_token=tokens.id_token,
+                        access_token=tokens.access_token,
                         jwks_uri=jwks_uri,
                         issuer=discovery["issuer"],
                         audience=self._client_id,
@@ -828,6 +898,7 @@ class AID:
                             else None,
                             issuer=self._issuer,
                             client_id=self._client_id,
+                            sid=claims.get("sid") if isinstance(claims.get("sid"), str) else None,
                         )
                         self._verified_claims_cache = (tokens.id_token, dict(claims))
                     self._save_session(session, force=True)
@@ -878,16 +949,31 @@ class AID:
             self._device_poll_cancel.set()
             return True
 
-    def import_session(
-        self, tokens: AIDTokens, user: AIDUser | None = None
-    ) -> AIDSession:
-        """Adopt tokens obtained outside the SDK (device grant, native SSO, migration).
+    def export_session(self) -> str:
+        """Export the current session in a versioned, credential-bearing envelope."""
+        session = self.get_session()
+        if session is None:
+            raise AIDSessionError("No session is available to export")
+        return serialize_session_export(session)
 
-        The ``id_token`` is verified against the issuer JWKS and refused when
-        its ``aud`` is not this client. The session is stored through the
-        normal path so it survives a restart. When ``user`` is omitted, the
-        user is derived from the verified claims.
+    def import_session(
+        self, tokens: AIDTokens | str, user: AIDUser | None = None
+    ) -> AIDSession:
+        """Verify and adopt raw tokens or an exported session envelope.
+
+        Raw tokens retain the legacy compatibility behavior. Exported envelopes
+        additionally require ``at_hash`` and bind nonce, sid and tenant fields.
         """
+        imported_nonce: str | None = None
+        imported_sid: str | None = None
+        require_hashes = isinstance(tokens, str)
+        if isinstance(tokens, str):
+            imported = parse_session_export(tokens)
+            assert_session_export_tenant(imported, self._issuer, self._client_id)
+            tokens = imported.tokens
+            user = imported.user
+            imported_nonce = imported.nonce
+            imported_sid = imported.sid
         if not isinstance(tokens, AIDTokens) or not tokens.access_token:
             raise AIDConfigurationError("import_session requires tokens with an access_token")
         if not tokens.id_token:
@@ -900,10 +986,12 @@ class AID:
             )
         claims = verify_id_token(
             id_token=tokens.id_token,
+            access_token=tokens.access_token,
+            require_token_hashes=require_hashes,
             jwks_uri=jwks_uri,
             issuer=discovery["issuer"],
             audience=self._client_id,
-            nonce=None,
+            nonce=imported_nonce,
             nonce_required=False,
             clock_tolerance_seconds=self._clock_skew_seconds,
             algorithms=resolve_signing_algorithms(
@@ -913,15 +1001,21 @@ class AID:
         )
         if user is not None and user.sub != claims.get("sub"):
             raise AIDTokenError("Imported user subject does not match the ID token subject")
+        if imported_nonce is not None and claims.get("nonce") != imported_nonce:
+            raise AIDTokenError("Exported session nonce does not match the ID token")
+        if imported_sid is not None and claims.get("sid") != imported_sid:
+            raise AIDTokenError("Exported session identifier does not match the ID token")
         auth_time = claims.get("auth_time")
         session = AIDSession(
-            user=user if user is not None else user_from_claims(claims),
+            user=user_from_claims(claims),
             tokens=tokens,
+            nonce=imported_nonce,
             auth_time=int(auth_time)
             if isinstance(auth_time, (int, float)) and not isinstance(auth_time, bool)
             else None,
             issuer=self._issuer,
             client_id=self._client_id,
+            sid=claims.get("sid") if isinstance(claims.get("sid"), str) else imported_sid,
         )
         with self._lock:
             self._verified_claims_cache = (tokens.id_token, dict(claims))
@@ -934,13 +1028,24 @@ class AID:
 
     def _get_dpop_key_pair(self) -> DpopKeyPair:
         with self._lock:
-            if self._dpop_key_pair is None:
-                self._dpop_key_pair = create_dpop_key_pair()
-            return self._dpop_key_pair
+            if self._dpop_key_pair is not None:
+                return self._dpop_key_pair
+            if self._dpop_key_persistence is not None and self._persist_dpop_key:
+                persisted = self._dpop_key_persistence.load(self._dpop_storage_key)
+                if persisted is not None:
+                    self._dpop_key_pair = persisted
+                    return persisted
+            created = create_dpop_key_pair()
+            if self._dpop_key_persistence is not None and self._persist_dpop_key:
+                self._dpop_key_persistence.save(self._dpop_storage_key, created)
+            self._dpop_key_pair = created
+            return created
 
-    def _dpop_proof(self, http_method: str, http_url: str) -> str:
+    def _dpop_proof(self, http_method: str, http_url: str, nonce: str | None = None) -> str:
+        effective_nonce = nonce or self._dpop_nonces.get(http_url)
         return create_dpop_proof(
-            self._get_dpop_key_pair(), http_method=http_method, http_url=http_url
+            self._get_dpop_key_pair(), http_method=http_method, http_url=http_url,
+            nonce=effective_nonce,
         )
 
     def _dpop_headers(self, http_method: str, http_url: str) -> dict[str, str]:
@@ -1088,6 +1193,7 @@ class AID:
             raise AIDDiscoveryError('Discovery document is missing "jwks_uri"')
         claims = verify_id_token(
             id_token=session.tokens.id_token,
+            access_token=session.tokens.access_token,
             jwks_uri=jwks_uri,
             issuer=discovery["issuer"],
             audience=self._client_id,
@@ -1489,6 +1595,7 @@ class AID:
                 raise AIDDiscoveryError('Discovery document is missing "jwks_uri"')
             claims = verify_id_token(
                 id_token=tokens.id_token,
+                access_token=tokens.access_token,
                 jwks_uri=jwks_uri,
                 issuer=discovery["issuer"],
                 audience=self._client_id,
@@ -1514,7 +1621,9 @@ class AID:
             if self._session_epoch != epoch:
                 raise AIDAuthenticationError("Session ended while the token refresh was in progress")
 
-        refreshed = AIDSession(user=user, tokens=tokens, nonce=session.nonce, auth_time=auth_time)
+        refreshed = AIDSession(
+            user=user, tokens=tokens, nonce=session.nonce, auth_time=auth_time, sid=session.sid
+        )
         self._save_session(refreshed)
         rotated = bool(tokens.refresh_token and tokens.refresh_token != prev_rt)
         self._emit_event("refresh", {"session": refreshed, "rotated": rotated})
@@ -1578,6 +1687,7 @@ class AID:
             auth_time=session.auth_time,
             issuer=self._issuer,
             client_id=self._client_id,
+            sid=session.sid,
         )
         if not force:
             existing = self.get_session()
@@ -1734,8 +1844,12 @@ class AIDServer:
     ) -> None:
         if not isinstance(config.client_id, str) or not config.client_id.strip():
             raise AIDConfigurationError("config.client_id is required")
-        if not isinstance(config.client_secret, str) or not config.client_secret:
-            raise AIDConfigurationError("config.client_secret is required")
+        if not config.client_assertion and (not isinstance(config.client_secret, str) or not config.client_secret):
+            raise AIDConfigurationError("config.client_secret or config.client_assertion is required")
+        if config.client_assertion is not None and not isinstance(config.client_assertion, dict):
+            raise AIDConfigurationError("config.client_assertion must be a configuration object")
+        if config.client_assertion is not None and not {"private_key", "algorithm"}.issubset(config.client_assertion):
+            raise AIDConfigurationError("config.client_assertion requires private_key and algorithm")
         if config.request_timeout_s <= 0:
             raise AIDConfigurationError("request_timeout_s must be positive")
         if not (0 <= config.max_retries <= 5):
@@ -1744,6 +1858,8 @@ class AIDServer:
         self._issuer = normalize_issuer(config.issuer)
         self._client_id = config.client_id
         self._client_secret = config.client_secret
+        self._client_assertion = config.client_assertion
+        self._clock_skew_seconds = config.clock_skew_seconds
         self._scope = config.scope
         self._timeout_s = config.request_timeout_s
         self._allowed_algs = tuple(
@@ -1762,21 +1878,64 @@ class AIDServer:
         )
         self._dpop = config.dpop
         self._dpop_key_pair: DpopKeyPair | None = None
+        self._dpop_key_persistence = config.dpop_key_persistence
+        self._persist_dpop_key = config.persist_dpop_key or config.dpop_key_persistence is not None
+        self._dpop_nonces = DpopNonceCache()
+        self._dpop_storage_key = f"dpop:{self._issuer}:{self._client_id}"
+        if config.persist_dpop_key and self._dpop_key_persistence is None:
+            raise AIDConfigurationError("persist_dpop_key requires dpop_key_persistence")
+        if self._dpop:
+            self._transport = DpopNonceTransport(transport, self._get_dpop_key_pair, self._dpop_nonces)
+        self._logout_replay = LogoutTokenReplayCache()
+
+    def _get_dpop_key_pair(self) -> DpopKeyPair:
+        if self._dpop_key_pair is not None:
+            return self._dpop_key_pair
+        if self._dpop_key_persistence is not None and self._persist_dpop_key:
+            persisted = self._dpop_key_persistence.load(self._dpop_storage_key)
+            if persisted is not None:
+                self._dpop_key_pair = persisted
+                return persisted
+        created = create_dpop_key_pair()
+        if self._dpop_key_persistence is not None and self._persist_dpop_key:
+            self._dpop_key_persistence.save(self._dpop_storage_key, created)
+        self._dpop_key_pair = created
+        return created
 
     def _dpop_headers(self, http_method: str, http_url: str) -> dict[str, str]:
         if not self._dpop:
             return {}
-        if self._dpop_key_pair is None:
-            self._dpop_key_pair = create_dpop_key_pair()
+        nonce = self._dpop_nonces.get(http_url)
         return {
             "DPoP": create_dpop_proof(
-                self._dpop_key_pair, http_method=http_method, http_url=http_url
+                self._get_dpop_key_pair(), http_method=http_method, http_url=http_url, nonce=nonce
             )
         }
 
-    def _basic_header(self) -> str:
+    def _basic_header(self, endpoint: str | None = None) -> str:
+        if self._client_assertion or not isinstance(self._client_secret, str) or not self._client_secret:
+            raise AIDConfigurationError("HTTP Basic client authentication requires client_secret")
         raw = f"{self._client_id}:{self._client_secret}".encode("utf-8")
         return f"Basic {base64.b64encode(raw).decode('ascii')}"
+
+    def _apply_client_auth(self, form: dict[str, str], endpoint: str) -> dict[str, str]:
+        """Apply Basic or private_key_jwt credentials to one token request."""
+        if not self._client_assertion:
+            return {"Authorization": self._basic_header(endpoint)}
+        assertion = create_client_assertion(
+            self._client_id,
+            private_key=self._client_assertion["private_key"],
+            algorithm=self._client_assertion["algorithm"],
+            audience=endpoint,
+            key_id=self._client_assertion.get("key_id"),
+            lifetime_seconds=self._client_assertion.get("lifetime_seconds", 300),
+        )
+        form.update({
+            "client_id": self._client_id,
+            "client_assertion_type": CLIENT_ASSERTION_TYPE,
+            "client_assertion": assertion,
+        })
+        return {}
 
     def discovery(self) -> dict[str, Any]:
         return self._discovery.get(self._issuer)
@@ -1832,13 +1991,11 @@ class AIDServer:
         form = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri}
         if code_verifier:
             form["code_verifier"] = code_verifier
+        auth_headers = self._apply_client_auth(form, doc["token_endpoint"])
         resp, payload = _post_form_json(
             doc["token_endpoint"],
             form,
-            headers={
-                "Authorization": self._basic_header(),
-                **self._dpop_headers("POST", doc["token_endpoint"]),
-            },
+            headers={**auth_headers, **self._dpop_headers("POST", doc["token_endpoint"])},
             timeout_s=self._timeout_s,
             error_message="Token endpoint request failed",
             transport=self._transport,
@@ -1853,6 +2010,9 @@ class AIDServer:
         nonce_required: bool = True,
         clock_tolerance_seconds: int = 60,
         max_age_seconds: int | None = None,
+        access_token: str | None = None,
+        authorization_code: str | None = None,
+        require_token_hashes: bool = False,
     ) -> AIDUser:
         if not isinstance(id_token, str) or not id_token:
             raise AIDTokenError("An id_token is required for verification")
@@ -1862,6 +2022,9 @@ class AIDServer:
             raise AIDDiscoveryError('Discovery document is missing "jwks_uri"')
         claims = verify_id_token(
             id_token=id_token,
+            access_token=access_token,
+            authorization_code=authorization_code,
+            require_token_hashes=require_token_hashes,
             jwks_uri=jwks_uri,
             issuer=doc["issuer"],
             audience=self._client_id,
@@ -1886,13 +2049,11 @@ class AIDServer:
         form = {"grant_type": "refresh_token", "refresh_token": refresh_token}
         if scope:
             form["scope"] = scope
+        auth_headers = self._apply_client_auth(form, doc["token_endpoint"])
         resp, payload = _post_form_json(
             doc["token_endpoint"],
             form,
-            headers={
-                "Authorization": self._basic_header(),
-                **self._dpop_headers("POST", doc["token_endpoint"]),
-            },
+            headers={**auth_headers, **self._dpop_headers("POST", doc["token_endpoint"])},
             timeout_s=self._timeout_s,
             error_message="Token refresh request failed",
             transport=self._transport,
@@ -1932,3 +2093,73 @@ class AIDServer:
         if not isinstance(payload.get("sub"), str) or not payload["sub"]:
             raise AIDAuthenticationError('UserInfo response is missing "sub"')
         return user_from_claims(payload)
+
+    def introspect_token(
+        self, token: str, *, token_type_hint: str | None = None
+    ) -> AIDIntrospectionResult:
+        """Introspect a token using RFC 7662 and this client's credentials."""
+        if not isinstance(token, str) or not token:
+            raise AIDConfigurationError("token is required for introspection")
+        doc = self.discovery()
+        endpoint = doc.get("introspection_endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            raise AIDDiscoveryError('Discovery document is missing "introspection_endpoint"')
+        form = {"token": token}
+        if token_type_hint:
+            form["token_type_hint"] = token_type_hint
+        auth_headers = self._apply_client_auth(form, endpoint)
+        resp, payload = _post_form_json(
+            endpoint,
+            form,
+            headers={**auth_headers, **self._dpop_headers("POST", endpoint)},
+            timeout_s=self._timeout_s,
+            error_message="Token introspection request failed",
+            transport=self._transport,
+        )
+        return parse_introspection_response(payload, client_id=self._client_id)
+
+    def verify_logout_token(self, logout_token: str) -> dict[str, Any]:
+        """Verify an OIDC back-channel logout token and record its replay id."""
+        doc = self.discovery()
+        jwks_uri = doc.get("jwks_uri")
+        if not isinstance(jwks_uri, str) or not jwks_uri:
+            raise AIDDiscoveryError('Discovery document is missing "jwks_uri"')
+        payload = verify_logout_token(
+            logout_token,
+            jwks_uri=jwks_uri,
+            jwks_cache=self._jwks_cache,
+            issuer=doc["issuer"],
+            audience=self._client_id,
+            algorithms=resolve_signing_algorithms(
+                doc.get("id_token_signing_alg_values_supported"), self._allowed_algs
+            ),
+            clock_tolerance_seconds=self._clock_skew_seconds,
+        )
+        self._logout_replay.check_and_record(payload["jti"])
+        return payload
+
+    def handle_backchannel_logout(self, logout_token: str) -> dict[str, Any]:
+        return self.verify_logout_token(logout_token)
+
+    def revoke_token(self, token: str, *, token_type_hint: str | None = None) -> None:
+        """Revoke a token when the issuer advertises RFC 7009 support."""
+        if not isinstance(token, str) or not token:
+            raise AIDConfigurationError("token is required for revocation")
+        doc = self.discovery()
+        endpoint = doc.get("revocation_endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            raise AIDDiscoveryError('Discovery document is missing "revocation_endpoint"')
+        form = {"token": token}
+        if token_type_hint:
+            form["token_type_hint"] = token_type_hint
+        auth_headers = self._apply_client_auth(form, endpoint)
+        resp, _ = _post_form_json(
+            endpoint,
+            form,
+            headers={**auth_headers, **self._dpop_headers("POST", endpoint)},
+            timeout_s=self._timeout_s,
+            error_message="Token revocation request failed",
+            transport=self._transport,
+        )
+        if not 200 <= resp.status < 300:
+            raise AIDTokenError(f"Token revocation failed: HTTP {resp.status}")

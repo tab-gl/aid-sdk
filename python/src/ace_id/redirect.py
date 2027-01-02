@@ -6,7 +6,7 @@ import ipaddress
 import re
 from dataclasses import dataclass
 from typing import Sequence
-from urllib.parse import SplitResult, parse_qs, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, parse_qs, parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from .errors import AIDCallbackError, AIDConfigurationError, AIDDiscoveryError
 
@@ -22,6 +22,7 @@ _RAW_AUTHORITY_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]+)")
 _NUMERIC_IPV4_PART_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)$")
 _CANONICAL_OCTET_RE = re.compile(r"^(?:0|[1-9]\d{0,2})$")
 
+
 def _extract_raw_authority_host(raw_url: str) -> str | None:
     match = _RAW_AUTHORITY_RE.match(raw_url)
     if not match:
@@ -35,6 +36,7 @@ def _extract_raw_authority_host(raw_url: str) -> str | None:
     if ":" in authority:
         return authority.split(":", 1)[0]
     return authority
+
 
 def has_obfuscated_host_syntax(raw_url: str) -> bool:
     """Reject non-canonical IPv4 literals (octal, hex, single-int, <4-part), IPv6 zone IDs, and Unicode dots."""
@@ -56,6 +58,7 @@ def has_obfuscated_host_syntax(raw_url: str) -> bool:
         return True
     return any(not _CANONICAL_OCTET_RE.match(p) or int(p) > 255 for p in parts)
 
+
 def is_local_host(hostname: str | None) -> bool:
     if not hostname:
         return False
@@ -67,6 +70,7 @@ def is_local_host(hostname: str | None) -> bool:
         return ip.is_loopback
     except ValueError:
         return False
+
 
 def is_prohibited_internal_host(hostname: str | None) -> bool:
     """Block private, link-local, CGNAT, NAT64, multicast, unspecified, and cloud metadata hosts."""
@@ -117,6 +121,7 @@ def is_prohibited_internal_host(hostname: str | None) -> bool:
         or ip.is_reserved
     )
 
+
 def validate_resolved_host_addresses(hostname: str, addresses: Sequence[str]) -> None:
     """Validate DNS-resolved IP addresses to defeat server-side DNS-rebinding SSRF."""
     host_is_loopback = is_local_host(hostname)
@@ -130,6 +135,7 @@ def validate_resolved_host_addresses(hostname: str, addresses: Sequence[str]) ->
                 f'Non-loopback host "{hostname}" resolved to a loopback address'
             )
 
+
 def is_secure_url(parsed: SplitResult) -> bool:
     scheme = parsed.scheme.lower()
     if scheme == "https":
@@ -137,6 +143,7 @@ def is_secure_url(parsed: SplitResult) -> bool:
     if scheme == "http":
         return is_local_host(parsed.hostname)
     return False
+
 
 def url_origin(parsed: SplitResult) -> str:
     scheme = parsed.scheme.lower()
@@ -148,6 +155,7 @@ def url_origin(parsed: SplitResult) -> str:
     if port is not None and not default_port:
         return f"{scheme}://{host}:{port}"
     return f"{scheme}://{host}"
+
 
 def normalize_issuer(issuer: str) -> str:
     if not isinstance(issuer, str) or not issuer.strip():
@@ -179,6 +187,7 @@ def normalize_issuer(issuer: str) -> str:
     origin = url_origin(parsed)
     return f"{origin}{clean_path}" if clean_path else origin
 
+
 def normalize_return_to(
     return_to: str | None,
     redirect_uri: str,
@@ -202,6 +211,7 @@ def normalize_return_to(
     if url_origin(resolved) not in allowed:
         raise AIDConfigurationError("return_to must share the registered redirect URI origin")
     return urlunsplit(resolved)
+
 
 def validate_post_logout_redirect(
     target: str,
@@ -227,6 +237,7 @@ def validate_post_logout_redirect(
         )
     return urlunsplit(parsed)
 
+
 @dataclass
 class CallbackParams:
     code: str | None = None
@@ -234,6 +245,7 @@ class CallbackParams:
     error: str | None = None
     error_description: str | None = None
     iss: str | None = None
+
 
 def assert_callback_url(
     raw_url: str,
@@ -269,6 +281,32 @@ def assert_callback_url(
         if len(query.get(param, [])) > 1:
             raise AIDCallbackError(f'Callback URL contains duplicate "{param}" parameters')
     return parsed
+
+
+def callback_url_from_form_post(body: str | dict[str, str], redirect_uri: str) -> str:
+    """Convert a form_post response to a callback URL with strict pollution checks."""
+    if isinstance(body, str):
+        if len(body.encode("utf-8")) > 16 * 1024:
+            raise AIDCallbackError("form_post callback body exceeds the accepted size limit")
+        pairs = parse_qsl(body, keep_blank_values=True, strict_parsing=False)
+    elif isinstance(body, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in body.items()):
+        pairs = list(body.items())
+    else:
+        raise AIDCallbackError("form_post callback body must be form-encoded data")
+    if len(pairs) > 100 or len(urlencode(pairs).encode("utf-8")) > 16 * 1024:
+        raise AIDCallbackError("form_post callback body exceeds the accepted size or field limit")
+    names = [key for key, _ in pairs]
+    if len(names) != len(set(names)):
+        raise AIDCallbackError("form_post callback body contains duplicate parameters")
+    if any(key.lower() == "redirect_uri" for key in names):
+        raise AIDCallbackError("form_post must not contain a redirect_uri parameter")
+    registered = urlsplit(redirect_uri)
+    existing = {key for key, _ in parse_qsl(registered.query, keep_blank_values=True)}
+    if existing.intersection(names):
+        raise AIDCallbackError("form_post parameter collides with the redirect URI")
+    query = urlencode([*parse_qsl(registered.query, keep_blank_values=True), *pairs])
+    return urlunsplit((registered.scheme, registered.netloc, registered.path, query, ""))
+
 
 def parse_callback(url: str) -> CallbackParams:
     parsed = urlsplit(url)

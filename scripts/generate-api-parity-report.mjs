@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Generates (or verifies via `--check`) `docs/API-PARITY.md` strictly from
- * actual exported source symbols across TypeScript, Python, Go, Rust, Dart, and
- * PHP, plus the shared conformance vectors in `conformance/oidc-vectors.json`.
+ * actual exported source symbols across the existing SDKs plus source surface
+ * and shared-vector runners for Ruby, KMP, and JVM, plus the vectors in
+ * `conformance/oidc-vectors.json`.
  *
  * Never trusts README claims: every capability cell cites real symbols parsed
  * directly from the SDK entry points and client implementations.
@@ -336,6 +337,96 @@ function extractBloodSymbols() {
   return { exported, clientMethods, serverMethods };
 }
 
+function filesUnder(relPath, extension) {
+  const files = [];
+  const visit = (directory) => {
+    for (const entry of readdirSync(resolve(ROOT, directory), { withFileTypes: true })) {
+      const child = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) visit(child);
+      else if (entry.name.endsWith(extension)) files.push(child);
+    }
+  };
+  visit(relPath);
+  return files.sort();
+}
+
+function rubyClassMethods(relPath) {
+  const names = new Set();
+  let visible = true;
+  for (const line of read(relPath).split('\n')) {
+    if (/^ {4}private\b/.test(line)) visible = false;
+    if (!visible) continue;
+    const match = line.match(/^ {4}def\s+([a-z_]\w*[?!=]?)/);
+    if (match && match[1] !== 'initialize') names.add(match[1]);
+  }
+  return names;
+}
+
+function extractRubySymbols() {
+  const exported = new Set();
+  const clientMethods = rubyClassMethods('ruby/lib/ace_id/client.rb');
+  const serverMethods = rubyClassMethods('ruby/lib/ace_id/server_client.rb');
+  for (const file of filesUnder('ruby/lib', '.rb')) {
+    const src = read(file);
+    for (const match of src.matchAll(/^\s*(?:class|module)\s+([A-Z][A-Za-z0-9_]*)/gm)) {
+      exported.add(match[1]); exported.add(`AceID.${match[1]}`);
+    }
+    for (const match of src.matchAll(/^ {4}([A-Z][A-Z0-9_]*)\s*=/gm)) exported.add(match[1]);
+  }
+  for (const method of clientMethods) { exported.add(method); exported.add(`Client.${method}`); }
+  for (const method of serverMethods) { exported.add(method); exported.add(`ServerClient.${method}`); }
+  return { exported, clientMethods, serverMethods };
+}
+
+function kotlinClassMethods(relPath, className, nextTopLevel) {
+  const src = read(relPath);
+  const start = src.indexOf(`class ${className}`);
+  if (start === -1) return new Set();
+  const remainder = src.slice(start);
+  const end = nextTopLevel ? remainder.indexOf(nextTopLevel) : -1;
+  const body = end === -1 ? remainder : remainder.slice(0, end);
+  const names = new Set();
+  for (const match of body.matchAll(/^ {4}(?:open\s+)?fun\s+([A-Za-z_]\w*)/gm)) names.add(match[1]);
+  return names;
+}
+
+function extractKmpSymbols() {
+  const exported = new Set();
+  const clientMethods = kotlinClassMethods('kmp/shared/src/commonMain/kotlin/cc/acebase/aceid/Client.kt', 'AceIDClient');
+  const serverMethods = kotlinClassMethods('kmp/shared/src/commonMain/kotlin/cc/acebase/aceid/ServerClient.kt', 'AceIDServerClient', '\nobject ');
+  for (const file of [...filesUnder('kmp/shared/src/commonMain', '.kt'), ...filesUnder('kmp/jvm/src/jvmMain', '.kt')]) {
+    const src = read(file);
+    for (const match of src.matchAll(/^(?:data\s+)?(?:class|interface|object|typealias)\s+([A-Za-z_]\w*)/gm)) exported.add(match[1]);
+    for (const match of src.matchAll(/^(?:expect\s+|actual\s+)?fun\s+([A-Za-z_]\w*)/gm)) exported.add(match[1]);
+  }
+  for (const method of clientMethods) { exported.add(method); exported.add(`AceIDClient.${method}`); }
+  for (const method of serverMethods) { exported.add(method); exported.add(`AceIDServerClient.${method}`); }
+  return { exported, clientMethods, serverMethods };
+}
+
+function javaClassMethods(relPath, constructorName) {
+  const names = new Set();
+  for (const line of read(relPath).split('\n')) {
+    if (!/^  public\s/.test(line) || !line.includes('(')) continue;
+    const name = line.split('(')[0].match(/([A-Za-z_]\w*)\s*$/)?.[1];
+    if (name && name !== constructorName && !['if', 'for', 'while', 'switch', 'catch'].includes(name)) names.add(name);
+  }
+  return names;
+}
+
+function extractJvmSymbols() {
+  const exported = new Set();
+  const clientMethods = javaClassMethods('jvm/src/main/java/cc/acebase/aceid/AceIdClient.java', 'AceIdClient');
+  const serverMethods = javaClassMethods('jvm/src/main/java/cc/acebase/aceid/AceIdServerClient.java', 'AceIdServerClient');
+  for (const file of filesUnder('jvm/src/main/java', '.java')) {
+    const src = read(file);
+    for (const match of src.matchAll(/^public\s+(?:final\s+)?(?:class|interface|record|enum)\s+([A-Za-z_]\w*)/gm)) exported.add(match[1]);
+  }
+  for (const method of clientMethods) { exported.add(method); exported.add(`AceIdClient.${method}`); }
+  for (const method of serverMethods) { exported.add(method); exported.add(`AceIdServerClient.${method}`); }
+  return { exported, clientMethods, serverMethods };
+}
+
 const tsRoot = extractTsExports('src/index.ts');
 const tsReact = extractTsExports('src/react/index.ts');
 const tsServer = extractTsExports('src/server/index.ts');
@@ -394,6 +485,9 @@ const cSyms = extractCSymbols();
 const cAll = cSyms.exported;
 const bloodSyms = extractBloodSymbols();
 const bloodAll = bloodSyms.exported;
+const rubySyms = extractRubySymbols();
+const kmpSyms = extractKmpSymbols();
+const jvmSyms = extractJvmSymbols();
 
 const vectors = JSON.parse(read('conformance/oidc-vectors.json'));
 const vectorCounts = {
@@ -605,6 +699,9 @@ const RUNNERS = [
   { sdk: 'Zig', runner: 'zig/tests/conformance.zig', ci: '.github/workflows/zig.yml' },
   { sdk: 'C', runner: 'c/tests/sdk_test.c', ci: '.github/workflows/c.yml' },
   { sdk: 'Blood', runner: 'blood/src/conformance_tests.blood', ci: '.github/workflows/blood.yml' },
+  { sdk: 'Ruby', runner: 'ruby/test/protocol_test.rb', ci: '.github/workflows/ruby.yml' },
+  { sdk: 'KMP', runner: 'kmp/jvm/src/jvmTest/kotlin/cc/acebase/aceid/ProtocolTest.kt', ci: '.github/workflows/kmp.yml' },
+  { sdk: 'JVM', runner: 'jvm/src/test/java/cc/acebase/aceid/ProtocolTest.java', ci: '.github/workflows/jvm.yml' },
 ];
 
 const missingFailures = [];
@@ -628,8 +725,11 @@ for (const cap of CAPABILITIES) {
 for (const r of RUNNERS) {
   if (!existsSync(resolve(ROOT, r.runner))) {
     missingFailures.push(`Missing conformance runner: ${r.runner}`);
-  } else if (!read(r.runner).includes('oidc-vectors.json')) {
-    missingFailures.push(`Conformance runner ${r.runner} does not load conformance/oidc-vectors.json`);
+  } else {
+    const runnerSource = read(r.runner);
+    if (!runnerSource.includes('oidc-vectors.json') && !runnerSource.includes('RoadmapVectorTest.run()')) {
+      missingFailures.push(`Conformance runner ${r.runner} does not load conformance/oidc-vectors.json directly or through RoadmapVectorTest`);
+    }
   }
   if (!existsSync(resolve(ROOT, r.ci))) {
     missingFailures.push(`Missing CI workflow: ${r.ci}`);
@@ -660,12 +760,25 @@ const lines = [
   `| **Zig** | \`zig/src/*.zig\` (module \`ace_id\`) | ${zigSyms.exported.size} | ${zigSyms.clientMethods.size} | ${zigSyms.serverMethods.size} | \`zig/tests/conformance.zig\` |`,
   `| **C** | \`c/include/ace_id.h\` | ${cSyms.exported.size} | ${cSyms.clientMethods.size} | ${cSyms.serverMethods.size} | \`c/tests/sdk_test.c\` |`,
   `| **Blood** | \`blood/src/*.blood\` (package \`ace_id\`) | ${bloodSyms.exported.size} | ${bloodSyms.clientMethods.size} | ${bloodSyms.serverMethods.size} | \`blood/src/conformance_tests.blood\` |`,
+  `| **Ruby** | \`ruby/lib/ace_id.rb\` and \`ruby/lib/ace_id/\` | ${rubySyms.exported.size} | ${rubySyms.clientMethods.size} | ${rubySyms.serverMethods.size} | \`ruby/test/protocol_test.rb\` |`,
+  `| **KMP** | \`kmp/shared/src/commonMain/\` and \`kmp/jvm/src/jvmMain/\` | ${kmpSyms.exported.size} | ${kmpSyms.clientMethods.size} | ${kmpSyms.serverMethods.size} | \`kmp/jvm/src/jvmTest/kotlin/cc/acebase/aceid/ProtocolTest.kt\` |`,
+  `| **JVM** | \`jvm/src/main/java/\` | ${jvmSyms.exported.size} | ${jvmSyms.clientMethods.size} | ${jvmSyms.serverMethods.size} | \`jvm/src/test/java/cc/acebase/aceid/ProtocolTest.java\` |`,
   '',
   `_Note on mobile SDKs:_ Android/Kotlin and Java (\`android/\`) and iOS/Swift (\`Sources/AceID/\`) are released on coordinated version \`${vectors.version}\` with native browser-session OIDC flows and dedicated CI workflows (\`.github/workflows/android.yml\`, \`.github/workflows/ios.yml\`), and are intentionally tracked separately from the server/web shared-vector suite above. The Flutter package (\`flutter/\`) contains no protocol code: it calls the Dart SDK, so the Dart row covers it, and its own tests (\`.github/workflows/flutter.yml\`) cover the browser session, links and secure storage.`,
   '',
+  '### New SDK source surface and runner coverage',
+  '',
+  '| SDK | Source symbols | Client methods | Server methods | Shared-vector runner | CI |',
+  '| --- | ---: | ---: | ---: | --- | --- |',
+  `| Ruby | ${rubySyms.exported.size} | ${rubySyms.clientMethods.size} | ${rubySyms.serverMethods.size} | \`ruby/test/protocol_test.rb\` | \`.github/workflows/ruby.yml\` |`,
+  `| KMP (JVM target) | ${kmpSyms.exported.size} | ${kmpSyms.clientMethods.size} | ${kmpSyms.serverMethods.size} | \`kmp/jvm/src/jvmTest/kotlin/cc/acebase/aceid/ProtocolTest.kt\` | \`.github/workflows/kmp.yml\` |`,
+  `| JVM | ${jvmSyms.exported.size} | ${jvmSyms.clientMethods.size} | ${jvmSyms.serverMethods.size} | \`jvm/src/test/java/cc/acebase/aceid/ProtocolTest.java\` | \`.github/workflows/jvm.yml\` |`,
+  '',
+  'These rows verify source surface and shared-vector execution only. They do **not** claim full baseline or roadmap parity: capabilities absent from a new SDK remain release-blocking gaps in `docs/ROADMAP.md`.',
+  '',
   '## 2. Shared OIDC Conformance Vector Coverage (`conformance/oidc-vectors.json`)',
   '',
-  `Every Tier-1 SDK above executes the exact same **${totalVectors} protocol and security test vectors** from \`conformance/oidc-vectors.json\` (version \`${vectors.version}\`):`,
+  `Every SDK in the original nine-SDK matrix executes the exact same **${totalVectors} protocol and security test vectors** from \`conformance/oidc-vectors.json\` (version \`${vectors.version}\`). The new SDK rows above run their shared roadmap harnesses; full ${totalVectors}-vector coverage remains a release gate for those SDKs:`,
   '',
   '| Conformance Category | Vector Count | What It Proves |',
   '| --- | ---: | --- |',
@@ -726,7 +839,7 @@ if (CHECK_MODE) {
     console.error('docs/API-PARITY.md is out of date. Run: node scripts/generate-api-parity-report.mjs');
     process.exit(1);
   }
-  console.log(`API parity verified: ${CAPABILITIES.length} capabilities across ${RUNNERS.length} SDKs + ${totalVectors} shared conformance vectors.`);
+  console.log(`API parity verified: ${CAPABILITIES.length} capabilities across 9 existing SDKs, ${RUNNERS.length - 9} new SDK surface/runner rows, + ${totalVectors} shared conformance vectors.`);
 } else {
   writeFileSync(OUTPUT_PATH, report, 'utf8');
   console.log(`Wrote docs/API-PARITY.md (${CAPABILITIES.length} capabilities, ${totalVectors} shared conformance vectors).`);

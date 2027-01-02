@@ -1,7 +1,8 @@
-import { jwtVerify, type JWTPayload } from 'jose';
+import { createLocalJWKSet, jwtVerify, type JSONWebKeySet, type JWTPayload } from 'jose';
 import type { OIDCDiscoveryDocument } from './discovery.js';
 import { AIDTokenError } from './errors.js';
-import { clearJwksCache, jwksFor } from './jwks.js';
+import { clearJwksCache, fetchJwks, jwksFor } from './jwks.js';
+import { validateTokenHashes, type TokenHashOptions } from './token-hash.js';
 
 export { clearJwksCache, jwksCacheSize, jwksFor } from './jwks.js';
 
@@ -46,6 +47,12 @@ export interface VerifyIdTokenOptions {
   maxAgeSeconds?: number;
   /** Signing algorithms accepted for this token. Defaults to the asymmetric allowlist. */
   algorithms?: readonly string[];
+  /** Values returned with the ID token, used to verify at_hash and c_hash. */
+  tokenHashes?: TokenHashOptions;
+  /** Optional JWKS transport for proxies and hermetic tests. */
+  fetch?: typeof fetch;
+  /** Already retrieved JWKS; signature and claim checks remain mandatory. */
+  jwks?: JSONWebKeySet;
 }
 
 export interface VerifyIdTokenWithDiscoveryOptions
@@ -89,14 +96,19 @@ export async function verifyIdToken(opts: VerifyIdTokenOptions): Promise<JWTPayl
   const algorithms = resolveSigningAlgorithms(undefined, opts.algorithms ?? DEFAULT_ALLOWED_SIGNING_ALGORITHMS);
   let payload: JWTPayload;
   try {
-    const jwks = jwksFor(opts.jwksUri);
-    const { payload: verified } = await jwtVerify(opts.idToken, jwks, {
+    const jwks = opts.jwks
+      ? createLocalJWKSet(opts.jwks)
+      : opts.fetch
+        ? createLocalJWKSet(await fetchJwks(opts.jwksUri, { fetch: opts.fetch }))
+        : jwksFor(opts.jwksUri);
+    const { payload: verified, protectedHeader } = await jwtVerify(opts.idToken, jwks, {
       issuer: opts.issuer,
       audience: opts.audience,
       clockTolerance: opts.clockToleranceSeconds ?? 60,
       algorithms: [...algorithms],
     });
     payload = verified;
+    await validateTokenHashes(payload, protectedHeader, opts.tokenHashes);
   } catch (err) {
     if (err instanceof AIDTokenError) throw err;
     throw new AIDTokenError('ID token verification failed', err, undefined, {

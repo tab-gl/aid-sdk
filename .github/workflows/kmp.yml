@@ -1,0 +1,43 @@
+name: Kotlin Multiplatform SDK (JVM)
+
+on:
+  pull_request:
+    paths:
+      - 'kmp/**'
+      - 'conformance/**'
+      - '.github/workflows/kmp.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'kmp/**'
+      - 'conformance/**'
+      - '.github/workflows/kmp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  jvm:
+    name: KMP JVM 17
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
+        with:
+          gradle-version: '9.6.0'
+      - name: Run shared KMP/JVM protocol harness
+        working-directory: kmp
+        run: gradle --no-daemon check
+      - name: Verify Maven publication locally
+        working-directory: kmp
+        run: gradle --no-daemon publishToMavenLocal

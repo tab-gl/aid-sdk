@@ -241,6 +241,8 @@ export interface OIDCDiscoveryDocument {
   jwks_uri?: string;
   end_session_endpoint?: string;
   revocation_endpoint?: string;
+  /** RFC 7662 token introspection endpoint, when advertised. */
+  introspection_endpoint?: string;
   /** RFC 9126 pushed authorization request endpoint, when advertised. */
   pushed_authorization_request_endpoint?: string;
   /** RFC 8628 device authorization endpoint, when advertised. */
@@ -302,6 +304,8 @@ export interface FetchDiscoveryOptions {
   retry?: Partial<RetryPolicy> | false;
   /** Caller cancellation, propagated to the request. */
   signal?: AbortSignal;
+  /** Injectable fetch implementation. */
+  fetch?: typeof fetch;
 }
 
 async function fetchDiscoveryWithMeta(
@@ -320,6 +324,7 @@ async function fetchDiscoveryWithMeta(
       timeoutMs,
       retry: options.retry,
       ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
     });
   } catch (err) {
     throw new AIDDiscoveryError(
@@ -378,6 +383,7 @@ async function fetchDiscoveryWithMeta(
   if (doc.userinfo_endpoint !== undefined) validateEndpoint(doc.userinfo_endpoint, 'userinfo_endpoint', normalized);
   if (doc.jwks_uri !== undefined) validateEndpoint(doc.jwks_uri, 'jwks_uri', normalized);
   if (doc.revocation_endpoint !== undefined) validateEndpoint(doc.revocation_endpoint, 'revocation_endpoint', normalized);
+  if (doc.introspection_endpoint !== undefined) validateEndpoint(doc.introspection_endpoint, 'introspection_endpoint', normalized);
   if (doc.end_session_endpoint !== undefined) validateEndpoint(doc.end_session_endpoint, 'end_session_endpoint', normalized);
   return { doc, cacheControl: res.headers.get('cache-control') };
 }
@@ -407,6 +413,8 @@ export interface DiscoveryCacheOptions {
   retry?: Partial<RetryPolicy> | false;
   /** Injectable clock, for deterministic expiry tests. */
   now?: () => number;
+  /** Injectable fetch implementation used on cache misses. */
+  fetch?: typeof fetch;
 }
 
 /**
@@ -421,6 +429,7 @@ export class DiscoveryCache {
   private readonly timeoutMs: number | undefined;
   private readonly retry: Partial<RetryPolicy> | false | undefined;
   private readonly now: () => number;
+  private readonly fetch?: typeof fetch;
 
   constructor(options: DiscoveryCacheOptions = {}) {
     this.ttlMs = options.ttlMs ?? DEFAULT_DISCOVERY_CACHE_TTL_MS;
@@ -434,6 +443,7 @@ export class DiscoveryCache {
     this.timeoutMs = options.timeoutMs;
     this.retry = options.retry;
     this.now = options.now ?? Date.now;
+    this.fetch = options.fetch;
   }
 
   /** Cached document for `issuer`, fetching it when absent or expired. */
@@ -451,6 +461,7 @@ export class DiscoveryCache {
       const { doc, cacheControl } = await fetchDiscoveryWithMeta(normalized, this.timeoutMs, undefined, {
         ...(this.retry !== undefined ? { retry: this.retry } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
+        ...(this.fetch ? { fetch: this.fetch } : {}),
       });
       if (this.ttlMs > 0) {
         const cc = parseCacheControlMaxAgeMs(cacheControl);

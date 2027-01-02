@@ -1,0 +1,41 @@
+name: Documentation install constraints
+
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'README.md'
+      - 'ruby/README.md'
+      - 'kmp/README.md'
+      - 'jvm/README.md'
+      - 'dart/README.md'
+      - 'flutter/README.md'
+      - 'php/README.md'
+      - 'package.json'
+      - 'dart/pubspec.yaml'
+      - 'flutter/pubspec.yaml'
+      - 'php/src/Version.php'
+      - 'ruby/lib/ace_id/version.rb'
+      - 'kmp/gradle.properties'
+      - 'jvm/gradle.properties'
+      - 'docs/ci/check-install-constraints.mjs'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  constraints:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+      - name: Resolve README install constraints
+        run: node docs/ci/check-install-constraints.mjs --online --allow-unpublished

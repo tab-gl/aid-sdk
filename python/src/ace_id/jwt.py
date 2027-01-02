@@ -26,6 +26,7 @@ from .http import (
 )
 from .pkce import base64url_decode
 from .redirect import has_obfuscated_host_syntax, is_prohibited_internal_host, normalize_issuer
+from .token_hash import validate_token_hashes
 
 DEFAULT_ALLOWED_SIGNING_ALGORITHMS: tuple[str, ...] = (
     "RS256",
@@ -43,6 +44,7 @@ DEFAULT_ALLOWED_SIGNING_ALGORITHMS: tuple[str, ...] = (
 _ASYMMETRIC_ALG = re.compile(r"^(?:(?:RS|PS|ES)\d{3}|EdDSA)$")
 DEFAULT_JWKS_COOLDOWN_S = 5.0
 MAX_CACHED_JWKS = 16
+
 
 def resolve_signing_algorithms(
     advertised: Any,
@@ -62,6 +64,7 @@ def resolve_signing_algorithms(
             "The identity provider does not advertise an ID token signing algorithm this SDK accepts"
         )
     return intersection
+
 
 class JwksCache:
     """Thread-safe, URI-keyed JWKS cache with rotation cooldown."""
@@ -149,14 +152,18 @@ class JwksCache:
         with self._lock:
             return len(self._entries)
 
+
 _default_jwks_cache = JwksCache()
+
 
 def clear_jwks_cache(jwks_uri: str | None = None) -> None:
     _default_jwks_cache.clear(jwks_uri)
 
+
 def _int_from_b64u(value: str) -> int:
     raw = base64url_decode(value)
     return int.from_bytes(raw, "big")
+
 
 def _load_public_key(jwk: dict[str, Any]) -> Any:
     kty = jwk.get("kty")
@@ -181,8 +188,8 @@ def _load_public_key(jwk: dict[str, Any]) -> Any:
         return ed25519.Ed25519PublicKey.from_public_bytes(x_bytes)
     raise AIDTokenError(f"Unsupported JWK key type: {kty}")
 
-def _verify_signature(jwk: dict[str, Any], alg: str, signing_input: bytes, signature: bytes) -> None:
-    key = _load_public_key(jwk)
+
+def _verify_signature_with_key(key: Any, alg: str, signing_input: bytes, signature: bytes) -> None:
     if alg in ("RS256", "RS384", "RS512"):
         if not isinstance(key, rsa.RSAPublicKey):
             raise InvalidSignature("Expected RSA key")
@@ -225,6 +232,11 @@ def _verify_signature(jwk: dict[str, Any], alg: str, signing_input: bytes, signa
         return
     raise AIDTokenError(f"Unsupported signing algorithm: {alg}")
 
+
+def _verify_signature(jwk: dict[str, Any], alg: str, signing_input: bytes, signature: bytes) -> None:
+    _verify_signature_with_key(_load_public_key(jwk), alg, signing_input, signature)
+
+
 def _candidate_keys(keys: list[dict[str, Any]], kid: str | None, alg: str) -> list[dict[str, Any]]:
     expected_kty = "RSA" if alg.startswith(("RS", "PS")) else "EC" if alg.startswith("ES") else "OKP"
     matched: list[dict[str, Any]] = []
@@ -240,6 +252,105 @@ def _candidate_keys(keys: list[dict[str, Any]], kid: str | None, alg: str) -> li
         matched.append(k)
     return matched
 
+
+def verify_compact_jws(
+    *,
+    token: str,
+    jwks_uri: str | None = None,
+    jwks_cache: JwksCache | None = None,
+    public_key: Any | None = None,
+    issuer: str | None = None,
+    audience: str | None = None,
+    algorithms: Sequence[str] = DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
+    clock_tolerance_seconds: int = 60,
+    now: float | None = None,
+    issuer_is_url: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Verify a compact JWS without imposing ID-token-specific claims.
+
+    This is the shared primitive for client assertions and back-channel logout
+    tokens, whose required claim sets differ from an ID token.
+    """
+    if not isinstance(token, str) or token.count(".") != 2 or len(token) > 1024 * 1024:
+        raise AIDTokenError("Token is not a valid compact JWS")
+    header_b64, payload_b64, sig_b64 = token.split(".")
+    try:
+        header = json.loads(base64url_decode(header_b64).decode("utf-8"))
+        payload = json.loads(base64url_decode(payload_b64).decode("utf-8"))
+        signature = base64url_decode(sig_b64)
+    except Exception as exc:
+        raise AIDTokenError("Token header or payload could not be decoded", cause=exc) from exc
+    if not isinstance(header, dict) or not isinstance(payload, dict):
+        raise AIDTokenError("Token header and payload must be JSON objects")
+    for forbidden in ("jwk", "jku", "x5u", "x5c", "crit"):
+        if forbidden in header:
+            raise AIDTokenError(f'Token header contains unsupported "{forbidden}" parameter')
+    alg = header.get("alg")
+    allowed = resolve_signing_algorithms(None, algorithms)
+    if not isinstance(alg, str) or alg not in allowed:
+        raise AIDTokenError(f"Token signing algorithm {alg!r} is not allowed")
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    kid = header.get("kid") if isinstance(header.get("kid"), str) else None
+
+    if public_key is not None:
+        try:
+            _verify_signature_with_key(public_key, alg, signing_input, signature)
+        except Exception as exc:
+            raise AIDTokenError("Token signature verification failed", cause=exc) from exc
+    else:
+        if not jwks_uri:
+            raise AIDTokenError("A JWKS URI or public key is required")
+        cache = jwks_cache or _default_jwks_cache
+
+        def try_verify(keys: list[dict[str, Any]]) -> bool:
+            for jwk in _candidate_keys(keys, kid, alg):
+                try:
+                    _verify_signature(jwk, alg, signing_input, signature)
+                    return True
+                except (InvalidSignature, KeyError, ValueError, TypeError):
+                    continue
+            return False
+
+        keys = cache.get_keys(jwks_uri, force_refresh=False)
+        verified = try_verify(keys)
+        if not verified:
+            verified = try_verify(cache.get_keys(jwks_uri, force_refresh=True))
+        if not verified:
+            raise AIDTokenError("Token signature verification failed")
+
+    current = now if now is not None else time.time()
+    tolerance = clock_tolerance_seconds
+    if issuer is not None:
+        token_issuer = payload.get("iss")
+        if not isinstance(token_issuer, str):
+            raise AIDTokenError("Token issuer does not match the configured issuer")
+        if issuer_is_url:
+            matches = normalize_issuer(token_issuer) == normalize_issuer(issuer)
+        else:
+            # RFC 7523 client assertions use an OAuth client identifier here,
+            # not necessarily an issuer URL. Logout tokens retain URL
+            # normalization through the default above.
+            matches = token_issuer == issuer
+        if not matches:
+            raise AIDTokenError("Token issuer does not match the configured issuer")
+    if audience is not None:
+        aud = payload.get("aud")
+        aud_list = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
+        if not all(isinstance(item, str) for item in aud_list) or audience not in aud_list:
+            raise AIDTokenError("Token audience does not include this client")
+    for field in ("iat", "exp", "nbf"):
+        value = payload.get(field)
+        if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value)):
+            raise AIDTokenError(f'Token "{field}" claim must be a valid numeric date')
+    if payload.get("exp") is not None and current > payload["exp"] + tolerance:
+        raise AIDTokenError("Token has expired")
+    if payload.get("nbf") is not None and payload["nbf"] > current + tolerance:
+        raise AIDTokenError("Token is not yet valid")
+    if payload.get("iat") is not None and payload["iat"] > current + tolerance:
+        raise AIDTokenError("Token was issued in the future")
+    return header, payload
+
+
 def verify_id_token(
     *,
     id_token: str,
@@ -253,6 +364,9 @@ def verify_id_token(
     algorithms: Sequence[str] = DEFAULT_ALLOWED_SIGNING_ALGORITHMS,
     jwks_cache: JwksCache | None = None,
     now: float | None = None,
+    access_token: str | None = None,
+    authorization_code: str | None = None,
+    require_token_hashes: bool = False,
 ) -> dict[str, Any]:
     """Cryptographically verify an OIDC ID token and validate all standard claims."""
     if not isinstance(id_token, str) or id_token.count(".") != 2:
@@ -298,6 +412,13 @@ def verify_id_token(
     if not verified:
         raise AIDTokenError("ID token signature verification failed")
 
+    validate_token_hashes(
+        payload,
+        header,
+        access_token=access_token,
+        authorization_code=authorization_code,
+        require_token_hashes=require_token_hashes,
+    )
     validate_verified_id_token_claims(
         payload,
         issuer=issuer,
@@ -309,6 +430,7 @@ def verify_id_token(
         now=now,
     )
     return payload
+
 
 def validate_verified_id_token_claims(
     payload: dict[str, Any],

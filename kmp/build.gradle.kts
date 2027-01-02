@@ -30,6 +30,12 @@ val protocolTest by tasks.registering(JavaExec::class) {
 }
 tasks.check { dependsOn(protocolTest) }
 
+// The executable harness is dependency-free and does not use JUnit. Gradle 9
+// otherwise fails `check` when test sources exist but no JUnit tests are found.
+tasks.named("jvmTest") {
+    failOnNoDiscoveredTests = false
+}
+
 publishing {
     publications {
         withType<MavenPublication>().configureEach {

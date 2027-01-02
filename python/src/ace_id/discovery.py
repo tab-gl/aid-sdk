@@ -30,7 +30,6 @@ from .redirect import (
 DEFAULT_DISCOVERY_CACHE_TTL_S = 300.0
 DEFAULT_MAX_DISCOVERY_ENTRIES = 64
 
-
 def _parse_cache_control_max_age_s(headers: dict[str, str]) -> tuple[bool, float | None]:
     raw = None
     for k, v in headers.items():
@@ -49,7 +48,6 @@ def _parse_cache_control_max_age_s(headers: dict[str, str]) -> tuple[bool, float
     if secs <= 0:
         return (True, None)
     return (False, float(secs))
-
 
 def _validate_endpoint(endpoint: Any, name: str, issuer: str) -> str:
     if not isinstance(endpoint, str) or not endpoint:
@@ -83,7 +81,6 @@ def _validate_endpoint(endpoint: Any, name: str, issuer: str) -> str:
     if "#" in endpoint or parsed.fragment:
         raise AIDDiscoveryError(f'OIDC discovery "{name}" must not contain a fragment')
     return endpoint
-
 
 def _fetch_discovery_with_headers(
     issuer: str,
@@ -142,7 +139,6 @@ def _fetch_discovery_with_headers(
 
     return doc, resp.headers
 
-
 def fetch_discovery(
     issuer: str,
     *,
@@ -155,7 +151,6 @@ def fetch_discovery(
         issuer, timeout_s=timeout_s, max_bytes=max_bytes, retry=retry, transport=transport
     )
     return doc
-
 
 class DiscoveryCache:
     """Thread-safe, bounded, issuer-isolated discovery cache with Cache-Control clamping."""

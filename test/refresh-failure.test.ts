@@ -83,7 +83,6 @@ function mockFetchWithTokenResponse(
   );
 }
 
-
 describe('AID refresh failure handling', () => {
   it('clears the session when the refresh token is rejected with invalid_grant', async () => {
     const storage = new MemoryStorage();

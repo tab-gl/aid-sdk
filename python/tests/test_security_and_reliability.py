@@ -35,10 +35,8 @@ SAMPLE_JWT = (
     "c2lnbmF0dXJlX3NlY3JldF9ieXRlcw"
 )
 
-
 def _b64u(obj: dict[str, Any]) -> str:
     return base64.urlsafe_b64encode(json.dumps(obj).encode("utf-8")).rstrip(b"=").decode("ascii")
-
 
 def test_secret_safe_errors_scrub_tokens_and_query_params() -> None:
     err = AIDTokenError(
@@ -55,7 +53,6 @@ def test_secret_safe_errors_scrub_tokens_and_query_params() -> None:
     assert err.details is not None
     assert err.details["access_token"] == "[redacted]"
     assert "dXNlcjpwYXNzMTIzNDU=" not in str(err.details)
-
 
 @pytest.mark.parametrize(
     "bad_endpoint",
@@ -82,7 +79,6 @@ def test_discovery_blocks_ssrf_and_loopback_pivots(bad_endpoint: str) -> None:
     with pytest.raises(AIDError):
         fetch_discovery("https://id.example.com", retry=None, transport=transport)
 
-
 def test_jwks_ssrf_and_forbidden_jwt_headers_rejected() -> None:
     cache = JwksCache()
     with pytest.raises(AIDTokenError):
@@ -103,7 +99,6 @@ def test_jwks_ssrf_and_forbidden_jwt_headers_rejected() -> None:
                 issuer="https://id.example.com",
                 audience="c1",
             )
-
 
 def test_discovery_cache_control_and_bounded_eviction() -> None:
     now = [1000.0]
@@ -147,7 +142,6 @@ def test_discovery_cache_control_and_bounded_eviction() -> None:
     cache.get("https://b.example.com")
     cache.get("https://c.example.com")
     assert cache.size == 2
-
 
 def test_cross_tenant_isolation_and_concurrent_invalid_grant_adoption() -> None:
     storage = MemoryStorage()
@@ -237,7 +231,6 @@ def test_cross_tenant_isolation_and_concurrent_invalid_grant_adoption() -> None:
     assert adopted.tokens.access_token == "winner-access"
     assert adopted.tokens.refresh_token == "rt-winner"
 
-
 def test_deterministic_adversarial_fuzzing() -> None:
     seed = 0x12345678
     alphabet = "abc123:/?#[]@!$&'()*+,;=-._~%\r\n\x00 "
@@ -280,7 +273,6 @@ def test_deterministic_adversarial_fuzzing() -> None:
         red = redact({"token": s, "text": s})
         assert red["token"] == "[redacted]"
         assert SAMPLE_JWT not in json.dumps(red)
-
 
 def test_server_side_ssrf_redirects_and_dns_rebinding() -> None:
     import socket

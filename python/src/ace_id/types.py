@@ -24,12 +24,10 @@ AIDSessionHealth = Literal[
 
 AIDCheckStatus = Literal["pass", "warn", "fail"]
 
-
 class AIDStorage(Protocol):
     def get(self, key: str) -> str | None: ...
     def set(self, key: str, value: str) -> None: ...
     def remove(self, key: str) -> None: ...
-
 
 @dataclass
 class AIDTokens:
@@ -73,7 +71,6 @@ class AIDTokens:
             obtained_at=data.get("obtainedAt"),
             scope=data.get("scope"),
         )
-
 
 @dataclass
 class AIDUser:
@@ -147,7 +144,6 @@ class AIDUser:
             extra_claims=extra,
         )
 
-
 @dataclass
 class AIDSession:
     user: AIDUser
@@ -187,7 +183,6 @@ class AIDSession:
             sid=data.get("sid"),
         )
 
-
 @dataclass
 class AIDCallbackResult:
     session: AIDSession
@@ -201,7 +196,6 @@ class AIDCallbackResult:
     def tokens(self) -> AIDTokens:
         return self.session.tokens
 
-
 @dataclass
 class AIDAuthorizationOptions:
     prompt: str | Sequence[str] | None = None
@@ -214,7 +208,6 @@ class AIDAuthorizationOptions:
     additional_parameters: dict[str, str] | None = None
     return_to: str | None = None
 
-
 @dataclass
 class AIDAuthorizationRequest:
     authorization_url: str
@@ -223,14 +216,12 @@ class AIDAuthorizationRequest:
     code_verifier: str
     code_challenge: str
 
-
 @dataclass
 class AIDSessionState:
     status: AIDSessionStatus
     session: AIDSession | None = None
     expiry_unknown: bool = False
     error: BaseException | None = None
-
 
 @dataclass
 class AIDSessionInfo:
@@ -256,7 +247,6 @@ class AIDSessionInfo:
     can_refresh: bool = False
     expiring_soon: bool = False
 
-
 @dataclass
 class AIDIntrospectionResult:
     active: bool
@@ -278,13 +268,11 @@ class AIDConfigCheck:
     status: AIDCheckStatus
     message: str
 
-
 @dataclass
 class AIDConfigReport:
     ok: bool
     checks: list[AIDConfigCheck]
     summary: str
-
 
 @dataclass
 class AIDConfig:
@@ -310,7 +298,6 @@ class AIDConfig:
     dpop: bool = False
     persist_dpop_key: bool = False
     dpop_key_persistence: Any | None = None
-
 
 @dataclass
 class AIDServerConfig:

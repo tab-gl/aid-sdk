@@ -1313,7 +1313,6 @@ fun interface AidSessionCallback {
     }
 }
 
-
 /**
  * The browser URL after a pushed authorization request (RFC 9126 §4).
  *

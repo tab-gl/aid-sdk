@@ -24,12 +24,10 @@ DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024
 MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024
 _DELTA_SECONDS_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
-
 class ResponseSizeError(Exception):
     def __init__(self, max_bytes: int) -> None:
         super().__init__(f"Response body exceeds the {max_bytes}-byte limit")
         self.max_bytes = max_bytes
-
 
 class RedirectNotAllowedError(Exception):
     """Raised when an OIDC back-channel endpoint attempts an HTTP 3xx redirect."""
@@ -40,14 +38,12 @@ class RedirectNotAllowedError(Exception):
         )
         self.status = status
 
-
 @dataclass(frozen=True)
 class RetryPolicy:
     max_retries: int = 2
     base_delay_s: float = 0.2
     max_delay_s: float = 2.0
     jitter: bool = True
-
 
 @dataclass(frozen=True)
 class HttpResponse:
@@ -67,13 +63,10 @@ class HttpResponse:
             raise TypeError("Response body must be a JSON object")
         return value
 
-
 HttpTransport = Callable[[str, str, dict[str, str], bytes | None, float, int], HttpResponse]
-
 
 def is_retryable_status(status: int) -> bool:
     return status in (408, 425, 429) or (500 <= status <= 599 and status not in (501, 505))
-
 
 def parse_retry_after_ms(raw: str | None, *, now_ms: float | None = None) -> int | None:
     if not raw:
@@ -97,12 +90,10 @@ def parse_retry_after_ms(raw: str | None, *, now_ms: float | None = None) -> int
     except Exception:
         return None
 
-
 def retry_after_seconds(headers: dict[str, str]) -> float | None:
     lower = {k.lower(): v for k, v in headers.items()}
     ms = parse_retry_after_ms(lower.get("retry-after"))
     return (ms / 1000.0) if ms is not None else None
-
 
 def _read_bounded_stream(stream: Any, max_bytes: int, content_length: str | None) -> bytes:
     if content_length is not None:
@@ -124,7 +115,6 @@ def _read_bounded_stream(stream: Any, max_bytes: int, content_length: str | None
         chunks.append(chunk)
     return b"".join(chunks)
 
-
 def resolve_and_validate_host(
     hostname: str,
     port: int,
@@ -140,11 +130,9 @@ def resolve_and_validate_host(
     validate_resolved_host_addresses(hostname, addresses)
     return int(infos[0][0]), addresses[0]
 
-
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
         raise RedirectNotAllowedError(int(code))
-
 
 def _make_pinned_opener(pinned_ip: str, sni_host: str) -> urllib.request.OpenerDirector:
     class _PinnedHTTPConnection(http.client.HTTPConnection):
@@ -168,7 +156,6 @@ def _make_pinned_opener(pinned_ip: str, sni_host: str) -> urllib.request.OpenerD
             return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
 
     return urllib.request.build_opener(_PinnedHTTPHandler(), _PinnedHTTPSHandler(), _NoRedirectHandler())
-
 
 def default_http_transport(
     method: str,
@@ -207,13 +194,11 @@ def default_http_transport(
         )
         return HttpResponse(status=status, headers=resp_headers, body=data)
 
-
 def _backoff(attempt: int, policy: RetryPolicy) -> float:
     exp = min(policy.base_delay_s * (2**attempt), policy.max_delay_s)
     if not policy.jitter:
         return exp
     return exp * (0.5 + random.random() * 0.5)
-
 
 def request_with_retry(
     method: str,

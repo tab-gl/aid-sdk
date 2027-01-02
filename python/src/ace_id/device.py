@@ -39,7 +39,6 @@ DEVICE_FLOW_ERROR_CODES: tuple[DeviceFlowErrorCode, ...] = (
 
 DevicePollStatus = Literal["Pending", "SlowDown", "ApprovedOnPhone"]
 
-
 @dataclass(frozen=True)
 class DeviceAuthorization:
     """Device authorization response (RFC 8628 section 3.2), normalized.
@@ -61,7 +60,6 @@ class DeviceAuthorization:
     expires_at: float
     interval_seconds: float
 
-
 @dataclass(frozen=True)
 class DevicePollUpdate:
     """One polling state transition.
@@ -78,9 +76,7 @@ class DevicePollUpdate:
     interval_seconds: float
     expires_at: float
 
-
 _NON_ALPHANUMERIC = re.compile(r"[^A-Za-z0-9]")
-
 
 def format_user_code(user_code: str) -> str:
     """Group a user code the way the provider's page shows it (``ABCD-1234``).
@@ -94,7 +90,6 @@ def format_user_code(user_code: str) -> str:
     if not cleaned:
         return user_code
     return "-".join(cleaned[i : i + 4] for i in range(0, len(cleaned), 4))
-
 
 def parse_device_authorization(
     payload: dict[str, Any],
@@ -145,7 +140,6 @@ def parse_device_authorization(
         expires_at=now + float(expires_in) * 1000.0,
         interval_seconds=interval_seconds,
     )
-
 
 def device_error_from_payload(payload: dict[str, Any]) -> DeviceFlowErrorCode | None:
     """Interpret a token-endpoint error body during a device poll.

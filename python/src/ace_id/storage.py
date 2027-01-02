@@ -14,7 +14,6 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from .errors import AIDConfigurationError, AIDStorageError
 from .types import AIDStorage
 
-
 class MemoryStorage:
     """Thread-safe in-memory storage adapter."""
 
@@ -33,7 +32,6 @@ class MemoryStorage:
     def remove(self, key: str) -> None:
         with self._lock:
             self._data.pop(key, None)
-
 
 class PrefixedStorage:
     """Namespaces every key of an underlying AIDStorage under `<prefix>:`."""
@@ -55,7 +53,6 @@ class PrefixedStorage:
 
     def remove(self, key: str) -> None:
         self._backing.remove(self._qualify(key))
-
 
 class FileStorage:
     """Owner-only (0600) JSON file storage suitable for CLI and desktop apps."""

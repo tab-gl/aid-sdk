@@ -25,7 +25,6 @@ from ace_id.pkce import base64url_decode
 
 from test_ace_id import LocalOidcServer
 
-
 @pytest.fixture()
 def oidc() -> Any:
     server = LocalOidcServer()
@@ -33,7 +32,6 @@ def oidc() -> Any:
         yield server
     finally:
         server.close()
-
 
 def _client(
     oidc_server: LocalOidcServer,
@@ -54,7 +52,6 @@ def _client(
         )
     )
 
-
 def _import_tokens(oidc_server: LocalOidcServer, **overrides: Any) -> AIDTokens:
     values: dict[str, Any] = {
         "access_token": "external-access",
@@ -67,7 +64,6 @@ def _import_tokens(oidc_server: LocalOidcServer, **overrides: Any) -> AIDTokens:
     values.update(overrides)
     return AIDTokens(**values)
 
-
 def test_request_device_authorization(oidc: LocalOidcServer) -> None:
     client = _client(oidc)
     auth = client.request_device_authorization()
@@ -79,7 +75,6 @@ def test_request_device_authorization(oidc: LocalOidcServer) -> None:
     path, form = next(p for p in oidc.post_log if p[0] == "/device/auth")
     assert form["client_id"] == "py-client"
     assert "openid" in form["scope"]
-
 
 def test_poll_pending_slow_down_approved_and_session_survives_restart(
     oidc: LocalOidcServer,
@@ -106,7 +101,6 @@ def test_poll_pending_slow_down_approved_and_session_survives_restart(
     assert restarted.get_session().user.sub == "user-py-1"
     assert restarted.is_authenticated()
 
-
 def test_poll_denied_and_expired_are_typed_errors(oidc: LocalOidcServer) -> None:
     client = _client(oidc)
     oidc.device_poll_errors = ["access_denied"]
@@ -122,7 +116,6 @@ def test_poll_denied_and_expired_are_typed_errors(oidc: LocalOidcServer) -> None
     with pytest.raises(AIDTokenError) as expired:
         client.poll_device_token(auth2, interval_seconds=0.01)
     assert expired.value.error == "expired_token"
-
 
 def test_cancel_device_authorization(oidc: LocalOidcServer) -> None:
     oidc.device_poll_errors = ["authorization_pending"] * 10
@@ -152,7 +145,6 @@ def test_cancel_device_authorization(oidc: LocalOidcServer) -> None:
     assert client.cancel_device_authorization() is False
     assert client.get_session() is None
 
-
 def test_import_session_verifies_audience_and_subject(oidc: LocalOidcServer) -> None:
     client = _client(oidc)
     session = client.import_session(_import_tokens(oidc))
@@ -164,7 +156,6 @@ def test_import_session_verifies_audience_and_subject(oidc: LocalOidcServer) -> 
             _import_tokens(oidc), AIDUser(sub="someone-else")
         )
 
-
 def test_import_session_refuses_wrong_audience() -> None:
     other = LocalOidcServer(client_id="other-client")
     try:
@@ -175,7 +166,6 @@ def test_import_session_refuses_wrong_audience() -> None:
     finally:
         other.close()
 
-
 def test_par_pushes_request_when_advertised(oidc: LocalOidcServer) -> None:
     oidc.advertise_par = True
     client = _client(oidc)
@@ -185,7 +175,6 @@ def test_par_pushes_request_when_advertised(oidc: LocalOidcServer) -> None:
     pushed = next(iter(oidc.par_requests.values()))
     assert pushed["code_challenge"]
     assert pushed["response_type"] == "code"
-
 
 def test_dpop_proof_sent_when_enabled(oidc: LocalOidcServer) -> None:
     client = _client(oidc, dpop=True)
@@ -200,13 +189,11 @@ def test_dpop_proof_sent_when_enabled(oidc: LocalOidcServer) -> None:
     assert header["jwk"]["crv"] == "P-256"
     assert "kid" not in header
 
-
 def test_dpop_scheme_for_bound_token(oidc: LocalOidcServer) -> None:
     client = _client(oidc)
     client.import_session(_import_tokens(oidc, token_type="DPoP", access_token="bound-access"))
     client.authorized_request("GET", f"{oidc.issuer}/protected", allowed_origins=[oidc.issuer])
     assert oidc.api_auth_headers[0] == "DPoP bound-access"
-
 
 def test_server_client_sends_dpop_proof_when_enabled(oidc: LocalOidcServer) -> None:
     server = AIDServer(
@@ -219,7 +206,6 @@ def test_server_client_sends_dpop_proof_when_enabled(oidc: LocalOidcServer) -> N
     )
     server.refresh("some-refresh-token")
     assert oidc.token_dpop_proofs[-1]
-
 
 def test_session_expiry_observability(oidc: LocalOidcServer) -> None:
     client = _client(oidc, leeway_seconds=5, expiry_warning_seconds=60)
@@ -236,7 +222,6 @@ def test_session_expiry_observability(oidc: LocalOidcServer) -> None:
     assert info.can_refresh is True
     assert info.expiring_soon is True
     assert info.authenticated is True
-
 
 def test_proactive_refresh_with_observer(oidc: LocalOidcServer) -> None:
     storage = MemoryStorage()
@@ -263,7 +248,6 @@ def test_proactive_refresh_with_observer(oidc: LocalOidcServer) -> None:
     finally:
         unsubscribe()
         client.destroy()
-
 
 def test_sign_out_revocation_reported_and_skippable(oidc: LocalOidcServer) -> None:
     client = _client(oidc)

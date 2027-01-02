@@ -54,7 +54,6 @@ _RECOVERY_BY_CODE: dict[AIDErrorCode, str] = {
     "STORAGE_ERROR": "Verify storage permissions or supply a fallback AIDStorage implementation.",
 }
 
-
 class AIDError(Exception):
     """Base error raised by all Ace ID SDK operations."""
 
@@ -82,7 +81,6 @@ class AIDError(Exception):
         if cause is not None:
             self.__cause__ = cause
 
-
 class AIDConfigurationError(AIDError):
     def __init__(
         self,
@@ -93,7 +91,6 @@ class AIDConfigurationError(AIDError):
         recovery: str | None = None,
     ) -> None:
         super().__init__("CONFIGURATION_ERROR", message, cause=cause, details=details, recovery=recovery)
-
 
 class AIDDiscoveryError(AIDError):
     def __init__(
@@ -109,7 +106,6 @@ class AIDDiscoveryError(AIDError):
             "DISCOVERY_ERROR", message, cause=cause, retryable=retryable, details=details, recovery=recovery
         )
 
-
 class AIDCallbackError(AIDError):
     def __init__(
         self,
@@ -120,7 +116,6 @@ class AIDCallbackError(AIDError):
         recovery: str | None = None,
     ) -> None:
         super().__init__("CALLBACK_ERROR", message, cause=cause, details=details, recovery=recovery)
-
 
 class AIDTokenError(AIDError):
     def __init__(
@@ -137,7 +132,6 @@ class AIDTokenError(AIDError):
             "TOKEN_ERROR", message, cause=cause, retryable=retryable, details=details, recovery=recovery
         )
         self.error: str | None = oauth_error
-
 
 class AIDAuthenticationError(AIDError):
     def __init__(
@@ -158,7 +152,6 @@ class AIDAuthenticationError(AIDError):
             recovery=recovery,
         )
 
-
 class AIDStorageError(AIDError):
     def __init__(
         self,
@@ -168,7 +161,6 @@ class AIDStorageError(AIDError):
         recovery: str | None = None,
     ) -> None:
         super().__init__("STORAGE_ERROR", message, cause=cause, recovery=recovery)
-
 
 class AIDNetworkError(AIDError):
     def __init__(
@@ -183,7 +175,6 @@ class AIDNetworkError(AIDError):
             "NETWORK_ERROR", message, cause=cause, retryable=True, details=details, recovery=recovery
         )
 
-
 class AIDSessionError(AIDError):
     def __init__(
         self,
@@ -194,7 +185,6 @@ class AIDSessionError(AIDError):
         recovery: str | None = None,
     ) -> None:
         super().__init__("SESSION_ERROR", message, cause=cause, details=details, recovery=recovery)
-
 
 class AIDProfileError(AIDError):
     def __init__(
@@ -210,18 +200,14 @@ class AIDProfileError(AIDError):
             "PROFILE_ERROR", message, cause=cause, retryable=retryable, details=details, recovery=recovery
         )
 
-
 def is_aid_error(value: Any) -> bool:
     return isinstance(value, AIDError)
-
 
 def aid_error_code(value: Any) -> str:
     return value.code if isinstance(value, AIDError) else "UNKNOWN"
 
-
 def aid_error_category(value: Any) -> str:
     return value.category if isinstance(value, AIDError) else "unknown"
-
 
 def aid_error_recovery(value: Any) -> str:
     return (
@@ -229,7 +215,6 @@ def aid_error_recovery(value: Any) -> str:
         if isinstance(value, AIDError)
         else "Retry the operation or prompt the user to sign in again."
     )
-
 
 def is_retryable_error(value: Any) -> bool:
     return value.retryable if isinstance(value, AIDError) else False

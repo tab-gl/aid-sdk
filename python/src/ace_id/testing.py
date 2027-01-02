@@ -9,7 +9,6 @@ from typing import Any
 from .storage import MemoryStorage
 from .types import AIDSession, AIDTokens, AIDUser
 
-
 def create_mock_session(
     *,
     sub: str = "mock-user",
@@ -51,7 +50,6 @@ def create_mock_session(
         nonce=nonce,
         auth_time=auth_time,
     )
-
 
 def create_mock_storage(
     *,

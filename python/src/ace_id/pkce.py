@@ -9,10 +9,8 @@ import secrets
 VERIFIER_MIN = 43
 VERIFIER_MAX = 128
 
-
 def base64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
 
 def base64url_decode(value: str) -> bytes:
     """Decode canonical base64url without accepting altered unused bits.
@@ -43,12 +41,10 @@ def base64url_decode(value: str) -> bytes:
         raise ValueError("non-canonical base64url value")
     return decoded
 
-
 def random_string(byte_length: int = 32) -> str:
     if byte_length < 16:
         raise ValueError("byte_length must be >= 16")
     return base64url_encode(secrets.token_bytes(byte_length))
-
 
 def create_code_verifier(byte_length: int = 32) -> str:
     """Generate an RFC 7636 §4.1 code_verifier (43..128 base64url characters)."""
@@ -58,7 +54,6 @@ def create_code_verifier(byte_length: int = 32) -> str:
     if not (VERIFIER_MIN <= len(verifier) <= VERIFIER_MAX):
         raise RuntimeError("Generated code_verifier length is outside RFC 7636 bounds")
     return verifier
-
 
 def create_code_challenge(verifier: str) -> str:
     """Compute RFC 7636 §4.2 S256 code_challenge. No plain fallback exists."""

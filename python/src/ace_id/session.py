@@ -23,14 +23,12 @@ from .types import (
 
 DEFAULT_UNKNOWN_EXPIRY_REFRESH_INTERVAL_MS = 60_000
 
-
 def has_known_expiry(tokens: AIDTokens) -> bool:
     return (
         tokens.expires_at is not None
         and math.isfinite(tokens.expires_at)
         and tokens.expires_at > 0
     )
-
 
 def is_token_expired(
     tokens: AIDTokens,
@@ -43,7 +41,6 @@ def is_token_expired(
     now = now_ms if now_ms is not None else time.time() * 1000.0
     assert tokens.expires_at is not None
     return now >= tokens.expires_at - leeway_seconds * 1000.0
-
 
 def should_refresh_token(
     tokens: AIDTokens,
@@ -60,7 +57,6 @@ def should_refresh_token(
         return True
     return (now - obtained) >= unknown_expiry_refresh_interval_ms
 
-
 def derive_session_state(
     session: AIDSession | None,
     *,
@@ -74,7 +70,6 @@ def derive_session_state(
     if is_token_expired(session.tokens, leeway_seconds=leeway_seconds, now_ms=now_ms):
         return AIDSessionState(status="expired", session=session)
     return AIDSessionState(status="authenticated", session=session, expiry_unknown=False)
-
 
 def derive_session_health(
     state: AIDSessionState,
@@ -100,7 +95,6 @@ def derive_session_health(
     if remaining <= 0:
         return "expired"
     return "expiring" if remaining <= warning_ms else "valid"
-
 
 def introspect_session(
     session: AIDSession | None,
@@ -160,12 +154,10 @@ def introspect_session(
         expiring_soon=remaining_ms is not None and remaining_ms <= expiry_warning_seconds * 1000.0,
     )
 
-
 def _derive_aes_key(secret: str) -> bytes:
     if not isinstance(secret, str) or len(secret) < 16:
         raise AIDConfigurationError("Session sealing secret must be at least 16 characters")
     return hashlib.sha256(secret.encode("utf-8")).digest()
-
 
 def seal_payload(
     secret: str,
@@ -182,7 +174,6 @@ def seal_payload(
     plaintext = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
     ciphertext = AESGCM(key).encrypt(iv, plaintext, b"v1")
     return f"v1.{base64url_encode(iv)}.{base64url_encode(ciphertext)}"
-
 
 def open_payload(
     secret: str,

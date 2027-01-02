@@ -28,7 +28,6 @@ _MAX_DEPTH = 4
 _MAX_ITEMS = 20
 _MAX_STRING = 512
 
-
 def sanitize_message(text: str) -> str:
     """Scrub JWTs, Bearer/Basic credentials, and sensitive query params from free-form text."""
     if _JWT_SHAPED.match(text):
@@ -38,7 +37,6 @@ def sanitize_message(text: str) -> str:
     cleaned = _SENSITIVE_QUERY_PARAM.sub(r"\1[redacted]", cleaned)
     return cleaned if len(cleaned) <= _MAX_STRING else f"{cleaned[:_MAX_STRING]}…"
 
-
 @dataclass(frozen=True)
 class AIDLogEntry:
     level: AIDLogLevel
@@ -47,9 +45,7 @@ class AIDLogEntry:
     timestamp: int
     context: dict[str, Any] | None = None
 
-
 AIDLogSink = Callable[[AIDLogEntry], None]
-
 
 def redact(value: Any, depth: int = 0) -> Any:
     """Deep-copy a value with sensitive keys, JWTs, and embedded secrets redacted."""
@@ -74,7 +70,6 @@ def redact(value: Any, depth: int = 0) -> Any:
         }
     return "[object]"
 
-
 def redact_url(raw_url: str) -> str:
     try:
         parsed = urlsplit(raw_url)
@@ -91,7 +86,6 @@ def redact_url(raw_url: str) -> str:
         return urlunsplit((parsed.scheme, netloc, parsed.path, redacted_query, redacted_fragment))
     except Exception:
         return "[unparseable-url]"
-
 
 class AIDLogger:
     def __init__(self, *, debug: bool = False, sink: AIDLogSink | None = None) -> None:
@@ -129,7 +123,6 @@ class AIDLogger:
 
     def error(self, event: str, message: str, context: dict[str, Any] | None = None) -> None:
         self._emit("error", event, message, context)
-
 
 def create_logger(*, debug: bool = False, logger: AIDLogSink | None = None) -> AIDLogger:
     sink = logger

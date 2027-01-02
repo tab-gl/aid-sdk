@@ -29,7 +29,6 @@ class OidcDiscoveryTest {
         }
     }
 
-
     @Test
     fun normalizeIssuerRejectsQueryAndFragmentInsteadOfSilentlyRewriting() {
         assertThrows(AidDiscoveryException::class.java) {

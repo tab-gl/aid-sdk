@@ -18,7 +18,6 @@ function discoveryDoc(overrides: Record<string, unknown> = {}) {
   };
 }
 
-
 function mockLocation() {
   const assign = vi.fn();
 
@@ -128,7 +127,6 @@ describe('AID (browser)', () => {
     ).rejects.toBeInstanceOf(AIDCallbackError);
   });
 
-
   it('revokes the refresh token before OIDC logout', async () => {
     const storage = new MemoryStorage();
 
@@ -186,7 +184,7 @@ describe('AID (browser)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     const revocationCall = fetchMock.mock.calls[1]!;
-    
+
     const url = revocationCall[0];
     const request = revocationCall[1];
 
@@ -206,7 +204,7 @@ describe('AID (browser)', () => {
     expect(assign).toHaveBeenCalledTimes(1);
 
     const assignCall = assign.mock.calls[0]!;
-    
+
     const logoutUrl = new URL(
       String(assignCall[0]),
     );
@@ -382,7 +380,6 @@ describe('AID (browser)', () => {
     await expect(aid.signIn({ additionalParameters: { request_uri: 'https://attacker.test/request' } })).rejects.toBeInstanceOf(AIDError);
     await expect(aid.signIn({ maxAge: -1 })).rejects.toBeInstanceOf(AIDError);
   });
-
 
   it('rejects callbacks whose transaction has expired', async () => {
     globalThis.fetch = vi.fn(async () =>

@@ -31,7 +31,6 @@ from ace_id.redirect import validate_resolved_host_addresses
 VECTORS_PATH = Path(__file__).resolve().parents[2] / "conformance" / "oidc-vectors.json"
 VECTORS: dict[str, Any] = json.loads(VECTORS_PATH.read_text(encoding="utf-8"))
 
-
 def _materialize_claims(raw: dict[str, Any], now_sec: float) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, v in raw.items():
@@ -47,11 +46,9 @@ def _materialize_claims(raw: dict[str, Any], now_sec: float) -> dict[str, Any]:
             out[k] = v
     return out
 
-
 @pytest.mark.parametrize("tc", VECTORS["pkce_s256"], ids=lambda tc: tc["id"])
 def test_conformance_pkce_s256(tc: dict[str, Any]) -> None:
     assert create_code_challenge(tc["verifier"]) == tc["expectedChallenge"]
-
 
 @pytest.mark.parametrize("tc", VECTORS["issuer_normalization"], ids=lambda tc: tc["id"])
 def test_conformance_issuer_normalization(tc: dict[str, Any]) -> None:
@@ -60,7 +57,6 @@ def test_conformance_issuer_normalization(tc: dict[str, Any]) -> None:
     else:
         with pytest.raises(AIDError):
             normalize_issuer(tc["input"])
-
 
 @pytest.mark.parametrize("tc", VECTORS["signing_algorithms"], ids=lambda tc: tc["id"])
 def test_conformance_signing_algorithms(tc: dict[str, Any]) -> None:
@@ -77,7 +73,6 @@ def test_conformance_signing_algorithms(tc: dict[str, Any]) -> None:
             else:
                 resolve_signing_algorithms(tc["advertised"], allowed)
 
-
 @pytest.mark.parametrize("tc", VECTORS["return_to_validation"], ids=lambda tc: tc["id"])
 def test_conformance_return_to(tc: dict[str, Any]) -> None:
     if tc["valid"]:
@@ -88,7 +83,6 @@ def test_conformance_return_to(tc: dict[str, Any]) -> None:
     else:
         with pytest.raises(AIDError):
             normalize_return_to(tc["returnTo"], tc["redirectUri"], tc["additionalOrigins"])
-
 
 @pytest.mark.parametrize("tc", VECTORS["callback_url_validation"], ids=lambda tc: tc["id"])
 def test_conformance_callback_url(tc: dict[str, Any]) -> None:
@@ -101,7 +95,6 @@ def test_conformance_callback_url(tc: dict[str, Any]) -> None:
             assert_callback_url(
                 tc["callbackUrl"], tc["redirectUri"], additional_origins=tc["additionalOrigins"]
             )
-
 
 @pytest.mark.parametrize("tc", VECTORS["id_token_claims"]["cases"], ids=lambda tc: tc["id"])
 def test_conformance_id_token_claims(tc: dict[str, Any]) -> None:
@@ -127,11 +120,9 @@ def test_conformance_id_token_claims(tc: dict[str, Any]) -> None:
         with pytest.raises(AIDError):
             validate_verified_id_token_claims(payload, **kwargs)
 
-
 @pytest.mark.parametrize("tc", VECTORS["retryable_http_status"], ids=lambda tc: f"http-{tc['status']}")
 def test_conformance_retryable_status(tc: dict[str, Any]) -> None:
     assert is_retryable_status(tc["status"]) is tc["retryable"]
-
 
 @pytest.mark.parametrize("tc", VECTORS["error_categories"], ids=lambda tc: tc["code"])
 def test_conformance_error_categories_and_secret_safety(tc: dict[str, Any]) -> None:
@@ -140,7 +131,6 @@ def test_conformance_error_categories_and_secret_safety(tc: dict[str, Any]) -> N
     assert aid_error_category(err) == tc["category"]
     assert err.category == tc["category"]
     assert jwt not in err.message
-
 
 def test_conformance_redaction() -> None:
     spec = VECTORS["redaction"]
@@ -162,7 +152,6 @@ def test_conformance_redaction() -> None:
     for forbidden in spec["forbiddenSubstrings"]:
         assert forbidden not in safe_url
 
-
 @pytest.mark.parametrize("tc", VECTORS["session_refresh_policy"], ids=lambda tc: tc["id"])
 def test_conformance_session_refresh_policy(tc: dict[str, Any]) -> None:
     now_ms = 1_750_000_000_000.0
@@ -183,7 +172,6 @@ def test_conformance_session_refresh_policy(tc: dict[str, Any]) -> None:
         is tc["expectedShouldRefresh"]
     )
 
-
 @pytest.mark.parametrize(
     "tc",
     VECTORS["retry_after_parsing"]["cases"],
@@ -192,7 +180,6 @@ def test_conformance_session_refresh_policy(tc: dict[str, Any]) -> None:
 def test_retry_after_parsing(tc: dict[str, Any]) -> None:
     ref_now = VECTORS["retry_after_parsing"]["referenceNowMs"]
     assert parse_retry_after_ms(tc["header"], now_ms=ref_now) == tc["expectedMs"]
-
 
 @pytest.mark.parametrize(
     "tc",
@@ -206,8 +193,6 @@ def test_dns_rebinding_validation(tc: dict[str, Any]) -> None:
         with pytest.raises(AIDError):
             validate_resolved_host_addresses(tc["hostname"], tc["addresses"])
 
-
-
 from ace_id import (  # noqa: E402
     create_dpop_key_pair,
     create_dpop_proof,
@@ -216,7 +201,6 @@ from ace_id import (  # noqa: E402
     parse_device_authorization,
 )
 from ace_id.pkce import base64url_decode  # noqa: E402
-
 
 @pytest.mark.parametrize(
     "tc", VECTORS["device_flow"]["request_parse"], ids=lambda tc: tc["id"]
@@ -238,13 +222,11 @@ def test_conformance_device_request_parse(tc: dict[str, Any]) -> None:
     assert parsed.expires_at == 1_000_000.0 + expected["expiresIn"] * 1000.0
     assert parsed.interval_seconds == expected["intervalSeconds"]
 
-
 @pytest.mark.parametrize(
     "tc", VECTORS["device_flow"]["user_code_formatting"], ids=lambda tc: tc["id"]
 )
 def test_conformance_device_user_code_formatting(tc: dict[str, Any]) -> None:
     assert format_user_code(tc["input"]) == tc["expected"]
-
 
 @pytest.mark.parametrize(
     "seq", VECTORS["device_flow"]["poll_sequence"], ids=lambda s: s["id"]
@@ -269,14 +251,12 @@ def test_conformance_device_poll_sequence(seq: dict[str, Any]) -> None:
         else:  # pragma: no cover - vector authoring error
             raise AssertionError(f"unexpected poll error {code!r}")
 
-
 @pytest.mark.parametrize(
     "tc", VECTORS["device_flow"]["terminal_errors"], ids=lambda tc: tc["id"]
 )
 def test_conformance_device_terminal_errors(tc: dict[str, Any]) -> None:
     assert device_error_from_payload({"error": tc["error"]}) == tc["error"]
     assert tc["retryable"] is False
-
 
 @pytest.mark.parametrize(
     "tc", VECTORS["device_flow"]["id_token_audience"], ids=lambda tc: tc["id"]
@@ -301,7 +281,6 @@ def test_conformance_device_id_token_audience(tc: dict[str, Any]) -> None:
     else:
         with pytest.raises(AIDError):
             validate_verified_id_token_claims(payload, **kwargs)
-
 
 def test_conformance_dpop_proof_shape() -> None:
     shape = VECTORS["device_flow"]["dpop_proof_shape"]

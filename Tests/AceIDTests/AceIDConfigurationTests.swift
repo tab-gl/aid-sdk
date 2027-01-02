@@ -44,7 +44,6 @@ final class AceIDConfigurationTests: XCTestCase {
         ))
     }
 
-
     func testRejectsDangerousRedirectSchemes() {
         XCTAssertThrowsError(try AceIDConfiguration(
             issuer: URL(string: "https://identity.example.com")!,
@@ -67,7 +66,6 @@ final class AceIDConfigurationTests: XCTestCase {
         ))
     }
 
-
     func testLogoutRedirectMustMatchConfiguredRedirectPolicy() throws {
         let configured = try AceIDConfiguration(
             issuer: URL(string: "https://identity.example.com")!,
@@ -87,7 +85,6 @@ final class AceIDConfigurationTests: XCTestCase {
             configuredRedirectURI: configured.redirectURI
         ))
     }
-
 
     func testRejectsReservedAndMalformedAuthorizationParameters() {
         XCTAssertFalse(AceIDClient.areSafeAdditionalAuthorizationParameters(["STATE": "attacker"]))

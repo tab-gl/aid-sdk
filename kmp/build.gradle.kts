@@ -32,8 +32,8 @@ tasks.check { dependsOn(protocolTest) }
 
 // The executable harness is dependency-free and does not use JUnit. Gradle 9
 // otherwise fails `check` when test sources exist but no JUnit tests are found.
-tasks.named("jvmTest") {
-    failOnNoDiscoveredTests = false
+tasks.withType<org.gradle.api.tasks.testing.AbstractTestTask>().configureEach {
+    failOnNoDiscoveredTests.set(false)
 }
 
 publishing {
